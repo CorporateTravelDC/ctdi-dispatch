@@ -1,0 +1,44 @@
+# /etc/ctdc-devaccess/devaccess.conf -- the device-access firewall (docs/DEVICE_ACCESS.md). key=value, parsed, never
+# sourced. The state below is written by scripts/device-release-gate.py (run as the operator); this root unit reads it.
+STATE_DIR=/var/lib/corporatetraveldc/device-access
+LOCK_DIR=/var/lib/corporatetraveldc/device-release-locks
+PINS=/var/lib/corporatetraveldc/device-release-pins.conf
+
+# The Tailscale interface the table guards (input and forward), and the SSH port a gate-only device may still reach.
+IFACE=tailscale0
+SSH_PORT=22
+
+# yes: only peers whose machine key is pinned (devices and admin pins) reach this box over Tailscale. Never applied
+# while it would resolve to zero addresses. In a lockdown it applies regardless.
+ALLOWLIST=no
+
+# In a lockdown, does a Tailscale re-authentication (a new node key on a pinned machine) count as a pass? no = only a
+# pass signed through the gate counts. With Tailnet Lock on, a re-authentication already needs a trusted signature.
+REAUTH_PASSES=yes
+
+REPORT=/var/lib/corporatetraveldc/device-access-firewall.json
+READ_GROUP=root
+
+# The pinned Tailnet Lock signing keys (root-owned, outside the repo); a mismatch starts a device lockdown. Missing
+# file = the check is off. OWNER/GATE: who sends the quiet notice (the operator, through the release gate).
+LOCK_PIN=/etc/ctdc-devaccess/tailnet-lock.pin
+OWNER=corporatetraveldc
+GATE=/opt/corporatetraveldc/private/ctdi-dispatch-internal/scripts/device-release-gate.sh
+
+# The firewall LEDGER (root-only): root's own copy of locks, the lockdown and pins, so they hold even if the gate's
+# files change. A lock / lockdown / pass is let go only on a signed receipt verified against SIGNERS (apply.sh signers).
+# BIND=yes ties the ledger to this box's hardware: on another box (a migrated or cloned install) a lockdown starts.
+LEDGER=/etc/ctdc-devaccess/ledger.json
+SIGNERS=/etc/ctdc-devaccess/approval-signers
+BIND=yes
+# The last applied table, loaded at boot before tailscaled (ctdc-devaccess-boot.service).
+BOOT_TABLE=/etc/ctdc-devaccess/boot.nft
+
+# The edge: expire a LOCKED device's key through the Tailscale API (locked), and in a lockdown every unpinned peer's
+# too (all: also expires servers and shared nodes you have not pinned). no = off. The token file: apply.sh edge-token.
+EDGE_EXPIRE=no
+TS_API_TOKEN_FILE=/etc/ctdc-devaccess/tailscale-api.token
+
+# Device tags: the report and every message name a device only as dev-<10 hex>, the DNS leak watch's tag under the
+# same key (made by the leak watch, 0640 root:READ_GROUP).
+TAG_KEY_FILE=/var/lib/ctdc-dnsleak/hold-tag.key

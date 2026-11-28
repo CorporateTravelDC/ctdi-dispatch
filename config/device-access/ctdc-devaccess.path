@@ -1,0 +1,12 @@
+[Unit]
+Description=Device-access firewall: apply at once when the release gate locks, passes, pins or starts a lockdown
+
+[Path]
+PathModified=/var/lib/corporatetraveldc/device-access
+PathModified=/var/lib/corporatetraveldc/device-access/passes
+PathModified=/var/lib/corporatetraveldc/device-release-locks
+PathModified=/var/lib/corporatetraveldc/device-release-pins.conf
+Unit=ctdc-devaccess.service
+
+[Install]
+WantedBy=paths.target

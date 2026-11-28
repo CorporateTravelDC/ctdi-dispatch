@@ -1,0 +1,13 @@
+[Unit]
+Description=Device-access firewall over Tailscale: pinned allowlist, locked devices cut off, lockdown gate-only (2026-11-28)
+Documentation=https://github.com/CorporateTravelDC/ctdi-dispatch/blob/main/docs/DEVICE_ACCESS.md
+After=tailscaled.service network-online.target
+ConditionPathExists=/etc/ctdc-devaccess/devaccess.conf
+
+[Service]
+Type=oneshot
+Nice=5
+TimeoutStartSec=2min
+NoNewPrivileges=true
+PrivateTmp=true
+ExecStart=/usr/bin/python3 /usr/local/libexec/ctdc-devaccess/device_access.py run --conf /etc/ctdc-devaccess/devaccess.conf

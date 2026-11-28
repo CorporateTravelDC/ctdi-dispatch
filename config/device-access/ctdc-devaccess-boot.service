@@ -1,0 +1,17 @@
+[Unit]
+Description=Device-access firewall: load the last applied table at boot, before Tailscale comes up (2026-11-28)
+Documentation=https://github.com/CorporateTravelDC/ctdi-dispatch/blob/main/docs/DEVICE_ACCESS.md
+DefaultDependencies=no
+After=local-fs.target firewalld.service
+Before=tailscaled.service network-pre.target shutdown.target
+Wants=network-pre.target
+Conflicts=shutdown.target
+ConditionPathExists=/etc/ctdc-devaccess/boot.nft
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /etc/ctdc-devaccess/boot.nft
+
+[Install]
+WantedBy=multi-user.target
