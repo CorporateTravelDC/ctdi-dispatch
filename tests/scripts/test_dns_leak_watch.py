@@ -1004,3 +1004,43 @@ def test_a_relay_first_seen_as_hard_coded_is_reclassified_once_it_is_on_the_infr
     assert st["seen"]["198.51.100.201|udp|3478"]["class"] == "infra"                   # now known: no longer hard-coded
     assert st["seen"]["203.0.113.66|tcp|443"]["class"] == "hardcoded"                  # not a relay: untouched
     assert st["reclassified_infra"] == 1
+
+
+# -- 2026-11-28 follow-up: media bucket, re-check by every rule, forget a stale record ----------------------------
+def test_udp_to_a_high_port_with_no_dns_is_media_never_pushed():
+    idx = dl.Index()
+    cls, _ = dl.classify_destination("198.51.100.77", "udp", 50003, idx, lambda a: True, [], NOW, 48)
+    assert cls == "media" and "media" in dl.CONTEXT
+    assert dl.classify_destination("198.51.100.77", "tcp", 50003, idx, lambda a: True, [], NOW, 48)[0] == "hardcoded"
+    assert dl.classify_destination("198.51.100.77", "udp", 853, idx, lambda a: True, [], NOW, 48)[0] == "doq"
+
+
+def test_old_hard_coded_entries_are_re_checked_against_the_resolver_list_and_the_media_rule(tmp_path):
+    import ipaddress
+    c = conf(tmp_path)
+    st = {"seen": {"2001:db8::1111|tcp|443": {"first": NOW, "class": "hardcoded", "conns": 24, "last_cnt": {}},
+                   "198.51.100.77|udp|50003": {"first": NOW, "class": "hardcoded", "conns": 5, "last_cnt": {}},
+                   "203.0.113.66|tcp|443": {"first": NOW, "class": "hardcoded", "conns": 1, "last_cnt": {}}}}
+    dl.process([], dl.Index(), st, c, [ipaddress.ip_network("2001:db8::1111/128")], NOW, infra=[])
+    assert st["seen"]["2001:db8::1111|tcp|443"]["class"] == "doh"        # a known resolver over HTTPS: bypass evidence
+    assert st["seen"]["198.51.100.77|udp|50003"]["class"] == "media"
+    assert st["seen"]["203.0.113.66|tcp|443"]["class"] == "hardcoded"     # nothing better known: untouched
+    assert st["reclassified"] == {"doh": 1, "media": 1}
+
+
+def test_forget_drops_a_stale_record_and_refuses_a_live_device(tmp_path, capsys):
+    c = cconf(tmp_path)
+    held_run(tmp_path, c, HOLD[:2])                                       # a live record, keyed by node identity MK_A
+    st = json.loads((tmp_path / "out/state.json").read_text())
+    st["devices"]["phone-old-name"] = {"verdict": "PASS", "online": False, "host": "phone-old-name", "captive_quarantine": True}
+    (tmp_path / "out/state.json").write_text(json.dumps(st))
+    live = [{"host": "phone", "aliases": ["phone-tailnet-name"], "id": MK_A, "addrs": [PH], "os": "android", "online": True}]
+    nft = Nft()
+    assert dl.forget(c, "phone-old-name", peers=live, nft=nft) == 0
+    st = json.loads((tmp_path / "out/state.json").read_text())
+    assert "phone-old-name" not in st["devices"] and MK_A in st["devices"]
+    capsys.readouterr()
+    assert dl.forget(c, "phone", peers=live, nft=nft) == 1                # the live device: refused
+    assert "LIVE device" in capsys.readouterr().out and MK_A in json.loads((tmp_path / "out/state.json").read_text())["devices"]
+    assert dl.forget(c, "phone", peers=None or live, nft=nft) == 1
+    assert dl.forget(c, "nothing-like-it", peers=live, nft=nft) == 1

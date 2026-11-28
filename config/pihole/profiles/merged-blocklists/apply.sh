@@ -24,6 +24,14 @@ die() { echo "blocklist-merge: $*" >&2; exit 1; }
 conf_get() { grep -m1 -E "^$1=" "$CONF" | cut -d= -f2-; }
 sql() { pihole-FTL sqlite3 "$GRAVITY_DB"; }          # SQL on stdin (a heredoc); only constants and integer ids reach it
 
+update_all() {   # 2026-11-28: the engine and units only, timers enabled AND started, no build (install runs a full one)
+  copy_lib
+  local u; for u in "${UNITS[@]}"; do install -m 0644 -o root -g root "$HERE/$u" "/etc/systemd/system/$u"; done
+  systemctl daemon-reload
+  systemctl enable --now ctdc-blmerge-build.timer ctdc-blmerge-check.timer >/dev/null 2>&1
+  status
+}
+
 copy_lib() {
   install -d -m 0755 -o root -g root "$LIB"
   install -m 0755 -o root -g root "$HERE/blocklist_merge.py" "$LIB/blocklist_merge.py"
@@ -136,9 +144,10 @@ remove_all() {
 
 case "${1:-}" in
   install) install_all ;;
+  update) update_all ;;
   switch) switch "${2:-}" ;;
   revert) revert "${2:-}" ;;
   status) status ;;
   remove) remove_all ;;
-  *) die "usage: apply.sh install | switch [--dry-run] | revert [--dry-run] | status | remove" ;;
+  *) die "usage: apply.sh install | update | switch [--dry-run] | revert [--dry-run] | status | remove" ;;
 esac

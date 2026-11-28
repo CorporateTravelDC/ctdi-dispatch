@@ -244,6 +244,11 @@ def pin(host: str, runner=None, role: str = "device") -> int:
         say(f"could not read {dev_tag(host)}'s machine key")
         return 1
     rows = [l for l in (PINS.read_text().splitlines() if PINS.exists() else []) if l.split()[:1] != [host]]
+    # 2026-11-28: one name per node. Two names on one node let a lock under one name miss the firewall's other name.
+    same = [l.split()[0] for l in rows if len(l.split()) >= 2 and l.split()[1] == mk]
+    if same:
+        say(f"refused: that device is already pinned as {dev_tag(same[0])}; unpin it first (device-release-gate.sh unpin {dev_tag(same[0])})")
+        return 1
     PINS.parent.mkdir(parents=True, exist_ok=True)
     tmp = PINS.with_name(PINS.name + ".tmp")
     tmp.write_text("".join(f"{r}\n" for r in rows) + f"{host} {mk}" + (" admin" if role == "admin" else "") + "\n")
@@ -356,6 +361,23 @@ def approval_signers_lines() -> list[str]:
             continue
         out.append(f'{n} namespaces="{governance.NAMESPACE_APPROVAL}" {f[0]} {f[1]}')
     return out
+
+
+def unpin(arg: str) -> int:
+    """Remove the pin of the device named ARG (its name, or its tag). Tightening: no signature needed (the device can
+    no longer pass the silent tailnet pass, and the firewall drops it from the allowlist)."""
+    rows = PINS.read_text().splitlines() if PINS.exists() else []
+    name = _by_name_or_tag(arg, [l.split()[0] for l in rows if l.split()])
+    if name is None:
+        say("no pinned device by that name or tag")
+        return 1
+    tag = dev_tag(name)
+    tmp = PINS.with_name(PINS.name + ".tmp")
+    tmp.write_text("".join(f"{l}\n" for l in rows if l.split()[:1] != [name]))
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, PINS)
+    say(f"unpinned {tag}")
+    return 0
 
 
 def node_key(host: str, runner=None) -> str:
@@ -533,7 +555,7 @@ def release(host: str, stream=None, runner=None, spawn=None, notify=None, client
 def main(argv=None) -> int:
     a = list(sys.argv[1:] if argv is None else argv)
     forced = "SSH_ORIGINAL_COMMAND" in os.environ
-    operator_cmds = {"unlock", "pin", "lockdown", "thaw", "locks", "notice", "signers"}
+    operator_cmds = {"unlock", "pin", "unpin", "lockdown", "thaw", "locks", "notice", "signers"}
     if a[:1] == ["notice"] and len(a) == 2 and not forced:     # the firewall's quiet notice (run as the operator)
         text = " ".join(a[1].split())[:600]
         try:
@@ -554,6 +576,8 @@ def main(argv=None) -> int:
         return unlock(a[1])
     if a[:1] == ["pin"] and len(a) in (2, 3) and HOST_RE.fullmatch(a[1]) and a[2:] in ([], ["admin"]):
         return pin(a[1], role="admin" if a[2:] == ["admin"] else "device")
+    if a[:1] == ["unpin"] and len(a) == 2 and HOST_RE.fullmatch(a[1]):
+        return unpin(a[1])
     if a == ["lockdown", "on"]:
         return lockdown_on()
     if a == ["thaw"]:

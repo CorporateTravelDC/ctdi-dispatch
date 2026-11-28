@@ -155,7 +155,8 @@ def test_build_prunes_dead_and_a_lookup_of_a_pruned_domain_jumps_the_queue(tmp_p
     assert "gone.test" not in (tmp_path / "lists" / bm.HOSTS_FILE).read_text().split()
     with gzip.open(tmp_path / "check/queue.txt.gz", "rt") as fh:
         assert "gone.test\t1\n" in fh.read()
-    assert sent == ["blocklist-merge: 1 pruned domain(s) looked up here"]
+    assert "blocklist-merge: 1 pruned domain(s) looked up here" in sent
+    assert sent.count("blocklist-merge: first full liveness pass complete") <= 1   # 2026-11-28: once, when every name is checked
     assert json.loads((tmp_path / "out/latest.json").read_text())["pruned_dead"] == 1
 
 
@@ -215,3 +216,23 @@ def test_no_real_list_content_in_tracked_files():
     for p in (REPO / "tests/scripts/test_blocklist_merge.py",):
         found = {m.group(0) for m in names.finditer(p.read_text())}
         assert not (found - {a.split(".", 1)[-1] if a.count(".") > 1 else a for a in allowed} - {"github.com"}), found
+
+
+def test_progress_is_one_quiet_line_a_day_and_completion_is_pushed_once(tmp_path):
+    import sqlite3
+    c = bm.parse_conf(f"OUT_DIR={tmp_path}/out\nCHECK_DIR={tmp_path}/chk\n") if hasattr(bm, "parse_conf") else None
+    if c is None:
+        pytest.skip("no parse_conf")
+    (tmp_path / "out").mkdir(); db = bm.results_db(tmp_path / "chk" / "results.sqlite", create=True)
+    db.executemany("INSERT INTO reg (name, state) VALUES (?, ?)", [("a.example", "alive"), ("b.example", "unchecked")])
+    db.commit(); db.close()
+    sent = []
+    note = lambda t, m, p: sent.append((t, p))
+    bm.progress_note(c, 1795000000.0, notify=note)
+    bm.progress_note(c, 1795000000.0 + 3600, notify=note)                  # same day: no second line
+    assert sent == [("blocklist-merge: liveness pass progress", 2)]
+    db = sqlite3.connect(str(tmp_path / "chk" / "results.sqlite"))
+    db.execute("UPDATE reg SET state = 'alive'"); db.commit(); db.close()
+    bm.progress_note(c, 1795000000.0 + 86400, notify=note)
+    bm.progress_note(c, 1795000000.0 + 2 * 86400, notify=note)
+    assert [t for t, _ in sent].count("blocklist-merge: first full liveness pass complete") == 1

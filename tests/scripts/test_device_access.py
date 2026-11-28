@@ -430,3 +430,11 @@ def test_a_stale_offline_node_with_a_pinned_name_does_not_start_a_lockdown(tmp_p
     keys = {"100.64.0.11": {"Machine": "mkey:a1", "Key": "nodekey:a"}, "100.64.0.12": {"StableID": "nOLDNODE01CNTRL"}}
     r = _go(c, peers_run=lambda cmd: status if cmd[1] == "status" else json.dumps({"Node": keys[cmd[-1]]}))
     assert not r["lockdown"]
+
+
+def test_a_lock_under_any_name_of_a_node_cuts_the_node():
+    pins = {"phone-a": {"machine": "mkey:p1", "role": "device"}, "phone-b": {"machine": "mkey:p1", "role": "device"}}
+    peers = [peer("phone-b", "100.64.0.12", "mkey:p1")]
+    for locked_name in ("phone-a", "phone-b"):
+        d = da.decide({"pins": pins, "locked": [locked_name], "passes": [], "lockdown": None}, peers, allowlist=False)
+        assert d["cut"] == ["100.64.0.12"], locked_name

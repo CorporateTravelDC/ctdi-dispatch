@@ -120,6 +120,9 @@ case "${1:-}" in
   release)   [[ -x "$LIB/dns_leak_watch.py" ]] || die "not installed"
              [[ -n "${2:-}" ]] || die "release HOST, or release --all"
              python3 "$LIB/dns_leak_watch.py" release --conf "$CONF" --host "$2" ;;
+  forget)    [[ -x "$LIB/dns_leak_watch.py" ]] || die "not installed"
+             [[ -n "${2:-}" ]] || die "forget NAME|TAG (a stale record only: a device gone from the tailnet)"
+             python3 "$LIB/dns_leak_watch.py" forget --conf "$CONF" --host "$2" ;;
   tag)       [[ -x "$LIB/dns_leak_watch.py" ]] || die "not installed"
              [[ -n "${2:-}" ]] || die "tag NAME (prints only that device's tag)"
              python3 "$LIB/dns_leak_watch.py" tag --conf "$CONF" --host "$2" ;;
@@ -127,5 +130,5 @@ case "${1:-}" in
              python3 "$LIB/dns_leak_watch.py" diagnose --conf "$CONF" --seconds "${2:-120}" ;;
   status)    status ;;
   remove)    remove_all ;;
-  *) die "usage: apply.sh init-conf --clients ADDRS --iface IF [--tailnet] [--proxy ADDRS] [--group G] [--metered IFS] [--quarantine] [--exempt HOSTS] [--always-on HOSTS|*] [--p5-topics T,..] [--release-approval PROG --release-user U] [--force] | set KEY=VALUE | install | diagnose [SECONDS] | release HOST|--all | tag NAME | status | remove" ;;
+  *) die "usage: apply.sh init-conf --clients ADDRS --iface IF [--tailnet] [--proxy ADDRS] [--group G] [--metered IFS] [--quarantine] [--exempt HOSTS] [--always-on HOSTS|*] [--p5-topics T,..] [--release-approval PROG --release-user U] [--force] | set KEY=VALUE | install | diagnose [SECONDS] | release HOST|--all | tag NAME | forget NAME|TAG | status | remove" ;;
 esac
