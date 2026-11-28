@@ -258,6 +258,41 @@ ones. The real names stay in root-only files (`state.json` and `root-state.json`
 all three in the signed approval. The DNS anomaly watch's `DNS_BYPASS_HOST` takes the tag. Given a plain name, it
 logs a hint and checks every device rather than none.
 
+### Quiet hold notice and the device release (`HOLD_NOTICE_TOPIC`, 2026-11-27)
+
+With `HOLD_NOTICE_TOPIC` set to a private ntfy topic, a captive-portal hold no longer sends the loud priority-5
+"HELD" push. The box files the signed captive-portal release request at once and announces it on that topic at
+`HOLD_NOTICE_PRIORITY` (1 = ntfy "min": no sound, no vibration, no status-bar icon), as "dev-…: pending" (the device's tag, never
+its name) with the request id. The off-tunnel priority-5 alert is unchanged.
+
+The release itself is made on the device: `config/dns-leak-watch/devices/ctdc-release`, one script for a Linux
+laptop (bind it to a key; no terminal needed) and Android (Termux + Termux:Widget, one tap; Termux:API for the box).
+Every prompt is the same blank box with a blinking cursor: no title, no label, no name. On a laptop with no tunnel (a
+captive portal) the box takes the sudo password, the venue's DNS opens for at most 5 minutes and a timer re-locks it.
+
+The device's SSH key can do one thing on the box: its `authorized_keys` line pins it to `scripts/device-release-gate.sh
+<host>` (`restrict,command=...`; a FIDO2 laptop key also gets `verify-required`, so the key's PIN is required). The
+device sends the operator's approval-key passphrase on stdin; the gate signs that device's own captive-portal release
+request with `scripts/approve.sh` in a private pseudo-terminal. **No answer within 10 minutes, or a refused signature,
+locks that device's key** (a file per device in `/var/lib/corporatetraveldc/device-release-locks/`, a quiet priority-1
+push to the hold topic and a board post) until the operator runs `scripts/device-release-gate.sh unlock <name or tag>` in their own shell. The lock push and
+board post name the device by its tag. A missing
+hardware-key PIN fails on the device itself, before any SSH attempt reaches the box; repeated failures from one
+address are banned by the box's fail2ban `sshd` jail (5 in 10 minutes, 1 hour). Nothing in the push can release
+anything: without the passphrases the device stays held.
+
+**The silent tailnet pass.** Before anything else, the gate checks that the connection comes from the device's own
+Tailscale address and that `tailscale whois` for it names the machine key pinned for that device
+(`scripts/device-release-gate.sh pin <host>`, once, in the operator's own shell; it records the key 0600 and prints
+only its last 6 characters). Machine keys change only when Tailscale is reinstalled. A mismatch, a failed lookup or a
+connection from outside the tailnet locks the device silently: it sees only "locked". A device removed or revoked in
+the Tailscale admin console cannot reach the box from any network at all, which is the outer lock.
+
+**Verified holds.** The connection check marks a held device `(verified: online, routed, dropped)` while it is online
+on the tailnet and still sends traffic through the box (recorded, then dropped) within the last 15 minutes, and
+`(not verified: not routed here now)` otherwise. Keeping Tailscale always on (Android: Always-on VPN with "Block
+connections without VPN"; the laptop: `tailscaled` enabled) is what makes that verification possible.
+
 ### On-device check (`DEVICE_SSH_CHECK=yes`, Linux peers)
 
 **Off by default.** When on, each Linux peer's evaluation window also runs the vendored, unchanged

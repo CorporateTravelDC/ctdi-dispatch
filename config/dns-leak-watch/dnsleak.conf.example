@@ -31,6 +31,14 @@ QUARANTINE_EXEMPT=
 # signed release (RELEASE_APPROVAL_CMD, below), or until it passes the connection check CAPTIVE_MIN_HOLD_MIN minutes
 # after its return, or `apply.sh release HOST`. QUARANTINE_EXEMPT hosts get the push but are never held.
 ALWAYS_ON_HOSTS=
+
+# Quiet hold notice (2026-11-27). Empty = the loud priority-5 "HELD" push as before. Set to a PRIVATE topic and a
+# hold instead files the signed captive-portal release request at once (RELEASE_APPROVAL_CMD request) and announces
+# it there at HOLD_NOTICE_PRIORITY (1 = ntfy "min": no sound, no vibration, no status-bar icon), with neutral wording
+# and the request id. The device's own ctdc-release shortcut then signs it (SSH approval signature + passphrase):
+# nothing in the push can release anything. The off-tunnel priority-5 alert itself is unchanged.
+HOLD_NOTICE_TOPIC=
+HOLD_NOTICE_PRIORITY=1
 ROUTED_RECENT_MIN=30
 OFF_TUNNEL_ALERT_MIN=5
 NTFY_P5_TOPICS=

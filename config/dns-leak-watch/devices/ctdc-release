@@ -1,0 +1,96 @@
+#!/usr/bin/env bash
+# ctdc-release -- release THIS device from the box's DNS hold (2026-11-28). One script for every device: a Linux laptop
+# (bind it to a key; it needs no terminal) and Android (Termux + Termux:Widget, one tap; Termux:API for the box).
+#
+# Every prompt is the same blank box with a blinking cursor: no title, no label, no name.
+#   1  (Linux) no tunnel to the box -> a captive portal: the blank box takes your sudo password, the venue's DNS opens
+#      for at most 5 minutes (a timer re-locks it even if you walk away), the portal page opens, Enter re-locks
+#   2  the lockdown check (when this device has it); all passing = nothing to release
+#   3  `ssh <op>@<box> release` with this device's release key, which the box pins to scripts/device-release-gate.sh:
+#      a laptop FIDO2 key asks its PIN in the blank box (and wants a touch); when the box answers "ready", the blank
+#      box takes your approval-key passphrase and it goes to the box on stdin (never a command line). The box signs
+#      this device's own release request with it. No answer within 10 minutes, or a wrong passphrase, LOCKS this
+#      device's key on the box until you unlock it there in your own shell.
+#
+# Settings (read, never sourced) from ~/.config/ctdc-release.conf, key=value:
+#   BOX=<box tailnet name>   OP=corporatetraveldc   KEY=~/.ssh/id_ctdc_release   CHECK=/usr/local/bin/dns-lockdown-check.sh
+#   SHOW=yes  (optional: a 2-word note when it finishes; by default nothing shows and the result is only logged)
+set -uo pipefail
+SELF="$(readlink -f "$0")"
+ANDROID=0; [[ "${PREFIX:-}" == *com.termux* ]] && ANDROID=1
+
+box() {   # the blank box: prints what was typed (nothing on cancel or after 10 minutes)
+  if [[ $ANDROID == 1 ]] && command -v termux-dialog >/dev/null; then
+    termux-dialog text -p -t " " 2>/dev/null | sed -n 's/^ *"text": "\(.*\)",\{0,1\}$/\1/p' | head -1
+  elif [[ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]] && command -v yad >/dev/null; then
+    yad --entry --hide-text --undecorated --no-buttons --center --on-top --skip-taskbar --title=" " --text="" \
+        --width=280 --timeout=600 2>/dev/null
+  elif [[ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]] && command -v zenity >/dev/null; then
+    zenity --entry --hide-text --title=" " --text="" --timeout=600 2>/dev/null
+  else
+    local v; IFS= read -r -s -t 600 v </dev/tty 2>/dev/null; echo >/dev/tty; printf '%s\n' "$v"
+  fi
+}
+# ssh asks for a FIDO2 PIN through here (SSH_ASKPASS); a touch notice (SSH_ASKPASS_PROMPT=none) shows nothing
+if [[ -n "${CTDC_ASKPASS:-}" ]]; then [[ "${SSH_ASKPASS_PROMPT:-}" == none ]] && exit 0; box; exit 0; fi
+
+say() {   # subtle by default: the result goes only to a private log (SHOW=yes in the settings shows a 2-word note)
+  local log="${XDG_CACHE_HOME:-$HOME/.cache}/ctdc-release.log"
+  mkdir -p "$(dirname "$log")" 2>/dev/null; printf '%s %s\n' "$(date -u +%FT%TZ)" "$1" >> "$log" 2>/dev/null; chmod 600 "$log" 2>/dev/null
+  [[ "$(get SHOW)" == yes ]] || return 0
+  if [[ $ANDROID == 1 ]] && command -v termux-toast >/dev/null; then termux-toast -s "$1"
+  elif command -v notify-send >/dev/null && [[ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]]; then notify-send -t 4000 " " "$1"
+  fi
+}
+CONF="${CTDC_RELEASE_CONF:-$HOME/.config/ctdc-release.conf}"
+get() { grep -m1 -E "^$1=" "$CONF" 2>/dev/null | cut -d= -f2- | tr -cd 'A-Za-z0-9._/:@~-'; }
+BOX="$(get BOX)"; OP="$(get OP)"; OP="${OP:-corporatetraveldc}"
+KEY="$(get KEY)"; KEY="${KEY:-$HOME/.ssh/id_ctdc_release}"; KEY="${KEY/#\~/$HOME}"
+CHECK="$(get CHECK)"; CHECK="${CHECK:-/usr/local/bin/dns-lockdown-check.sh}"
+[[ -n "$BOX" && -f "$KEY" ]] || { say "not set up"; exit 2; }
+# StrictHostKeyChecking=yes: a key-bound run has no terminal, so an unknown host key is refused, never asked about
+# (connect once by hand first so the box's host key is recorded)
+SSH=(ssh -i "$KEY" -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=8 -o ServerAliveInterval=15)
+reach() { tailscale ping -c 1 --timeout 5s "$BOX" >/dev/null 2>&1; }   # Linux; Android goes straight to the box
+
+if [[ $ANDROID == 0 ]]; then
+  WIFI="$(ip -4 route show default table main | awk '$5!="tailscale0"{print $5; exit}')"
+  relock() { sudo -n resolvectl revert "$WIFI" 2>/dev/null; sudo -n tailscale set --exit-node="$BOX" --exit-node-allow-lan-access=true
+             sudo -n systemctl stop ctdc-portal-revert.timer 2>/dev/null; true; }
+  [[ "${1:-}" == --relock ]] && { relock; exit 0; }
+  if ! reach; then
+    pw="$(box)"
+    printf '%s\n' "$pw" | sudo -S -p '' -v 2>/dev/null || { pw=""; say "denied"; exit 1; }
+    pw=""
+    dns="$(nmcli -g DHCP4.OPTION device show "$WIFI" | sed -n 's/^domain_name_servers = //p' | head -1)"
+    [[ -n "$dns" ]] || { say "no portal DNS"; exit 1; }
+    sudo -n systemd-run --quiet --on-active=5min --unit=ctdc-portal-revert "$SELF" --relock
+    sudo -n tailscale set --exit-node=
+    sudo -n resolvectl dns "$WIFI" $dns; sudo -n resolvectl domain "$WIFI" '~.'
+    xdg-open http://neverssl.com >/dev/null 2>&1 &
+    box >/dev/null                                   # Enter in the blank box once the portal says you're online
+    relock
+    for _i in $(seq 1 30); do reach && break; sleep 2; done
+  fi
+fi
+
+if [[ -x "$CHECK" ]] && "$CHECK" >/dev/null 2>&1; then say "clear"; exit 0; fi
+
+export SSH_ASKPASS="$SELF" SSH_ASKPASS_REQUIRE=force CTDC_ASKPASS=1
+coproc GATE { "${SSH[@]}" "$OP@$BOX" release 2>/dev/null; }
+unset CTDC_ASKPASS
+result="no answer"
+while IFS= read -r -t 630 line <&"${GATE[0]}"; do
+  case "$line" in
+    ready)  pw="$(CTDC_ASKPASS= box)"; printf '%s\n' "$pw" >&"${GATE[1]}"; pw="" ;;
+    signed) result="released"; break ;;
+    locked) result="locked"; break ;;
+    "no request"|refused) result="nothing pending"; break ;;
+  esac
+done
+eval "exec ${GATE[1]}>&-" 2>/dev/null
+say "$result"
+[[ "$result" == released ]] || exit 1
+if [[ -x "$CHECK" ]]; then
+  for _i in 1 2 3 4; do sleep 60; "$CHECK" >/dev/null 2>&1 && { say "clear"; exit 0; }; done
+fi

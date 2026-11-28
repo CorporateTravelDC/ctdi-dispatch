@@ -65,6 +65,7 @@ CONTEXT = ("infra",)               # known infrastructure (Tailscale relays): ne
 KEYS = {"CLIENTS", "TAILNET", "PROXY_CLIENTS", "IFACE", "CHECK_WINDOW_MIN", "QUARANTINE", "QUARANTINE_GRACE_MIN",
         "DEVICE_SSH_CHECK", "DEVICE_SSH_USER", "QUARANTINE_EXEMPT",
         "ALWAYS_ON_HOSTS", "ROUTED_RECENT_MIN", "OFF_TUNNEL_ALERT_MIN", "NTFY_P5_TOPICS", "CAPTIVE_MIN_HOLD_MIN", "RELEASE_GRACE_MIN",
+        "HOLD_NOTICE_TOPIC", "HOLD_NOTICE_PRIORITY",
         "RELEASE_APPROVAL_CMD", "RELEASE_APPROVAL_USER", "TAG_KEY_FILE", "PIHOLE_LOG", "OUT_DIR", "READ_GROUP", "SET_TIMEOUT", "INDEX_HOURS", "RDNS",
         "RESOLVER_LIST", "RESOLVER_LIST_URL", "RESOLVER_EXTRA_URLS", "RESOLVER_DOMAINS_URL", "RESOLVER_MIN",
         "INFRA_LIST", "INFRA_URL", "INFRA_CHECK_URL", "INFRA_SEED", "LEARNED_DAYS", "BLOCK", "ECH_NAMES", "ECH_PROBE_MAX", "METERED_IFACES", "DNSLOCK_COUNTER", "NTFY_URL", "NTFY_TOPIC", "NTFY_TOKEN_FILE"}
@@ -86,7 +87,8 @@ DEFAULTS = {"PIHOLE_LOG": "/var/log/pihole/pihole.log", "OUT_DIR": "/var/lib/ctd
             "TAILNET": "no", "CHECK_WINDOW_MIN": "10", "QUARANTINE": "no", "QUARANTINE_GRACE_MIN": "5", "QUARANTINE_EXEMPT": "",
             "DEVICE_SSH_CHECK": "no", "DEVICE_SSH_USER": "",
             "ALWAYS_ON_HOSTS": "", "ROUTED_RECENT_MIN": "30", "OFF_TUNNEL_ALERT_MIN": "5", "NTFY_P5_TOPICS": "",
-            "CAPTIVE_MIN_HOLD_MIN": "10", "RELEASE_GRACE_MIN": "30", "TAG_KEY_FILE": "/var/lib/ctdc-dnsleak/hold-tag.key", "RELEASE_APPROVAL_CMD": "", "RELEASE_APPROVAL_USER": ""}
+            "CAPTIVE_MIN_HOLD_MIN": "10", "RELEASE_GRACE_MIN": "30", "TAG_KEY_FILE": "/var/lib/ctdc-dnsleak/hold-tag.key", "RELEASE_APPROVAL_CMD": "", "RELEASE_APPROVAL_USER": "",
+            "HOLD_NOTICE_TOPIC": "", "HOLD_NOTICE_PRIORITY": "1"}
 # Tailscale's own address ranges: the only networks wider than 65536 addresses CLIENTS accepts (TAILNET=yes = both).
 TAILNET_RANGES = ("100.64.0.0/10", "fd7a:115c:a1e0::/48")
 ANS = re.compile(r"\b(?:reply|cached|cached-stale)\s+(\S+)\s+is\s+(\S+)")
@@ -184,6 +186,11 @@ def parse_conf(text: str) -> dict:
     if any(not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", x) for x in tp):
         raise ConfError("NTFY_P5_TOPICS: topic names, comma-separated")
     c["NTFY_P5_TOPICS"] = tp or [""]                       # empty = the normal NTFY_TOPIC
+    if c["HOLD_NOTICE_TOPIC"] and not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", c["HOLD_NOTICE_TOPIC"]):
+        raise ConfError("HOLD_NOTICE_TOPIC: a topic name, or empty")
+    if c["HOLD_NOTICE_PRIORITY"] not in ("1", "2", "3", "4", "5"):
+        raise ConfError("HOLD_NOTICE_PRIORITY: 1-5")
+    c["HOLD_NOTICE_PRIORITY"] = int(c["HOLD_NOTICE_PRIORITY"])
     if c["RELEASE_APPROVAL_CMD"] and (not c["RELEASE_APPROVAL_CMD"].startswith("/") or ".." in c["RELEASE_APPROVAL_CMD"].split("/")
                                       or " " in c["RELEASE_APPROVAL_CMD"]):
         raise ConfError("RELEASE_APPROVAL_CMD: an absolute path to a program, no arguments")
@@ -695,7 +702,7 @@ def load_sets(c: dict, runner=None) -> int:
 # `apply.sh release HOST|--all`. Never this host, a PROXY_CLIENTS address, or a QUARANTINE_EXEMPT host.
 DEVICE_PUBLIC = {"verdict", "verdict_since", "reason", "online", "window_open", "quarantined", "quarantined_at",
                  "os", "device_check", "device_check_at", "exempt", "captive_quarantine", "captive_since",
-                 "off_tunnel", "last_release", "names", "grace_until"}
+                 "off_tunnel", "last_release", "names", "grace_until", "hold_verified"}
 
 
 # Device TAGS (2026-11-28, operator): every screen, push and report names a device only as dev-<10 hex>, an HMAC of its
@@ -818,6 +825,28 @@ def signed_release(c: dict, host: str, since: float, runner=None, machine: str =
     return m.group(1) if m else ""
 
 
+def request_release(c: dict, host: str, reason: str, runner=None) -> str:
+    """File (or find) the pending captive-portal release request for HOST: RELEASE_APPROVAL_CMD `request` as
+    RELEASE_APPROVAL_USER. It does nothing until the operator signs it. Returns the request id, or ""."""
+    if not c["RELEASE_APPROVAL_CMD"]:
+        return ""
+    cmd = ["runuser", "-u", c["RELEASE_APPROVAL_USER"], "--", c["RELEASE_APPROVAL_CMD"], "request", "--host", host,
+           "--reason", reason[:200], "--filed-by-watch"]
+    try:
+        if runner:
+            out = runner(cmd)
+        else:
+            r = subprocess.run(cmd, capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
+            out = r.stdout if r.returncode == 0 else ""
+    except Exception:
+        return ""
+    for line in out.splitlines():
+        m = re.match(r"(?:requested|already pending) ([A-Za-z0-9_-]{4,64})(?: for dev-[0-9a-f]{10})?;", line.strip())
+        if m:
+            return m.group(1)
+    return ""
+
+
 def _held(d: dict) -> bool:
     return bool(d.get("quarantined") or d.get("captive_quarantine"))
 
@@ -838,7 +867,7 @@ def device_check(c: dict, host: str, script: Path, runner=None) -> list:
 
 
 def off_tunnel(c: dict, h: str, d: dict, r: dict, addrs, online: bool, fwd: int, last_fwd: float, now: float,
-               notify, nft=nft_quarantine, addr_protected=False):
+               notify, nft=nft_quarantine, addr_protected=False, requester=None):
     """ALWAYS_ON_HOSTS only. An episode starts when a host routed through this box within ROUTED_RECENT_MIN goes
     tailnet-Offline, or stays Online with no forwarded traffic. OFF_TUNNEL_ALERT_MIN later: ONE priority-5 push per
     episode (NTFY_P5_TOPIC). When it comes back (Online + forwarded traffic) after an ALERTED episode it is put in a
@@ -888,6 +917,16 @@ def off_tunnel(c: dict, h: str, d: dict, r: dict, addrs, online: bool, fwd: int,
         return
     if nft("add", addrs):
         d["captive_quarantine"], d["captive_since"] = True, now
+        if c["HOLD_NOTICE_TOPIC"]:
+            # 2026-11-27 (operator): the hold is announced QUIETLY (priority 1 by default: no sound, no status-bar icon)
+            # to a private topic, with the release request already filed. The device's own ctdc-release shortcut signs
+            # it: the operator's SSH approval signature and passphrase. Nothing in this push can release anything.
+            # 2026-11-28: the push names the device by its tag only.
+            rid = (requester or request_release)(c, h, f"auto: held after {int((now - ep['start']) // 60)} min off the tunnel")
+            d["release_request"] = rid
+            notify(f"{t}: pending", f"{t} is waiting{f' (ref {rid})' if rid else ''}. Run ctdc-release on it to sign.",
+                   c["HOLD_NOTICE_PRIORITY"], c["HOLD_NOTICE_TOPIC"])
+            return
         notify(f"dns-leak-watch: HELD {t} (troublesome captive portal?)",
                f"{t} is back after {int((now - ep['start']) // 60)} min off the tunnel. Forwarded traffic held; DNS to this "
                f"host and Tailscale keep working. Release: a signed captive-portal release, or automatically once it "
@@ -938,6 +977,15 @@ def evaluate_devices(c: dict, state: dict, root: dict, peers, self_addrs, elemen
                     elif cl == "blocked":                  # BLOCK=yes rejected it: an attempt that got nowhere
                         blk += delta
         q = sum(pass_q.get(a, 0) for a in addrs) + (proxy_q if fwd else 0)
+        # 2026-11-28: a hold is VERIFIED when the device is online on the tailnet AND still sends its traffic through
+        # this box (recorded, then dropped) within the last 15 minutes: proof it is held, not just off the tunnel
+        if d.get("captive_quarantine") or d.get("quarantined"):
+            if pe["online"] and fwd > 0:
+                r["hold_seen_at"] = now
+            d["hold_verified"] = bool(pe["online"] and now - r.get("hold_seen_at", 0) <= 15 * 60)
+        else:
+            d.pop("hold_verified", None)
+            r.pop("hold_seen_at", None)
         was_online, d["online"] = d.get("online", False), pe["online"]
         last_fwd = r.get("last_fwd_at", 0)
         if fwd > 0 and pe["online"]:
@@ -1088,6 +1136,8 @@ def device_summary(state: dict, now: float) -> list:
     for h, d in sorted(devs.items()):
         v = d.get("verdict") or ("offline" if not d.get("online") else "checking")
         extra = (" QUARANTINED" if d.get("quarantined") else "") + (" HELD(captive portal)" if d.get("captive_quarantine") else "")
+        if d.get("quarantined") or d.get("captive_quarantine"):
+            extra += " (verified: online, routed, dropped)" if d.get("hold_verified") else " (not verified: not routed here now)"
         if d.get("off_tunnel"):
             extra += f" OFF-TUNNEL since {_ts(d['off_tunnel']['since'])}"
         extra = extra or (" (exempt)" if d.get("exempt") else "")
