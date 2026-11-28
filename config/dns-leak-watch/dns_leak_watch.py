@@ -564,6 +564,14 @@ def process(elements, idx: Index, state: dict, c: dict, resolvers, now: float, d
     [(class, dest, proto, port, name)]."""
     seen = state.setdefault("seen", {})
     group = _mine_fn(c["CLIENTS"], c["PROXY_CLIENTS"])
+    # 2026-11-28: a destination is classified on first sight, so a Tailscale relay first seen before it was on the
+    # infra list stayed "hard-coded" for good. Every pass re-checks those against the current list.
+    if infra:
+        for k, r in seen.items():
+            if r.get("class") == "hardcoded" and in_nets(k.split("|")[0], infra):
+                r["class"], r["name"] = "infra", r.get("name") or "Tailscale relay"
+                r["reclassified_at"] = now
+                state["reclassified_infra"] = state.get("reclassified_infra", 0) + 1
     new = []
     for src, dest, proto, port, cnt in elements:
         host = (hostof or {}).get(src, "")
@@ -1556,9 +1564,11 @@ def seed_infra(c: dict) -> int:
 
 
 def refresh_infra(c: dict, fetch, cache: Path) -> str:
-    """INFRA_LIST = the community list (INFRA_URL) cross-checked against Tailscale's own DERP map (INFRA_CHECK_URL):
-    only addresses both carry are kept, so a stale or tampered community list can never silence an alert for an
-    address Tailscale does not run. Official map unreachable: the last good INFRA_LIST stays (or, on a first run,
+    """INFRA_LIST = Tailscale's own DERP map (INFRA_CHECK_URL), fetched from Tailscale's control server: every relay it
+    lists is kept. The community list (INFRA_URL) is only compared with it: its entries the official map does not carry
+    are dropped and reported, so a stale or tampered community list can never silence an alert for an address
+    Tailscale does not run. (2026-11-28: keeping only the addresses BOTH lists carry dropped every relay the community
+    list had not caught up with yet, and those relays were reported as hard-coded.) Official map unreachable: the last good INFRA_LIST stays (or, on a first run,
     INFRA_SEED, the bundler's pinned submodule copy, is installed as-is). Returns a one-line status."""
     dest = Path(c["INFRA_LIST"])
     comm, _ = _fetch_cached(c, c["INFRA_URL"], fetch, cache) if c["INFRA_URL"] else (None, False)
@@ -1571,14 +1581,14 @@ def refresh_infra(c: dict, fetch, cache: Path) -> str:
         return "infra list: official relay map unavailable; last good list kept"
     if comm:
         cn = {str(n.network_address) for n in parse_resolvers(comm)[0] if n.num_addresses == 1}
-        keep, dropped = sorted(cn & official), sorted(cn - official)
-        src = "jmaddington/tailscale-ips, cross-checked against Tailscale's DERP map"
+        keep, dropped = sorted(official), sorted(cn - official)
+        src = "Tailscale's DERP map, compared with jmaddington/tailscale-ips"
     else:
         keep, dropped, src = sorted(official), [], "Tailscale's DERP map (community list unavailable)"
     _write_list(dest, keep, src)
     return (f"infra list: {len(keep)} Tailscale relay addresses ({src})"
             + (f"; {len(dropped)} community entr(ies) NOT in the official map dropped: {', '.join(dropped[:5])}" if dropped else "")
-            + (f"; {len(official - set(keep))} official-only" if comm and official - set(keep) else ""))
+            + (f"; {len(official - cn)} not yet on the community list" if comm and official - cn else ""))
 
 
 def _write_list(dest: Path, addrs, source: str):
