@@ -664,13 +664,15 @@ def rconf(tmp_path, **kw):
     return conf(tmp_path, **base)
 
 
-def test_infra_is_the_community_list_cross_checked_against_the_official_map(tmp_path):
+def test_infra_is_the_official_map_and_the_community_list_is_only_compared(tmp_path):
     c = rconf(tmp_path)
     table = {"doh.txt": "203.0.113.53\n", "extra.txt": "203.0.113.54\n", "domains.txt": "",
              "ts.txt": f"{RELAY}\n2001:db8::200\n203.0.113.66\n", "derpmap": DERP}
     assert dl.refresh_resolvers(c, fetch=fetcher(table), iface="end0", loader=lambda: False) == 0
     infra = [l for l in (tmp_path / "infra.txt").read_text().splitlines() if not l.startswith("#")]
-    assert infra == ["198.51.100.200", "2001:db8::200"]                               # 203.0.113.66 is not Tailscale's
+    official = sorted(dl.derp_addresses(DERP))
+    assert infra == official and "198.51.100.201" in infra   # 2026-11-28: a relay not on the community list is kept
+    assert "203.0.113.66" not in infra                                                 # not Tailscale's: never kept
     assert "jmaddington/tailscale-ips" in (tmp_path / "infra.txt").read_text()
     table["derpmap"] = OSError("down")
     dl.refresh_resolvers(c, fetch=fetcher(table), iface="end0", loader=lambda: False)  # last good copy of the map
@@ -991,3 +993,14 @@ def test_the_record_is_keyed_by_the_stable_node_id_when_whois_has_no_machine_key
     _, st, _ = held_run(tmp_path, cconf(tmp_path), [(m, h, sid, o, n, q) for m, h, _, o, n, q in HOLD]
                         + [(21, "phone-renamed", sid, True, 8, True)])
     assert list(st["devices"]) == [sid] and st["devices"][sid]["captive_quarantine"] is True   # rename kept the hold
+
+
+def test_a_relay_first_seen_as_hard_coded_is_reclassified_once_it_is_on_the_infra_list(tmp_path):
+    c = conf(tmp_path)
+    st = {"seen": {"198.51.100.201|udp|3478": {"first": NOW, "class": "hardcoded", "name": "", "conns": 4, "last_cnt": {}},
+                   "203.0.113.66|tcp|443": {"first": NOW, "class": "hardcoded", "name": "", "conns": 1, "last_cnt": {}}}}
+    infra = [__import__("ipaddress").ip_network("198.51.100.201/32")]
+    dl.process([], dl.Index(), st, c, [], NOW, infra=infra)
+    assert st["seen"]["198.51.100.201|udp|3478"]["class"] == "infra"                   # now known: no longer hard-coded
+    assert st["seen"]["203.0.113.66|tcp|443"]["class"] == "hardcoded"                  # not a relay: untouched
+    assert st["reclassified_infra"] == 1
