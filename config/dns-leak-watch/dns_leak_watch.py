@@ -61,7 +61,7 @@ STALE_HORIZON_DAYS = 30            # answers older than this are forgotten (cach
 FINDINGS_KEEP_DAYS = 7
 BYPASS = ("dns53", "dot", "doq", "doh")
 HARD = ("hardcoded", "other-client", "cached-stale")
-CONTEXT = ("infra",)               # known infrastructure (Tailscale relays): never a finding, listed for context
+CONTEXT = ("infra", "media")      # known infrastructure (Tailscale relays) and real-time media: listed, never pushed
 KEYS = {"CLIENTS", "TAILNET", "PROXY_CLIENTS", "IFACE", "CHECK_WINDOW_MIN", "QUARANTINE", "QUARANTINE_GRACE_MIN",
         "DEVICE_SSH_CHECK", "DEVICE_SSH_USER", "QUARANTINE_EXEMPT",
         "ALWAYS_ON_HOSTS", "ROUTED_RECENT_MIN", "OFF_TUNNEL_ALERT_MIN", "NTFY_P5_TOPICS", "CAPTIVE_MIN_HOLD_MIN", "RELEASE_GRACE_MIN",
@@ -487,6 +487,11 @@ def classify_destination(dest: str, proto: str, port: int, idx: Index, mine, res
         return "doh", name
     if tier != "lookup" and in_nets(dest, infra):
         return "infra", name or "Tailscale relay"
+    # 2026-11-28: UDP to a high port with no DNS answer behind it is how calls carry their media (the app learns the
+    # relay's address from its call server, never from DNS). Not DNS, not a bypass: listed under its own heading, and
+    # no push. DNS ports never land here (handled above).
+    if tier == "hardcoded" and proto == "udp" and port >= 1024:
+        return "media", name or "real-time media (no DNS by design)"
     return tier, name
 
 
@@ -566,12 +571,25 @@ def process(elements, idx: Index, state: dict, c: dict, resolvers, now: float, d
     group = _mine_fn(c["CLIENTS"], c["PROXY_CLIENTS"])
     # 2026-11-28: a destination is classified on first sight, so a Tailscale relay first seen before it was on the
     # infra list stayed "hard-coded" for good. Every pass re-checks those against the current list.
-    if infra:
-        for k, r in seen.items():
-            if r.get("class") == "hardcoded" and in_nets(k.split("|")[0], infra):
-                r["class"], r["name"] = "infra", r.get("name") or "Tailscale relay"
-                r["reclassified_at"] = now
+    for k, r in seen.items():               # 2026-11-28: by the same rules as a new destination, resolvers included
+        if r.get("class") != "hardcoded":
+            continue
+        d, p, port = k.split("|")
+        port = int(port)
+        new_cls = None
+        if port == 443 and in_nets(d, resolvers):
+            new_cls = "doh"
+        elif infra and in_nets(d, infra):
+            new_cls = "infra"
+        elif p == "udp" and port >= 1024:
+            new_cls = "media"
+        if new_cls:
+            r["class"], r["reclassified_at"] = new_cls, now
+            if new_cls == "infra":
+                r["name"] = r.get("name") or "Tailscale relay"
                 state["reclassified_infra"] = state.get("reclassified_infra", 0) + 1
+            state.setdefault("reclassified", {})
+            state["reclassified"][new_cls] = state["reclassified"].get(new_cls, 0) + 1
     new = []
     for src, dest, proto, port, cnt in elements:
         host = (hostof or {}).get(src, "")
@@ -1197,6 +1215,51 @@ def release(c: dict, host: str, nft=nft_quarantine) -> int:
     return 0 if hosts or host == "--all" else 1
 
 
+def forget(c: dict, host: str, peers=None, nft=nft_quarantine) -> int:
+    """2026-11-28: remove a device record that no longer matches anything on the tailnet: a record kept under an old
+    name (the phone renamed before records moved to node IDs), or a removed device. Refused for any record whose node
+    ID or name is on the live tailnet: a live device's record is not forgettable, only releasable."""
+    out = Path(c["OUT_DIR"])
+    if peers is None:
+        peers, _ = tailscale_peers(c)
+    if peers is None:
+        print("dns-leak-watch: Tailscale could not be read; nothing forgotten")
+        return 1
+    with _locked(out):
+        _TAG_KEY["key"] = load_tag_key(c)
+        sp, rp = out / "state.json", out / "root-state.json"
+        state = json.loads(sp.read_text()) if sp.exists() else {}
+        root = json.loads(rp.read_text()) if rp.exists() else {}
+        devs = state.get("devices", {})
+        want = host.lower()
+        hits = [k for k, d in devs.items()
+                if want in ((d.get("host") or k).lower(), tag_of(k), *(n.lower() for n in d.get("names") or []))]
+        live_ids = {p.get("id") for p in peers if p.get("id")}
+        live_names = {n.lower() for p in peers for n in (p["host"], *(p.get("aliases") or []))}
+        if not hits:
+            print("dns-leak-watch: no device record by that name or tag")
+            return 1
+        gone = []
+        for k in hits:
+            d = devs[k]
+            names = {(d.get("host") or k).lower(), *(n.lower() for n in d.get("names") or [])}
+            by_id = device_id("", k) == k                  # a record keyed by a node ID / machine key, not a name
+            if (k in live_ids) if by_id else bool(names & live_names):
+                print(f"dns-leak-watch: {tag_of(k)} is a LIVE device on the tailnet; not forgotten (release it instead)")
+                continue
+            nft("delete", root.get("devices", {}).get(k, {}).get("addrs", []))
+            devs.pop(k, None)
+            root.get("devices", {}).pop(k, None)
+            gone.append(tag_of(k))
+        _write_private(sp, json.dumps(state), 0, 0o600)
+        tmp = rp.with_suffix(".tmp")
+        tmp.write_text(json.dumps(root))
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, rp)
+    print("dns-leak-watch: forgotten: " + (", ".join(gone) if gone else "none"))
+    return 0 if gone else 1
+
+
 def device_summary(state: dict, now: float) -> list:
     devs = state.get("devices", {})
     if not devs:
@@ -1317,6 +1380,9 @@ def summary_text(state: dict, counters: dict, now: float, resolvers) -> str:
     L += [fmt(k, v) for k, v in rows(("other-client", "cached-stale"))[:60]] or ["  (none)"]
     L += ["", "-- known infrastructure, never alerted (Tailscale relays: reached by address by design)"]
     L += [fmt(k, v) for k, v in rows(("infra",))[:40]] or ["  (none)"]
+    L += ["", "-- real-time media, never alerted (UDP to a high port with no DNS answer: call media relays learn their "
+              "address from the call server, not DNS)"]
+    L += [fmt(k, v) for k, v in rows(("media",))[:40]] or ["  (none)"]
     if state.get("ech_names"):
         L += ["", f"-- ECH-capable names this tailnet looked up: {len(state['ech_names'])} (their TLS hides the site name"
                   " on the wire; Pi-hole still filtered the lookup itself)"]
@@ -1774,7 +1840,7 @@ def diagnose(c: dict, seconds: int) -> int:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("cmd", choices=["render-nft", "run", "status", "refresh-resolvers", "check-resolvers", "diagnose", "release", "tag",
+    ap.add_argument("cmd", choices=["render-nft", "run", "status", "refresh-resolvers", "check-resolvers", "diagnose", "release", "tag", "forget",
                                     "load-sets"])
     ap.add_argument("--conf", default="/etc/ctdc-dnsleak/dnsleak.conf")
     ap.add_argument("--file")
@@ -1797,6 +1863,11 @@ def main(argv=None) -> int:
         return refresh_resolvers(c)
     if a.cmd == "load-sets":
         return load_sets(c)
+    if a.cmd == "forget":                    # root only: drop a STALE device record (gone from the tailnet)
+        if not a.host or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]{0,62}", a.host):
+            print("dns-leak-watch: forget needs --host NAME or TAG", file=sys.stderr)
+            return 2
+        return forget(c, a.host)
     if a.cmd == "tag":                       # root only: the tag of the device known by NAME (prints only the tag)
         if not a.host or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]{0,62}", a.host):
             print("dns-leak-watch: tag needs --host NAME", file=sys.stderr)

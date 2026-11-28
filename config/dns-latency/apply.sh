@@ -6,7 +6,7 @@
 #                          dns.slice and the guard unit, start the guard. --move-dns also puts Pi-hole and Unbound in
 #                          dns.slice and restarts them once (about a second without DNS); without it the drop-ins are
 #                          installed and take effect at their next restart.
-#   set KEY=VALUE          change one config key (validated by the installed copy); the guard restarts
+#   set KEY=VALUE [...]    change one or more config keys (validated together); the guard restarts once
 #   probe                  one timed window through Pi-hole, printed (before/after checks)
 #   status                 units, slices, and the guard's last report
 #   remove                 stop the guard (the model server's CPU values are restored), remove the drop-ins and the slice
@@ -45,14 +45,19 @@ install_all() {
   status
 }
 
-set_key() {
-  [[ "${1:-}" =~ ^([A-Z_]{2,40})=(.*)$ && "$1" != *$'\n'* ]] || die "set needs KEY=VALUE (one line)"
-  local key="${BASH_REMATCH[1]}" tmp; tmp="$(mktemp)"
-  { grep -v -E "^${key}=" "$CONF" || true; printf '%s\n' "$1"; } > "$tmp"
-  python3 "$LIB/dns_latency_guard.py" status --conf "$tmp" >/dev/null || { rm -f "$tmp"; die "$key: does not validate; unchanged"; }
+set_key() {   # 2026-11-28: one or more KEY=VALUE, validated together, ONE restart (four in a row hit systemd's start limit)
+  (( $# )) || die "set needs KEY=VALUE [KEY=VALUE ...]"
+  local tmp nxt kv key keys=(); tmp="$(mktemp)"; cp "$CONF" "$tmp"
+  for kv in "$@"; do
+    [[ "$kv" =~ ^([A-Z_]{2,40})=(.*)$ && "$kv" != *$'\n'* ]] || { rm -f "$tmp"; die "set needs KEY=VALUE (one line each)"; }
+    key="${BASH_REMATCH[1]}"; keys+=("$key"); nxt="$(mktemp)"
+    { grep -v -E "^${key}=" "$tmp" || true; printf '%s\n' "$kv"; } > "$nxt"; mv -f "$nxt" "$tmp"
+  done
+  python3 "$LIB/dns_latency_guard.py" status --conf "$tmp" >/dev/null || { rm -f "$tmp"; die "${keys[*]}: does not validate; unchanged"; }
   install -m 0644 -o root -g root "$tmp" "$CONF"; rm -f "$tmp"
+  systemctl reset-failed ctdc-dnslat-guard.service 2>/dev/null || true
   systemctl restart ctdc-dnslat-guard.service || true
-  echo "dns-latency: $key set"
+  echo "dns-latency: ${keys[*]} set"
 }
 
 status() {
@@ -74,9 +79,9 @@ remove_all() {
 
 case "${1:-}" in
   install) shift; install_all "$@" ;;
-  set) shift; set_key "${1:-}" ;;
+  set) shift; set_key "$@" ;;
   probe) python3 "$LIB/dns_latency_guard.py" probe --conf "$CONF" ;;
   status) status ;;
   remove) remove_all ;;
-  *) die "usage: apply.sh install [--move-dns] | set KEY=VALUE | probe | status | remove" ;;
+  *) die "usage: apply.sh install [--move-dns] | set KEY=VALUE [...] | probe | status | remove" ;;
 esac

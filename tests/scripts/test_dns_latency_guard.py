@@ -168,3 +168,10 @@ def test_the_originals_are_captured_fresh_after_returning_to_rung_0(tmp_path):
     for i in range(2):
         dlg.once(c, st, 10.0 + i, lookup=lambda n: 40, load=lambda: 30.0)
     assert st["orig"][str(t)]["weight"] == "8000"
+
+
+def test_set_takes_several_keys_and_restarts_once():
+    a = (REPO / "config/dns-latency/apply.sh").read_text()
+    body = a.split("set_key() {")[1].split("\n}\n")[0]
+    assert body.count("systemctl restart") == 1 and "reset-failed" in body and 'for kv in "$@"' in body
+    assert 'set) shift; set_key "$@"' in a

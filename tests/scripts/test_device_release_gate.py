@@ -241,3 +241,14 @@ def test_a_relogin_hold_is_cleared_by_a_pass_signed_on_the_device(env, monkeypat
     assert rc == 0 and asked == [("pass", "phone")] and (g._passes() / "phone").exists()
     assert receipts and receipts[0][:2] == ("pass", "phone")
     assert receipts[0][2] == (tmp_path / "access/rebind/phone").stat().st_mtime
+
+
+def test_one_pin_per_node_and_unpin_by_tag(env, capsys):
+    st = '{"Peer": {"x": {"HostName": "pad", "DNSName": "pad-console.example.ts.net.", "TailscaleIPs": ["100.64.0.13"]}}}'
+    run = lambda cmd: st if cmd[1] == "status" else '{"Node": {"StableID": "nAbCdEf123CNTRL"}}'
+    assert g.pin("pad", runner=run) == 0
+    capsys.readouterr()
+    assert g.pin("pad-console", runner=run) == 1                           # the same node under a second name: refused
+    assert "already pinned as" in capsys.readouterr().out and not g.pinned("pad-console")
+    assert g.unpin(g.dev_tag("pad")) == 0 and not g.pinned("pad")
+    assert g.pin("pad-console", runner=run) == 0                           # now it may take the other name

@@ -538,11 +538,49 @@ def build(c: dict, fetch=None, now: float | None = None, iface=None, gravity=Non
     print(f"blocklist-merge: merged list {stats['merged_entries']:,} entries ({stats['abp_parents']:,} ||parent^ + "
           f"{stats['exact']:,} exact) from {stats['blp_entries']:,} BLP entries; HaGeZi covers {stats['hagezi_covered']:,}; "
           f"pruned {stats['pruned_dead']:,} under {len(dead):,} dead domains; archive: {arch}; gravity {g}")
+    progress_note(c, now)
     if seen:
         push(c, f"blocklist-merge: {len(seen)} pruned domain(s) looked up here",
              f"{', '.join(sorted(seen)[:5])}{' ...' if len(seen) > 5 else ''}: moved to the front of the check queue; "
              f"back in the list if alive. {out}/report.txt", 3)
     return 0 if ok else 1
+
+
+def progress_note(c: dict, now: float, notify=None) -> dict:
+    """2026-11-28: the liveness checks (User=unbound) cannot push, so the daily build (root) reports their progress:
+    one quiet line a day, and a push the first time every registrable domain has been checked once. Kept in
+    OUT_DIR/check-progress.json."""
+    send = notify or (lambda t, m, p: push(c, t, m, p))
+    db = results_db(Path(c["CHECK_DIR"]) / "results.sqlite")
+    if db is None:
+        return {}
+    with contextlib.closing(db):
+        st = Counter(dict(db.execute("SELECT state, count(*) FROM reg GROUP BY state").fetchall()))
+    total = sum(st.values())
+    if not total:
+        return {}
+    pf = Path(c["OUT_DIR"]) / "check-progress.json"
+    try:
+        prev = json.loads(pf.read_text())
+    except (OSError, ValueError):
+        prev = {}
+    un = st.get("unchecked", 0)
+    done = total - un
+    day = _ts(now)
+    rec = {**prev, "at": now, "total": total, "unchecked": un, "states": dict(st)}
+    per_day = max(1, c["CHECK_PER_DAY"])
+    if un == 0 and not prev.get("complete_at"):
+        rec["complete_at"] = now
+        send("blocklist-merge: first full liveness pass complete",
+             f"all {total:,} registrable domains checked once: alive {st.get('alive', 0):,}, not resolving yet "
+             f"{st.get('nx-pending', 0):,}, confirmed dead {st.get('dead', 0):,}. {c['OUT_DIR']}/report.txt", 3)
+    elif un and prev.get("day") != day:
+        send("blocklist-merge: liveness pass progress",
+             f"{done:,} of {total:,} registrable domains checked ({100 * done / total:.1f}%); about "
+             f"{un / per_day:.1f} days left at {per_day:,}/day (hours above LOAD_MAX are skipped).", 2)
+    rec["day"] = day
+    write_atomic(pf, json.dumps(rec, indent=1), gid=_gid(c))
+    return rec
 
 
 def report_text(c: dict, s: dict) -> str:

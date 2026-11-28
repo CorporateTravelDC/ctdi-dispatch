@@ -191,9 +191,24 @@ def decide(state: dict, peers: list[dict], allowlist: bool, reauth_passes: bool 
     by_machine = {v["machine"]: h for h, v in pins.items()}
     snap = (ld or {}).get("nodekeys") or {}
     allow, cut, gate, notes, peers_out = [], [], [], [], []
+    names_of = {}
+    for h, v in pins.items():
+        names_of.setdefault(v["machine"], []).append(h)
     for p in peers:
         host = by_machine.get(p["machine"]) if p["machine"] else None
         who = {"host": p["host"], "pinned_as": host or "", "state": ""}
+        # 2026-11-28: if one node is pinned under several names, a lock, pass or hold under ANY of them is the node's
+        alln = set(names_of.get(p["machine"], [])) if host else set()
+        if host and (alln & locked):
+            cut += p["ips"]; who["state"] = "LOCKED: cut off"
+            peers_out.append(who)
+            continue
+        if host and (alln & set(rebind)) and not (alln & passes):
+            gate += p["ips"]; who["state"] = "HELD: re-logged in, gate-only until a signed pass"
+            peers_out.append(who)
+            continue
+        if host and (alln & passes):
+            host = sorted(alln & passes)[0]
         if host is None:
             who["state"] = "unpinned" + (" (a pinned NAME on another machine)" if p["host"] in pins else "")
             if ld is not None:
