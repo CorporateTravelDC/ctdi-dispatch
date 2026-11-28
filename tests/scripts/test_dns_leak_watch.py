@@ -1044,3 +1044,21 @@ def test_forget_drops_a_stale_record_and_refuses_a_live_device(tmp_path, capsys)
     assert "LIVE device" in capsys.readouterr().out and MK_A in json.loads((tmp_path / "out/state.json").read_text())["devices"]
     assert dl.forget(c, "phone", peers=None or live, nft=nft) == 1
     assert dl.forget(c, "nothing-like-it", peers=live, nft=nft) == 1
+
+
+def test_forget_drops_a_name_keyed_duplicate_that_shares_a_live_devices_tailnet_name(tmp_path, capsys):
+    c = cconf(tmp_path)
+    held_run(tmp_path, c, HOLD[:2])                                      # the live device's own record, by node identity
+    st = json.loads((tmp_path / "out/state.json").read_text())
+    st["devices"]["phone-pre-rename"] = {"verdict": "PASS", "online": False, "host": "phone-pre-rename",
+                                         "names": ["phone-tailnet-name"]}  # the old record still carries the live alias
+    (tmp_path / "out/state.json").write_text(json.dumps(st))
+    live = [{"host": "phone", "aliases": ["phone-tailnet-name"], "id": MK_A, "addrs": [PH], "os": "android", "online": True}]
+    assert dl.forget(c, "phone-pre-rename", peers=live, nft=Nft()) == 0
+    st = json.loads((tmp_path / "out/state.json").read_text())
+    assert "phone-pre-rename" not in st["devices"] and MK_A in st["devices"]
+    # but a name-keyed record for a live device that has NO node-ID record yet is still refused
+    st["devices"] = {"phone": {"host": "phone", "names": []}}
+    (tmp_path / "out/state.json").write_text(json.dumps(st))
+    live2 = [{"host": "phone", "aliases": [], "id": "nZzZzZz999CNTRL", "addrs": [PH], "os": "android", "online": True}]
+    assert dl.forget(c, "phone", peers=live2, nft=Nft()) == 1

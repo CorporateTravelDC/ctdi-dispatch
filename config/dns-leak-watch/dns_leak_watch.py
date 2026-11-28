@@ -1235,7 +1235,11 @@ def forget(c: dict, host: str, peers=None, nft=nft_quarantine) -> int:
         hits = [k for k, d in devs.items()
                 if want in ((d.get("host") or k).lower(), tag_of(k), *(n.lower() for n in d.get("names") or []))]
         live_ids = {p.get("id") for p in peers if p.get("id")}
-        live_names = {n.lower() for p in peers for n in (p["host"], *(p.get("aliases") or []))}
+        # names of live devices that have NO node-ID record yet: only those make a name-keyed record live. A name-keyed
+        # record beside the live device's own node-ID record is a leftover duplicate (2026-11-28: the pre-rename record
+        # still carried the phone's live tailnet name, and forget refused it).
+        live_names = {n.lower() for p in peers if p.get("id") not in devs
+                      for n in (p["host"], *(p.get("aliases") or []))}
         if not hits:
             print("dns-leak-watch: no device record by that name or tag")
             return 1
