@@ -341,3 +341,10 @@ def test_the_firewall_and_the_leak_watch_compute_the_same_tag():
     k = bytes(range(32))
     for n in ("asus", "Phone", "office-pc"):
         assert da.tag_of(n, k) == dl.tag_of(n, k) and da.tag_of(n, b"") == dl.tag_of(n, b"")
+
+
+def test_peers_take_the_stable_node_id_when_whois_has_no_machine_key():
+    status = json.dumps({"Peer": {"a": {"HostName": "asus", "ID": "nAbCdEf123CNTRL", "TailscaleIPs": ["100.64.0.11"]}}})
+    who = json.dumps({"Node": {"StableID": "nAbCdEf123CNTRL", "Key": "nodekey:a"}})
+    peers = da.tailnet_peers(lambda cmd: status if cmd[1] == "status" else who)
+    assert peers[0]["machine"] == "nAbCdEf123CNTRL" and peers[0]["nodekey"] == "nodekey:a"

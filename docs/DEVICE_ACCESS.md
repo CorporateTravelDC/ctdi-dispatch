@@ -38,6 +38,10 @@ device's own `ctdc-release`, with the operator's approval passphrase) or a Tails
 (`REAUTH_PASSES=yes`: its node key differs from the one recorded when the lockdown began). With Tailnet Lock on, that
 re-authentication already needed a trusted signature. `REAUTH_PASSES=no` leaves only the signed pass.
 
+**Identity (2026-11-28).** "Machine key" on this page means the device's Tailscale identity as the box can read it.
+`tailscale whois` here exposes no peer machine key, so it is the **stable node ID** (`Node.StableID`): stable through
+renames and re-logins, new on a reinstall, which with Tailnet Lock on needs a trusted signature. Pins hold that ID.
+
 ## The Tailnet Lock pin (the rogue-signer failsafe)
 
 `/etc/ctdc-devaccess/tailnet-lock.pin` (root-owned, outside the repo, like the manifest signing pin) lists the

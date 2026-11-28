@@ -214,3 +214,16 @@ def test_pin_finds_the_device_by_its_tailnet_name_or_a_host_name_with_spaces(env
     assert g.pinned("pad-console-name") == "mkey:0123456789abcdef"
     assert g.peer_ips("pad-renamed", runner=run) == ["100.64.0.13"]       # the host name, its spaces stripped
     assert g.peer_ips("nothing-like-it", runner=run) == []
+
+
+# -- 2026-11-28: the live `tailscale whois` gives no Machine for a peer; the stable node ID is the identity --------
+REAL_WHOIS = '{"Node": {"ID": 123, "StableID": "nAbCdEf123CNTRL", "Key": "nodekey:ffff", "Name": "x"}}'
+
+
+def test_pin_and_the_silent_pass_use_the_stable_node_id_when_whois_has_no_machine_key(env, capsys):
+    st = '{"Peer": {"x": {"HostName": "newpad", "ID": "nAbCdEf123CNTRL", "TailscaleIPs": ["100.64.0.13"]}}}'
+    run = lambda cmd: st if cmd[1] == "status" else REAL_WHOIS
+    assert g.pin("newpad", runner=run) == 0 and g.pinned("newpad") == "nAbCdEf123CNTRL"
+    assert g.tailnet_pass("newpad", "100.64.0.13", lambda cmd: REAL_WHOIS) == ""
+    other = '{"Node": {"StableID": "nZzZzZz999CNTRL"}}'
+    assert g.tailnet_pass("newpad", "100.64.0.13", lambda cmd: other) == "machine identity does not match the pin"
