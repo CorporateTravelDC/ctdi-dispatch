@@ -348,3 +348,85 @@ def test_peers_take_the_stable_node_id_when_whois_has_no_machine_key():
     who = json.dumps({"Node": {"StableID": "nAbCdEf123CNTRL", "Key": "nodekey:a"}})
     peers = da.tailnet_peers(lambda cmd: status if cmd[1] == "status" else who)
     assert peers[0]["machine"] == "nAbCdEf123CNTRL" and peers[0]["nodekey"] == "nodekey:a"
+
+
+# -- 2026-11-28: the binding tripwire (keyed hash of node ID + node key per pinned device) ---------------------------
+def _bind_setup(tmp_path):
+    (tmp_path / "p").write_text("asus mkey:a1\n")
+    (tmp_path / "tag.key").write_text(bytes(range(32)).hex())
+    return conf(tmp_path, f"TAG_KEY_FILE={tmp_path}/tag.key\n")
+
+
+def test_a_relogin_holds_only_that_device_until_a_signed_pass(tmp_path):
+    c = _bind_setup(tmp_path)
+    sent = []
+    r = _go(c, notify=lambda c_, t: sent.append(t))
+    assert r["gate"] == 0 and not sent                                        # first sight: the binding is recorded
+    led = json.loads((tmp_path / "ledger.json").read_text())
+    assert "a1" not in json.dumps(led["bindings"]) and "nodekey" not in json.dumps(led["bindings"])   # hashes only
+    r = _go(c, peers_run=_peers_run("nodekey:a-relogin"), notify=lambda c_, t: sent.append(t))
+    assert r["gate"] == 1 and not r["lockdown"] and any("re-logged in" in t for t in sent)
+    assert (tmp_path / "s/rebind/asus").exists() and "asus" not in sent[0]   # the notice names the tag only
+    _go(c, peers_run=_peers_run("nodekey:a-relogin"), notify=lambda c_, t: sent.append(t))
+    assert len([t for t in sent if "re-logged in" in t]) == 1                 # once
+    r = _go(c, peers_run=_peers_run("nodekey:a-relogin"), verify=lambda *a: False)
+    assert r["gate"] == 1                                                     # no verified pass: still held
+    (tmp_path / "signers").write_text("op x\n")
+    (tmp_path / "s/receipts").mkdir(parents=True, exist_ok=True)
+    rec = {"id": "appr_p1", "kind": "device-access", "requester": "operator:a", "expires_at": 9e9, "resolved_by": "op",
+           "command": json.dumps({"host": "asus", "type": "device-access", "what": "pass"}, sort_keys=True,
+                                 separators=(",", ":")), "command_pattern": "device-access-pass-asus",
+           "reasoning": "", "resolution_sig": "QQ=="}
+    (tmp_path / "s/receipts/pass-asus").write_text(json.dumps(rec))
+    r = _go(c, peers_run=_peers_run("nodekey:a-relogin"), verify=lambda *a: True)
+    assert r["gate"] == 0 and not (tmp_path / "s/rebind/asus").exists()      # the new binding accepted
+    r = _go(c, peers_run=_peers_run("nodekey:a-relogin"))
+    assert r["gate"] == 0                                                     # and it stays accepted
+
+
+def test_a_pinned_name_on_a_different_node_starts_a_lockdown(tmp_path):
+    c = _bind_setup(tmp_path)
+    _go(c)
+    status = json.dumps({"Peer": {"x": {"HostName": "asus", "TailscaleIPs": ["100.64.0.12"], "ID": "nNEWNODE01CNTRL"}}})
+    who = json.dumps({"Node": {"StableID": "nNEWNODE01CNTRL", "Key": "nodekey:new"}})
+    sent = []
+    r = _go(c, peers_run=lambda cmd: status if cmd[1] == "status" else who, notify=lambda c_, t: sent.append(t))
+    assert r["lockdown"] and r["cut"] == 1 and any("different Tailscale node" in t for t in sent)
+
+
+def test_a_pinned_node_gone_from_the_tailnet_is_a_quiet_alert_only(tmp_path):
+    c = _bind_setup(tmp_path)
+    _go(c)
+    sent = []
+    empty = lambda cmd: json.dumps({"Peer": {}})
+    r = _go(c, peers_run=empty, notify=lambda c_, t: sent.append(t))
+    assert not r["lockdown"] and len(sent) == 1 and "gone from the tailnet" in sent[0] and "asus" not in sent[0]
+    _go(c, peers_run=empty, notify=lambda c_, t: sent.append(t))
+    assert len(sent) == 1                                                     # once
+
+
+def test_root_release_ends_a_relogin_hold(tmp_path):
+    c = _bind_setup(tmp_path)
+    _go(c)
+    _go(c, peers_run=_peers_run("nodekey:a-relogin"))
+    led = da.load_ledger(c); led["locks"]["asus"] = {"since": 1}; da.save_ledger(c, led)
+    (tmp_path / "devaccess.conf").write_text("\n".join(f"{k}={v}" for k, v in c.items() if k in da.KEYS) + "\n")
+    assert da.main(["release", "asus", "--conf", str(tmp_path / "devaccess.conf")]) == 0
+    assert not da.load_ledger(c)["rebind"] and not (tmp_path / "s/rebind/asus").exists()
+    assert _go(c, peers_run=_peers_run("nodekey:a-relogin"))["gate"] == 0
+
+
+def test_reauth_is_no_longer_a_pass_by_default():
+    assert da.DEFAULTS["REAUTH_PASSES"] == "no"
+    assert "REAUTH_PASSES=no" in (REPO / "config/device-access/devaccess.conf.example").read_text()
+
+
+def test_a_stale_offline_node_with_a_pinned_name_does_not_start_a_lockdown(tmp_path):
+    c = _bind_setup(tmp_path)
+    _go(c)
+    status = json.dumps({"Peer": {"a": {"HostName": "asus", "TailscaleIPs": ["100.64.0.11"]},
+                                  "old": {"HostName": "asus", "TailscaleIPs": ["100.64.0.12"], "ID": "nOLDNODE01CNTRL",
+                                          "Online": False}}})
+    keys = {"100.64.0.11": {"Machine": "mkey:a1", "Key": "nodekey:a"}, "100.64.0.12": {"StableID": "nOLDNODE01CNTRL"}}
+    r = _go(c, peers_run=lambda cmd: status if cmd[1] == "status" else json.dumps({"Node": keys[cmd[-1]]}))
+    assert not r["lockdown"]

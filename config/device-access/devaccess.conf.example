@@ -14,7 +14,7 @@ ALLOWLIST=no
 
 # In a lockdown, does a Tailscale re-authentication (a new node key on a pinned machine) count as a pass? no = only a
 # pass signed through the gate counts. With Tailnet Lock on, a re-authentication already needs a trusted signature.
-REAUTH_PASSES=yes
+REAUTH_PASSES=no
 
 REPORT=/var/lib/corporatetraveldc/device-access-firewall.json
 READ_GROUP=root

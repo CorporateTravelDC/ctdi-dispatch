@@ -42,6 +42,20 @@ re-authentication already needed a trusted signature. `REAUTH_PASSES=no` leaves 
 `tailscale whois` here exposes no peer machine key, so it is the **stable node ID** (`Node.StableID`): stable through
 renames and re-logins, new on a reinstall, which with Tailnet Lock on needs a trusted signature. Pins hold that ID.
 
+## The binding tripwire (2026-11-28, operator)
+
+For each pinned device, root's ledger keeps a **keyed hash** of its node ID and its current node key (the tag key;
+no raw ID or key is stored or shown). Each pass compares the hash with what is live:
+
+| What changed | What it means | What happens |
+|---|---|---|
+| Same node ID, **new node key** | The device re-logged in to Tailscale: a key renewal, a sign-in, or someone with the device unlocked | **That device is held**: gate-only until a pass is signed on it (`ctdc-release`, the operator's passphrase), or `sudo config/device-access/apply.sh release <name or tag>`. A quiet notice names its tag. |
+| A pinned name on a **different node ID**, online | A reinstall, or another device using the name (it needed a Tailnet Lock signature to join) | **Device lockdown**: every device gate-only until a signed thaw. |
+| A pinned node **gone** from the tailnet | Removed, expired or wiped in the admin console | **A quiet alert**, once. Removing a lost phone in the console never locks you out of the box. |
+
+`REAUTH_PASSES` now defaults to `no`: a re-login is a trigger, so only a signed pass brings a device back. A stale
+offline node with a pinned name does not count; a replacement has to be online to be a threat.
+
 ## The Tailnet Lock pin (the rogue-signer failsafe)
 
 `/etc/ctdc-devaccess/tailnet-lock.pin` (root-owned, outside the repo, like the manifest signing pin) lists the

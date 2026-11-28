@@ -500,7 +500,10 @@ def release(host: str, stream=None, runner=None, spawn=None, notify=None, client
         lock(host, why, notify)                            # silent: the device only ever sees "locked"
         say("locked")
         return 7
-    in_lockdown = lockdown_state() is not None
+    rebind = ACCESS_DIR / "rebind" / host                 # the firewall holds this device after a re-login
+    since = float((lockdown_state() or {}).get("start", 0)) if lockdown_state() is not None else (
+        rebind.stat().st_mtime if rebind.exists() else None)
+    in_lockdown = since is not None                         # either way, the device signs a device-access pass
     rid = (access_requester or access_request)("pass", host) if in_lockdown else request_id(host, runner)
     if not rid:
         say("no request")
@@ -520,7 +523,7 @@ def release(host: str, stream=None, runner=None, spawn=None, notify=None, client
     if in_lockdown:
         _write(_passes() / host, f"{time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())} signed pass {rid}\n")
         try:                                               # the receipt the root firewall re-verifies
-            (access_receipt or access_signed)("pass", host, float((lockdown_state() or {}).get("start", 0)))
+            (access_receipt or access_signed)("pass", host, since)
         except Exception:                                  # noqa: BLE001 -- no receipt = the firewall keeps it gate-only
             pass
     say("signed")

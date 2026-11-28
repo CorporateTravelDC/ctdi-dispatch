@@ -227,3 +227,17 @@ def test_pin_and_the_silent_pass_use_the_stable_node_id_when_whois_has_no_machin
     assert g.tailnet_pass("newpad", "100.64.0.13", lambda cmd: REAL_WHOIS) == ""
     other = '{"Node": {"StableID": "nZzZzZz999CNTRL"}}'
     assert g.tailnet_pass("newpad", "100.64.0.13", lambda cmd: other) == "machine identity does not match the pin"
+
+
+def test_a_relogin_hold_is_cleared_by_a_pass_signed_on_the_device(env, monkeypatch, tmp_path):
+    monkeypatch.setattr(g, "ACCESS_DIR", tmp_path / "access")
+    (tmp_path / "access/rebind").mkdir(parents=True)
+    (tmp_path / "access/rebind/phone").write_text("1\n")                     # the firewall's re-login hold marker
+    monkeypatch.setattr(g, "read_line", lambda t, stream=None: "pw")
+    asked, receipts = [], []
+    rc = g.release("phone", runner=env["runner"], spawn=lambda *a: True, notify=env["notify"],
+                   access_requester=lambda w, h: asked.append((w, h)) or "appr_p",
+                   access_receipt=lambda w, h, since: receipts.append((w, h, since)) or "appr_p")
+    assert rc == 0 and asked == [("pass", "phone")] and (g._passes() / "phone").exists()
+    assert receipts and receipts[0][:2] == ("pass", "phone")
+    assert receipts[0][2] == (tmp_path / "access/rebind/phone").stat().st_mtime
