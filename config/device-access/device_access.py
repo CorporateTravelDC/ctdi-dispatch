@@ -59,7 +59,7 @@ DEFAULTS = {"STATE_DIR": "/var/lib/corporatetraveldc/device-access",
             "LOCK_DIR": "/var/lib/corporatetraveldc/device-release-locks",
             "PINS": "/var/lib/corporatetraveldc/device-release-pins.conf", "IFACE": "tailscale0", "ALLOWLIST": "no",
             "SSH_PORT": "22", "REPORT": "/var/lib/corporatetraveldc/device-access-firewall.json", "READ_GROUP": "root",
-            "REAUTH_PASSES": "yes", "LOCK_PIN": "/etc/ctdc-devaccess/tailnet-lock.pin", "OWNER": "corporatetraveldc",
+            "REAUTH_PASSES": "no", "LOCK_PIN": "/etc/ctdc-devaccess/tailnet-lock.pin", "OWNER": "corporatetraveldc",
             "GATE": "/opt/corporatetraveldc/private/ctdi-dispatch-internal/scripts/device-release-gate.sh",
             "LEDGER": "/etc/ctdc-devaccess/ledger.json", "SIGNERS": "/etc/ctdc-devaccess/approval-signers",
             "BIND": "yes", "BOOT_TABLE": "/etc/ctdc-devaccess/boot.nft", "EDGE_EXPIRE": "no",
@@ -179,12 +179,13 @@ def tailnet_peers(run=None) -> list[dict] | None:
             node = {}
         # machine key when given, else the stable node ID (whois exposes no peer machine key here, 2026-11-28)
         out.append({"host": p.get("HostName") or "", "ips": ips,
+                    "alias": (p.get("DNSName") or "").split(".")[0].strip().lower(), "online": bool(p.get("Online", True)),
                     "machine": node.get("Machine") or node.get("StableID") or p.get("ID") or "",
                     "nodekey": node.get("Key") or "", "id": p.get("ID") or ""})
     return out
 
 
-def decide(state: dict, peers: list[dict], allowlist: bool, reauth_passes: bool = True) -> dict:
+def decide(state: dict, peers: list[dict], allowlist: bool, reauth_passes: bool = True, rebind=()) -> dict:
     """{allow, cut, gate, dropped, notes}: address lists per set, and who each peer is."""
     pins, locked, passes, ld = state["pins"], set(state["locked"]), set(state["passes"]), state["lockdown"]
     by_machine = {v["machine"]: h for h, v in pins.items()}
@@ -203,6 +204,8 @@ def decide(state: dict, peers: list[dict], allowlist: bool, reauth_passes: bool 
             continue
         if host in locked:
             cut += p["ips"]; who["state"] = "LOCKED: cut off"
+        elif host in rebind and host not in passes:
+            gate += p["ips"]; who["state"] = "HELD: re-logged in, gate-only until a signed pass"
         elif ld is not None:
             reauth = (reauth_passes and bool(snap.get(host)) and bool(p["nodekey"])
                       and p["nodekey"] != snap.get(host))         # a new node key: re-authenticated through Tailscale
@@ -489,6 +492,84 @@ def edge_push(c: dict, eff: dict, peers: list[dict], led: dict, now: float, post
     return {"mode": mode, "ok": failed == 0, "targets": len(targets), "expired_now": sent, "failed": failed}
 
 
+# ------------------------------------------------------------------------------------ binding tripwire --
+# 2026-11-28 (operator): the ledger keeps, per pinned device, a keyed hash (the tag key) of its node ID + node key.
+#   same node ID, new node key (a re-login: a key renewal, a sign-in, or someone with the device unlocked)
+#       -> HELD: gate-only until a pass is signed on the device (ctdc-release); REAUTH_PASSES defaults to no
+#   a pinned name (host or tailnet name) on a DIFFERENT node ID (a reinstall, or another device)
+#       -> device LOCKDOWN (start_lockdown): every device gate-only until a signed thaw
+#   a pinned node gone from the tailnet (removed, expired, wiped) -> a quiet alert, once
+# Only hashes are stored; no node key or ID appears in a report or a notice (tags only).
+def _binding(key: bytes, node_id: str, nodekey: str) -> str:
+    import hmac
+    return hmac.new(key or b"ctdc-devaccess-binding", f"{node_id}|{nodekey}".encode(), "sha256").hexdigest()[:32]
+
+
+def check_bindings(c: dict, eff: dict, peers: list[dict], led: dict, now: float, notify=None, verify=None) -> dict:
+    """{rebind: hosts held, replaced: reason or '', notes}. Updates LED in place."""
+    try:
+        key = bytes.fromhex(Path(c["TAG_KEY_FILE"]).read_text().strip())
+    except (OSError, ValueError):
+        key = b""
+    tg = lambda h: tag_of(eff["pins"][h]["machine"] or h, path=c["TAG_KEY_FILE"])
+    send = notify or _notice
+    pins = eff["pins"]
+    binds, rh, gone = led.setdefault("bindings", {}), led.setdefault("rebind", {}), led.setdefault("gone", {})
+    live = {p["machine"]: p for p in peers if p.get("machine")}
+    notes, replaced = [], ""
+    for h, v in pins.items():
+        p = live.get(v["machine"])
+        if p is None:
+            if h not in gone:
+                gone[h] = now
+                send(c, f"{tg(h)}: a pinned device is gone from the tailnet (removed, expired or wiped in the console)")
+            continue
+        gone.pop(h, None)
+        if not p.get("nodekey"):
+            continue
+        cur = _binding(key, v["machine"], p["nodekey"])
+        if h not in binds:
+            binds[h] = {"b": cur, "at": now}
+        elif binds[h]["b"] != cur and h not in rh:
+            rh[h] = {"since": now, "b": cur}
+            _mark_rebind(c, h, now)
+            send(c, f"{tg(h)}: re-logged in to Tailscale (a new node key). HELD: gate-only until a pass is signed on "
+                    f"the device (ctdc-release), or: sudo config/device-access/apply.sh release {tg(h)}")
+    for h in list(rh):
+        if receipt_ok(c, "pass", h, float(rh[h]["since"]), verify):
+            binds[h] = {"b": rh[h].get("b", binds.get(h, {}).get("b", "")), "at": now}
+            del rh[h]
+            _mark_rebind(c, h, None)
+            notes.append(f"{tg(h)}: re-login accepted (signed pass verified)")
+    names = {n.lower(): n for n in pins}
+    for p in peers:                 # only an ONLINE node: a stale offline entry from an old install is no threat
+        if not p.get("machine") or not p.get("online", True) or p["machine"] in {v["machine"] for v in pins.values()}:
+            continue
+        for n in {(p.get("host") or "").strip().lower(), p.get("alias") or ""}:
+            if n and n in names:
+                replaced = (f"the name of pinned device {tg(names[n])} is on a different Tailscale node "
+                            f"(a reinstall, or another device)")
+    return {"rebind": sorted(rh), "replaced": replaced, "notes": notes}
+
+
+def _mark_rebind(c: dict, host: str, since: float | None) -> None:
+    """The marker the release gate reads: STATE_DIR/rebind/<host> (owned by OWNER, like the gate's own state)."""
+    d = Path(c["STATE_DIR"]) / "rebind"
+    f = d / host
+    if since is None:
+        f.unlink(missing_ok=True)
+        (Path(c["STATE_DIR"]) / "passes" / host).unlink(missing_ok=True)
+        return
+    d.mkdir(parents=True, exist_ok=True)
+    f.write_text(f"{since}\n")
+    os.chmod(f, 0o600)
+    if os.geteuid() == 0:
+        import pwd
+        pw = pwd.getpwnam(c["OWNER"])
+        for x in (d, f):
+            os.chown(x, pw.pw_uid, pw.pw_gid)
+
+
 # ------------------------------------------------------------------------------------------------ nft --
 def render(c: dict, d: dict) -> str:
     v4 = lambda xs: [x for x in xs if ":" not in x]
@@ -563,12 +644,19 @@ def run(c: dict, peers_run=None, nft=None, now: float | None = None, lock_run=No
         start_lockdown(c, peers, state["pins"], "; ".join(probs), now, notify)
         state = read_state(c)
     eff, led_notes = merge(c, state, led, now, verify)
+    bind = check_bindings(c, eff, peers, led, now, notify, verify) if peers is not None else {"rebind": [], "replaced": "", "notes": []}
+    if bind["replaced"] and state["lockdown"] is None and led.get("lockdown") is None:
+        start_lockdown(c, peers, state["pins"], bind["replaced"], now, notify)
+        state = read_state(c)
+        eff, more = merge(c, state, led, now, verify)
+        led_notes += more
+    led_notes += bind["notes"]
     save_ledger(c, led)
     rp = Path(c["REPORT"])
     if peers is None:
         rep = {"generated": now, "ok": False, "why": "Tailscale could not be read: the previous table stays"}
     else:
-        d = decide(eff, peers, c["ALLOWLIST"] == "yes", c["REAUTH_PASSES"] == "yes")
+        d = decide(eff, peers, c["ALLOWLIST"] == "yes", c["REAUTH_PASSES"] == "yes", set(bind["rebind"]))
         text = render(c, d)
         last = rp.with_suffix(".nft")
         if last.exists() and last.read_text() == text:
@@ -643,6 +731,10 @@ def main(argv=None) -> int:
                       + (", ".join(sorted(mtag(h) for h in locks)) or "none") + ")")
                 return 1
             locks.pop(name, None)
+            if name in (led.get("rebind") or {}):            # a re-login hold too: accept the device's new binding
+                led["rebind"].pop(name, None)
+                led.get("bindings", {}).pop(name, None)
+                _mark_rebind(c, name, None)
             what = f"the lock on {mtag(name)}"
         else:
             print("device-access: release HOST | release --thaw", file=sys.stderr)
