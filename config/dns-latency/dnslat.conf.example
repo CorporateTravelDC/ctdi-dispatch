@@ -1,0 +1,31 @@
+# /etc/ctdc-dnslat/dnslat.conf -- the DNS latency guard (docs/DNS_LATENCY.md). key=value, parsed, never sourced.
+# The target: the worst cached lookup within BUDGET_MS of the quiet baseline, and never above CAP_MS.
+PROBE_SERVER=127.0.0.1#53
+PROBE_NAMES=example.com,google.com,cloudflare.com
+PROBE_N=20
+INTERVAL_S=15
+BUDGET_MS=10
+CAP_MS=20
+TIMEOUT_MS=500
+
+# The baseline: the median worst lookup of windows taken while load1 is below QUIET_LOAD; BASELINE_MS until then.
+QUIET_LOAD=6
+BASELINE_MS=3
+
+# Over target in VIOLATE_N windows in a row: one rung tighter. HEALTHY_N healthy windows: one rung looser.
+VIOLATE_N=2
+HEALTHY_N=20
+
+# What the guard may tighten (cgroup directories), and the rungs: "cpu.weight,cpu.max" (cpu.max "QUOTA PERIOD", or -
+# to keep the target's own). Rung 0 is always the target's own values, restored when the guard stops.
+TARGETS=/sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service/production.slice/corporatetraveldc-llama.service
+LADDER=100,-;10,150000 100000;10,100000 100000
+
+STATE=/var/lib/ctdc-dnslat/state.json
+REPORT=/var/lib/ctdc-dnslat/report.json
+READ_GROUP=root
+
+# The quiet notice when even the tightest rung does not hold the target (at most once an hour). Empty = journal only.
+NTFY_URL=
+NTFY_TOPIC=
+NTFY_TOKEN_FILE=

@@ -1,0 +1,10 @@
+[Unit]
+Description=DNS for this box and the tailnet (Pi-hole, Unbound): weighted above system.slice and user.slice (2026-11-28)
+Documentation=https://github.com/CorporateTravelDC/ctdi-dispatch/blob/main/docs/DNS_LATENCY.md
+Before=slices.target
+
+[Slice]
+# The siblings at the root are system.slice and user.slice at the default 100. DNS needs little CPU, but when it wants
+# it, it should not wait behind a model or a batch job: 1000 makes it win any contended moment.
+CPUWeight=1000
+IOWeight=1000
