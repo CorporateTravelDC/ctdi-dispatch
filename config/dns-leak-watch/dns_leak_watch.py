@@ -702,7 +702,7 @@ def load_sets(c: dict, runner=None) -> int:
 # `apply.sh release HOST|--all`. Never this host, a PROXY_CLIENTS address, or a QUARANTINE_EXEMPT host.
 DEVICE_PUBLIC = {"verdict", "verdict_since", "reason", "online", "window_open", "quarantined", "quarantined_at",
                  "os", "device_check", "device_check_at", "exempt", "captive_quarantine", "captive_since",
-                 "off_tunnel", "last_release", "names", "grace_until", "hold_verified"}
+                 "off_tunnel", "last_release", "names", "grace_until", "hold_verified", "host", "rekeyed_from"}
 
 
 # Device TAGS (2026-11-28, operator): every screen, push and report names a device only as dev-<10 hex>, an HMAC of its
@@ -735,6 +735,19 @@ def load_tag_key(c: dict) -> bytes:
     return k
 
 
+_NAME_TAG: dict = {}      # host / tailnet name (lower) -> that device's tag, filled each pass by evaluate_devices
+
+
+def tag_of_name(name: str) -> str:
+    """The tag of the device known by NAME this pass (its machine-key tag), else the tag of the name itself."""
+    return _NAME_TAG.get((name or "").strip().lower()) or tag_of(name)
+
+
+def device_id(host: str, machine: str) -> str:
+    """The device's record key: its Tailscale machine key when known (a rename keeps it), else its host name."""
+    return machine if re.fullmatch(r"mkey:[0-9a-f]{64}", machine or "") else host
+
+
 def tag_of(name: str, key: bytes | None = None) -> str:
     """dev-<10 hex> for a device name (case-insensitive). Without a key, an unkeyed hash (still no name shown)."""
     import hashlib
@@ -764,7 +777,8 @@ def tailscale_peers(c: dict, raw: dict | None = None):
         alias = re.sub(r"[^A-Za-z0-9-]", "-", (pe.get("DNSName") or "").split(".")[0].strip())[:63]
         if addrs and host:
             out.append({"host": host, "os": (pe.get("OS") or "").lower(), "online": bool(pe.get("Online")), "addrs": addrs,
-                        "aliases": [alias] if alias and alias.lower() != host.lower() else []})
+                        "aliases": [alias] if alias and alias.lower() != host.lower() else [],
+                        "node": str(pe.get("PublicKey") or pe.get("ID") or "")})
     return out, me
 
 
@@ -781,10 +795,10 @@ def machine_key(addr: str, runner=None) -> str:
         return ""
 
 
-def protected(host: str, addrs, c: dict, self_addrs, local=None, names=()) -> bool:
+def protected(host: str, addrs, c: dict, self_addrs, local=None, names=(), tag: str = "") -> bool:
     """Never quarantined: a QUARANTINE_EXEMPT host (by its host name or its tailnet name), this host's own addresses,
     PROXY_CLIENTS, loopback."""
-    if host in c["QUARANTINE_EXEMPT"] or any(a in c["QUARANTINE_EXEMPT"] for a in names):
+    if host in c["QUARANTINE_EXEMPT"] or any(a in c["QUARANTINE_EXEMPT"] for a in names) or (tag and tag in c["QUARANTINE_EXEMPT"]):
         return True
     local = local_addresses() if local is None else local
     for a in addrs:
@@ -877,7 +891,8 @@ def off_tunnel(c: dict, h: str, d: dict, r: dict, addrs, online: bool, fwd: int,
     for this at all; a QUARANTINE_EXEMPT host still gets the push but is never held. The P5 goes to every topic in
     NTFY_P5_TOPICS, once per episode."""
     t = tag_of(h)
-    if addr_protected or (c["ALWAYS_ON_HOSTS"] != ["*"] and h not in c["ALWAYS_ON_HOSTS"]):
+    name = d.get("host") or h
+    if addr_protected or (c["ALWAYS_ON_HOSTS"] != ["*"] and name not in c["ALWAYS_ON_HOSTS"]):
         r.pop("episode", None)
         return
     back = online and fwd > 0
@@ -922,7 +937,7 @@ def off_tunnel(c: dict, h: str, d: dict, r: dict, addrs, online: bool, fwd: int,
             # to a private topic, with the release request already filed. The device's own ctdc-release shortcut signs
             # it: the operator's SSH approval signature and passphrase. Nothing in this push can release anything.
             # 2026-11-28: the push names the device by its tag only.
-            rid = (requester or request_release)(c, h, f"auto: held after {int((now - ep['start']) // 60)} min off the tunnel")
+            rid = (requester or request_release)(c, name, f"auto: held after {int((now - ep['start']) // 60)} min off the tunnel")
             d["release_request"] = rid
             notify(f"{t}: pending", f"{t} is waiting{f' (ref {rid})' if rid else ''}. Run ctdc-release on it to sign.",
                    c["HOLD_NOTICE_PRIORITY"], c["HOLD_NOTICE_TOPIC"])
@@ -949,19 +964,61 @@ def evaluate_devices(c: dict, state: dict, root: dict, peers, self_addrs, elemen
     for src, dest, proto, port, cnt in elements:
         by_src.setdefault(src, []).append((dest, proto, port, cnt))
     events = []
+    # 2026-11-28 (operator): every device record is keyed by its Tailscale MACHINE KEY when known (`tailscale whois`,
+    # cached for an hour per address and node key -- a reinstall or re-login is a new node key), so a rename -- About Phone, or the admin console -- keeps its holds, grace,
+    # exemption and history. A NEW machine key that turns up under the host or tailnet name of a device that is held
+    # and no longer on the tailnet (a reinstall: Tailnet Lock made someone sign it) INHERITS that hold, with a push.
+    mkc = root.setdefault("mk_cache", {})
+    for k in [k for k, v in mkc.items() if now - v.get("at", 0) >= 86400]:
+        del mkc[k]                                           # stale entries go after a day
+    plan = []
     for pe in peers:
-        h, addrs = pe["host"], pe["addrs"]
+        a0 = (pe["addrs"] or [""])[0]
+        ck = f"{a0}|{pe.get('node', '')}"
+        ent = mkc.get(ck) or {}
+        if a0 and (not ent.get("mk") or now - ent.get("at", 0) >= 3600):
+            got = (whois or machine_key)(a0)
+            if got:
+                ent = mkc[ck] = {"mk": got, "at": now}
+        plan.append((pe, device_id(pe["host"], ent.get("mk", ""))))
+    present = {i for _, i in plan}
+    _NAME_TAG.clear()
+    for pe, i in plan:
+        h, addrs = i, pe["addrs"]
+        name, aliases = pe["host"], pe.get("aliases") or []
+        if h != name and h not in devs and name in devs and not (devs[name].get("host") or name).startswith("mkey:"):
+            devs[h] = devs.pop(name)                       # the record kept under the name until now: same device
+            rdev[h] = rdev.pop(name, {})
+        if h != name and h not in devs:
+            names_now = {name.lower(), *(a.lower() for a in aliases)}
+            for k, od in list(devs.items()):
+                old_names = {(od.get("host") or k).lower(), *(n.lower() for n in od.get("names") or [])}
+                if k in present or not _held(od) or not (names_now & old_names):
+                    continue
+                nd = devs[h] = {"verdict": None, "online": False, "rekeyed_from": tag_of(k)}
+                for f in ("captive_quarantine", "captive_since", "quarantined", "quarantined_at", "fail_since",
+                          "release_request"):
+                    if f in od:
+                        nd[f] = od[f]
+                od["captive_quarantine"] = od["quarantined"] = False
+                nft("delete", rdev.get(k, {}).get("addrs", []))
+                notify(f"dns-leak-watch: RE-KEYED while held: {tag_of(h)}",
+                       f"A device with a new Tailscale machine key took the name of {tag_of(k)}, which was held and is "
+                       f"gone from the tailnet (a reinstall). The hold moves to the new key {tag_of(h)}: a signed "
+                       f"release or apply.sh release clears it.", 5, c["NTFY_P5_TOPICS"][0])
+                break
         d = devs.setdefault(h, {"verdict": None, "online": False})
         r = rdev.setdefault(h, {})
         r["addrs"] = addrs
+        if h.startswith("mkey:"):
+            r["machine"] = h
+        d["host"] = name
         d["os"] = pe["os"]
-        d["names"] = pe.get("aliases") or []
+        d["names"] = aliases
         d["tag"] = tag_of(h)
-        if addrs and (r.get("mk_addr") != addrs[0] or now - r.get("mk_at", 0) >= 3600):
-            mk = (whois or machine_key)(addrs[0])
-            if mk:
-                r["machine"], r["mk_addr"], r["mk_at"] = mk, addrs[0], now
-        d["exempt"] = protected(h, addrs, c, self_addrs, local, d["names"])
+        for n in (name, *aliases):
+            _NAME_TAG[n.lower()] = d["tag"]
+        d["exempt"] = protected(name, addrs, c, self_addrs, local, d["names"], d["tag"])
         fwd, byp, blk = 0, False, 0
         for a in addrs:
             for dest, proto, port, cnt in by_src.get(a, []):
@@ -1057,7 +1114,7 @@ def evaluate_devices(c: dict, state: dict, root: dict, peers, self_addrs, elemen
         addrs = rdev.get(h, {}).get("addrs", [])
         since = d.get("captive_since", now)
         how = why = ""
-        aid = signed_release(c, h, since, approver, machine=rdev.get(h, {}).get("machine", ""))
+        aid = signed_release(c, d.get("host") or h, since, approver, machine=rdev.get(h, {}).get("machine", ""))
         for name in list(d.get("names") or []):                 # a release filed under the tailnet name counts too
             if aid:
                 break
@@ -1104,7 +1161,7 @@ def release(c: dict, host: str, nft=nft_quarantine) -> int:
         _TAG_KEY["key"] = load_tag_key(c)
         want = host.lower()
         hosts = [h for h, d in devs.items() if _held(d) and (host == "--all" or want in
-                 (h.lower(), tag_of(h), *(n.lower() for n in d.get("names") or [])))]
+                 ((d.get("host") or h).lower(), tag_of(h), *(n.lower() for n in d.get("names") or [])))]
         now = time.time()
         for h in hosts:
             nft("delete", root.get("devices", {}).get(h, {}).get("addrs", []))
@@ -1188,7 +1245,7 @@ def latest_json(state: dict, c: dict, counters: dict, now: float, resolvers) -> 
         d, p, port = key.split("|")
         row = {"key": f"{v['class']}|{key}", "class": v["class"], "dest": d, "proto": p, "port": int(port),
                "first_seen": v["first"], "conns": v.get("conns", 0), "name": v.get("name", ""),
-               "later_name": v.get("later_name", ""), "rdns": v.get("rdns", ""), "host": tag_of(v["host"]) if v.get("host") else "",
+               "later_name": v.get("later_name", ""), "rdns": v.get("rdns", ""), "host": tag_of_name(v["host"]) if v.get("host") else "",
                "blocked": bool(v.get("blocked"))}
         (byp if v["class"] in BYPASS else hard).append(row)
     for lst in (hard, byp):
@@ -1201,11 +1258,11 @@ def latest_json(state: dict, c: dict, counters: dict, now: float, resolvers) -> 
             "infra": {"destinations": tot["infra"]["destinations"], "connections": tot["infra"]["connections"]},
             "learned_resolvers": state.get("learned_count", 0),
             "dns_destinations": sorted(({"dest": k.split("|")[0], "proto": k.split("|")[1], "port": int(k.split("|")[2]),
-                                         "conns": v["conns"], "hosts": {tag_of(h): n for h, n in v.get("hosts", {}).items()}, "first_seen": v["first"]}
+                                         "conns": v["conns"], "hosts": {tag_of_name(h): n for h, n in v.get("hosts", {}).items()}, "first_seen": v["first"]}
                                         for k, v in state.get("dnsdst", {}).items()), key=lambda r: -r["conns"])[:200],
             "counters": counters, "classes": tot,
-            "devices": {tag_of(h): {**{k: v for k, v in d.items() if k in DEVICE_PUBLIC and k not in ("names", "tag")},
-                                    "match": [tag_of(n) for n in [h, *(d.get("names") or [])]]}
+            "devices": {tag_of(h): {**{k: v for k, v in d.items() if k in DEVICE_PUBLIC and k not in ("names", "tag", "host")},
+                                    "match": sorted({tag_of(h), *(tag_of(n) for n in [d.get("host") or h, *(d.get("names") or [])])})}
                         for h, d in state.get("devices", {}).items()},
             "shared_address": sum(1 for v in state.get("seen", {}).values() if v.get("shared")),
             "proxy_clients": [str(n) for n in c["PROXY_CLIENTS"]],
@@ -1268,7 +1325,7 @@ def dnsdst_summary(state: dict) -> list:
          " Pi-hole anyway, 853/8853 rejected when BLOCK=yes)"]
     for k, v in sorted(d.items(), key=lambda kv: -kv[1]["conns"])[:40]:
         dest, p_, port = k.split("|")
-        hosts = ", ".join(f"{tag_of(h)} {n}" for h, n in sorted(v.get("hosts", {}).items(), key=lambda kv: -kv[1])[:4])
+        hosts = ", ".join(f"{tag_of_name(h)} {n}" for h, n in sorted(v.get("hosts", {}).items(), key=lambda kv: -kv[1])[:4])
         L.append(f"  {v['conns']:6d}  {_ts(v['first'])}  {p_}/{port:<5} {dest:<40} from {hosts}")
     return L + [""]
 
@@ -1386,7 +1443,7 @@ def _run(c, now, elements, counters, resolvers, ts_raw, nft, checker, local, app
             learned[a]["blocked_live"] = bool(ok)
     if direct and not first:                               # forwarded ones are DNS anomaly watch's to alert on
         push(c, f"dns-leak-watch: {len(direct)} hard-coded resolver(s) learned",
-             "; ".join(f"{a} via {','.join(learned[a]['via'])}" + (f" from {','.join(tag_of(h) for h in learned[a]['hosts'][:3])}" if learned[a]["hosts"] else "")
+             "; ".join(f"{a} via {','.join(learned[a]['via'])}" + (f" from {','.join(tag_of_name(h) for h in learned[a]['hosts'][:3])}" if learned[a]["hosts"] else "")
                        + (" BLOCKED" if a in to_block else (" (shared address: not blocked)" if learned[a]["shared"] else ""))
                        for a in direct[:6]) + f". {out}/summary.txt", 3)
     _write_private(lp, json.dumps(learned, indent=1), gid)
@@ -1703,7 +1760,7 @@ def diagnose(c: dict, seconds: int) -> int:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("cmd", choices=["render-nft", "run", "status", "refresh-resolvers", "check-resolvers", "diagnose", "release",
+    ap.add_argument("cmd", choices=["render-nft", "run", "status", "refresh-resolvers", "check-resolvers", "diagnose", "release", "tag",
                                     "load-sets"])
     ap.add_argument("--conf", default="/etc/ctdc-dnsleak/dnsleak.conf")
     ap.add_argument("--file")
@@ -1726,6 +1783,21 @@ def main(argv=None) -> int:
         return refresh_resolvers(c)
     if a.cmd == "load-sets":
         return load_sets(c)
+    if a.cmd == "tag":                       # root only: the tag of the device known by NAME (prints only the tag)
+        if not a.host or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]{0,62}", a.host):
+            print("dns-leak-watch: tag needs --host NAME", file=sys.stderr)
+            return 2
+        sp = Path(c["OUT_DIR"]) / "state.json"
+        st = json.loads(sp.read_text()) if sp.exists() else {}
+        _TAG_KEY["key"] = load_tag_key(c)
+        want = a.host.lower()
+        hits = [k for k, d in st.get("devices", {}).items()
+                if want in ((d.get("host") or k).lower(), *(n.lower() for n in d.get("names") or []))]
+        if not hits:
+            print("dns-leak-watch: no device by that name")
+            return 1
+        print("\n".join(sorted(tag_of(k) for k in hits)))
+        return 0
     if a.cmd == "release":
         if not a.host or not (a.host == "--all" or re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]{0,62}", a.host)):
             print("dns-leak-watch: release needs --host NAME, or --host --all", file=sys.stderr)

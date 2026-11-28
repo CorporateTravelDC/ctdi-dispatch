@@ -148,14 +148,14 @@ def request(host: str, reason: str, requester: str | None = None, runner=None, k
     if not dev["machine"]:
         raise ValueError("that device's machine key could not be read; nothing requested")
     key = tag_key() if key is None else key
-    tag = tag_of(dev["host"], key)
+    tag = tag_of(dev["machine"], key)             # = the leak watch's tag: its record is keyed by the machine key
     held = held_tags() if held is None else held
     note = ""
     if filed_by_watch:
         pass       # the leak watch files this while it puts the hold on, before latest.json shows it (the signature still decides)
     elif key is None or held is None:
         note = "the leak watch's held list could not be read here: the device's hold is not confirmed"
-    elif tag not in held and tag_of(host, key) not in held:
+    elif not ({tag, tag_of(dev["host"], key), tag_of(host, key)} & held):
         raise ValueError(f"that device is not held (held now: {', '.join(sorted(held)) or 'none'})")
     p = pending(dev["host"])
     if p:

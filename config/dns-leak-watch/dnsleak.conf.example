@@ -22,6 +22,7 @@ CHECK_WINDOW_MIN=10
 # PASS or `apply.sh release HOST|--all`. Never this host, PROXY_CLIENTS, or a host listed in QUARANTINE_EXEMPT.
 QUARANTINE=no
 QUARANTINE_GRACE_MIN=5
+# QUARANTINE_EXEMPT: host names, tailnet names or device tags (dev-..., from apply.sh status); a tag survives a rename.
 QUARANTINE_EXEMPT=
 
 # OFF-TUNNEL rule (empty = off): for these host names (or * = every peer; never this host or PROXY_CLIENTS), a device
@@ -47,7 +48,8 @@ CAPTIVE_MIN_HOLD_MIN=10
 # return from an off-tunnel episode, not by a FAIL quarantine (2026-11-28: a phone released while off the tailnet
 # was held again the moment it came back). 0 = no grace.
 RELEASE_GRACE_MIN=30
-# Every push, report and screen names a device only as dev-<10 hex>: an HMAC of its host name under this key (made
+# Every push, report and screen names a device only as dev-<10 hex>: an HMAC of its Tailscale machine key (else its
+# host name) under this key (made
 # once by the root run, 0640 root:READ_GROUP). The real names stay in root-only state; the signed release carries the
 # real name, the device's Tailscale machine key and the tag. apply.sh release takes a name or a tag.
 TAG_KEY_FILE=/var/lib/ctdc-dnsleak/hold-tag.key

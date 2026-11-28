@@ -251,6 +251,21 @@ lifted nothing, and the phone stayed held. Now:
 - **`apply.sh release` takes a name, the tailnet name, or the tag.** With no match it lists the held devices by tag.
   `apply.sh status` lists them too (`held: dev-… (captive)`).
 
+**A device is its machine key, not its name (2026-11-28).** The phone's host name follows its About Phone name, and
+it changed about an hour after a rename there, which made it a "new" device with no hold and no exemption. Now every
+device record is keyed by its **Tailscale machine key** (`tailscale whois`, cached for an hour per address and node
+key). The host name and tailnet name are labels.
+
+- **A rename keeps everything:** holds, grace, exemption, history.
+- **A reinstall** gives a new machine key. If a new key turns up under the host or tailnet name of a device that is
+  **held and gone from the tailnet**, the new key **inherits the hold**. A priority-5 push "RE-KEYED while held" goes
+  out, and only a signed release or `apply.sh release` clears it. With Tailnet Lock on, a reinstalled device first
+  needed a trusted signature to join at all. With the device-access allowlist, an unpinned key is dropped anyway.
+- **No inheritance while the old key is still on the tailnet**: two devices with one name are two devices.
+- **The tag is the machine key's tag**, so it stays the same through a rename. `QUARANTINE_EXEMPT` takes a tag too,
+  and an exemption by tag survives a rename.
+- A record kept under the name until now moves to the machine key on the first pass that reads it.
+
 **Device tags.** Every push, `summary.txt`, `latest.json`, `apply.sh status` and the gate's replies name a device only
 as `dev-<10 hex>`: an HMAC of its host name under `TAG_KEY_FILE` (made once by the root run, 0640 root:`READ_GROUP`).
 Nobody can read a device's name off a held-devices screen, or shoulder-surf it, or guess a name by hashing likely

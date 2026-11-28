@@ -51,7 +51,8 @@ post, when:
 
 Reports and notices give counts only, never key values. The report (`apply.sh status`), the gate's `locks`
 listing, its lock push and board post name every device only by its tag (`dev-<10 hex>`, the DNS leak watch's keyed
-hash of its name); `unlock`, `apply.sh release` take a name or a tag. The vault keeps the ledger (contribution task
+hash of its pinned machine key, the same tag the leak watch shows, so a rename does not change it);
+`unlock`, `apply.sh release` take a name or a tag. The vault keeps the ledger (contribution task
 `tailnet-lock-authority-ledger`). Adding or rotating a signer is two operator steps, in Tailnet Lock and in the pin.
 Until both agree, the box stays in lockdown.
 
