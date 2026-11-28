@@ -1,0 +1,19 @@
+[Unit]
+Description=DNS latency guard: keeps the worst cached lookup within 10 ms of the quiet baseline and under 20 ms (2026-11-28)
+Documentation=https://github.com/CorporateTravelDC/ctdi-dispatch/blob/main/docs/DNS_LATENCY.md
+After=pihole-FTL.service unbound.service
+ConditionPathExists=/etc/ctdc-dnslat/dnslat.conf
+
+[Service]
+Type=simple
+Slice=dns.slice
+Nice=-5
+ExecStart=/usr/bin/python3 /usr/local/libexec/ctdc-dnslat/dns_latency_guard.py run --conf /etc/ctdc-dnslat/dnslat.conf
+Restart=always
+RestartSec=10
+NoNewPrivileges=true
+PrivateTmp=true
+MemoryMax=96M
+
+[Install]
+WantedBy=multi-user.target
