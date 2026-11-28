@@ -317,7 +317,7 @@ def test_the_report_names_devices_by_tag_only(tmp_path):
     c = conf(tmp_path, f"TAG_KEY_FILE={tmp_path}/tag.key\n")
     _go(c)
     rep = (tmp_path / "r.json").read_text()
-    t = da.tag_of("asus", bytes(range(32)))
+    t = da.tag_of("mkey:a1", bytes(range(32)))                                  # the machine-key tag, as the leak watch
     assert t in rep and "asus" not in rep and "stranger" not in rep
 
 

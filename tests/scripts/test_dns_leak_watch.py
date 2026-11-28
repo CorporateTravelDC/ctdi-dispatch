@@ -755,7 +755,8 @@ def test_a_signed_release_is_matched_by_the_machine_key(tmp_path):
         return "ok capt0002\n" if cmd[-2:] == ["--machine", MKEY] and len(calls) > 1 else "none\n"
     pushes, st, nft = captive_run(tmp_path, cconf(tmp_path, **GATE), OFFLINE_5 + [(21, True, 8, True)], approver,
                                   whois=lambda addr: MKEY if addr == PH else "")
-    assert st["devices"]["phone"]["last_release"]["how"] == "signed" and ("delete", (PH, PH6)) in nft.ops
+    assert st["devices"][MKEY]["last_release"]["how"] == "signed" and ("delete", (PH, PH6)) in nft.ops
+    assert st["devices"][MKEY]["host"] == "phone"                                  # keyed by machine key, named
     assert MKEY not in (tmp_path / "out/latest.json").read_text()                  # the key stays in root state
 
 
@@ -887,3 +888,97 @@ def test_a_hold_is_verified_only_while_the_device_is_online_and_routed_here(tmp_
                         "tablet": {"verdict": "FAIL", "online": True, "quarantined": True, "hold_verified": False}}}
     s = "\n".join(dl.device_summary(held, NOW))
     assert "HELD(captive portal) (verified: online, routed, dropped)" in s and "(not verified: not routed here now)" in s
+
+
+# -- 2026-11-28: records keyed by the machine key: a rename keeps a hold, a reinstall inherits it ------------------
+MK_A = "mkey:" + "a1" * 32
+MK_B = "mkey:" + "b2" * 32
+
+
+def held_run(tmp_path, c, steps):
+    """steps: (minute, host, machine, online, cnt, lookups). One peer at PH/PH6. Returns (pushes, state, nft)."""
+    log = tmp_path / "pihole.log"; log.write_text("")
+    pushes, nft = [], Nft()
+    dl.push = lambda c_, t_, m_, p_=3, tp_="": pushes.append((t_, p_, tp_))
+    for m, host, mk, online, cnt, lookups in steps:
+        if lookups:
+            with open(log, "a") as fh:
+                fh.write(f"x query[A] a.example.test from {PH}\n")
+        raw = {"Self": {"HostName": "box", "TailscaleIPs": [BOX]},
+               "Peer": {"a": {"HostName": host, "OS": "android", "Online": online, "TailscaleIPs": [PH, PH6],
+                              "DNSName": "phone-tailnet-name.example.ts.net.", "PublicKey": f"nodekey:{mk[-6:]}"}}}
+        el = [(PH, "198.51.100.7", "tcp", 443, cnt)] if cnt is not None else []
+        dl.run(c, now=NOW + m * 60, elements=el, counters={}, ts_raw=raw, nft=nft, local={BOX},
+               whois=lambda addr, k=mk: k)
+    return pushes, json.loads((tmp_path / "out/state.json").read_text()), nft
+
+
+HOLD = [(0, "phone", MK_A, True, 1, False), (3, "phone", MK_A, True, 3, True), (6, "phone", MK_A, False, None, False),
+        (9, "phone", MK_A, False, None, False), (12, "phone", MK_A, False, None, False),
+        (15, "phone", MK_A, False, None, False), (18, "phone", MK_A, True, 6, True)]
+
+
+def test_a_rename_keeps_the_hold(tmp_path):
+    pushes, st, _ = held_run(tmp_path, cconf(tmp_path), HOLD + [(21, "phone-renamed", MK_A, True, 8, True)])
+    assert list(st["devices"]) == [MK_A]                                         # one record, by machine key
+    d = st["devices"][MK_A]
+    assert d["captive_quarantine"] is True and d["host"] == "phone-renamed"      # still held under the new name
+
+
+def test_a_reinstall_under_the_held_name_inherits_the_hold_and_says_so(tmp_path):
+    pushes, st, nft = held_run(tmp_path, cconf(tmp_path), HOLD + [(21, "phone", MK_B, True, 8, True)])
+    new, old = st["devices"][MK_B], st["devices"][MK_A]
+    assert new["captive_quarantine"] is True and new["rekeyed_from"] == dl.tag_of(MK_A)
+    assert not old["captive_quarantine"]
+    rk = [p for p in pushes if "RE-KEYED while held" in p[0]]
+    assert len(rk) == 1 and rk[0][1] == 5 and dl.tag_of(MK_B) in rk[0][0]
+    assert ("add", (PH, PH6)) in nft.ops
+
+
+def test_a_new_key_under_the_name_does_not_inherit_while_the_old_key_is_still_on_the_tailnet(tmp_path):
+    c = cconf(tmp_path)
+    held_run(tmp_path, c, HOLD)
+    st = json.loads((tmp_path / "out/state.json").read_text())
+    assert st["devices"][MK_A]["captive_quarantine"]
+    # the same name, a new key, while the old key is present too (two peers): no inheritance
+    log = tmp_path / "pihole.log"
+    raw = {"Self": {"HostName": "box", "TailscaleIPs": [BOX]},
+           "Peer": {"a": {"HostName": "phone", "OS": "android", "Online": True, "TailscaleIPs": [PH, PH6]},
+                    "b": {"HostName": "phone", "OS": "android", "Online": True, "TailscaleIPs": [LAP]}}}
+    keys = {PH: MK_A, LAP: MK_B}
+    dl.run(c, now=NOW + 21 * 60, elements=[], counters={}, ts_raw=raw, nft=Nft(), local={BOX}, whois=lambda a: keys[a])
+    st = json.loads((tmp_path / "out/state.json").read_text())
+    assert not st["devices"][MK_B].get("captive_quarantine") and st["devices"][MK_A]["captive_quarantine"]
+
+
+def test_a_record_kept_under_the_name_moves_to_the_machine_key(tmp_path):
+    c = cconf(tmp_path)
+    held_run(tmp_path, c, [(m, h, "", o, n, q) for m, h, _, o, n, q in HOLD])   # no machine key yet: by name
+    st = json.loads((tmp_path / "out/state.json").read_text())
+    assert "phone" in st["devices"] and st["devices"]["phone"]["captive_quarantine"]
+    _, st, _ = held_run(tmp_path, c, [(21, "phone", MK_A, True, 8, True)])
+    assert "phone" not in st["devices"] and st["devices"][MK_A]["captive_quarantine"] is True
+
+
+def test_exempt_by_tag_survives_a_rename(tmp_path):
+    tag = dl.tag_of(MK_A)
+    pushes, st, nft = held_run(tmp_path, cconf(tmp_path, QUARANTINE_EXEMPT=tag),
+                               HOLD[:-1] + [(18, "phone-renamed", MK_A, True, 6, True)])
+    assert st["devices"][MK_A]["exempt"] and not st["devices"][MK_A].get("captive_quarantine") and not nft.ops
+
+
+def test_latest_json_never_names_a_device(tmp_path):
+    held_run(tmp_path, cconf(tmp_path), HOLD)
+    j = (tmp_path / "out/latest.json").read_text()
+    assert '"phone' not in j and "phone-tailnet-name" not in j and MK_A not in j
+
+
+def test_tag_lookup_by_either_name_prints_only_the_tag(tmp_path, capsys):
+    held_run(tmp_path, cconf(tmp_path), HOLD[:2])
+    (tmp_path / "dnsleak.conf").write_text("\n".join(f"{k}={v}" for k, v in {"CLIENTS": "", "TAILNET": "yes",
+        "OUT_DIR": str(tmp_path / "out"), "PIHOLE_LOG": str(tmp_path / "pihole.log"), "IFACE": "tailscale0"}.items()) + "\n")
+    for name in ("phone", "PHONE", "phone-tailnet-name"):
+        capsys.readouterr()
+        assert dl.main(["tag", "--conf", str(tmp_path / "dnsleak.conf"), "--host", name]) == 0
+        assert capsys.readouterr().out.strip() == dl.tag_of(MK_A)
+    assert dl.main(["tag", "--conf", str(tmp_path / "dnsleak.conf"), "--host", "laptop9"]) == 1

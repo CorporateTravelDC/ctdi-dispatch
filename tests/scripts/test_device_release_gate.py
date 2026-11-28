@@ -146,7 +146,8 @@ def test_the_lock_notice_and_the_listing_name_the_tag_never_the_device(env, monk
     monkeypatch.setattr(common, "ntfy_push", fake, raising=False)
     monkeypatch.setattr(common, "db", sys.modules["common.db"], raising=False)
     g.lock("asus", "no answer within 10 min")                            # the real notice path
-    t = g.tag_of("asus")
+    t = g.dev_tag("asus")                                                # its pinned machine key's tag
+    assert t == g.tag_of("mkey:aaa111")
     assert sent and sent[0][0] == f"{t}: closed" and f"unlock {t}" in sent[0][1] and sent[0][2] == t
     assert "asus" not in repr(sent) and "asus" not in repr(board) and t in board[0][0]
     capsys.readouterr()
@@ -160,14 +161,14 @@ def test_unlock_takes_the_tag_or_the_name_and_a_miss_lists_tags(env, capsys):
     g.lock("phone", "test", env["notify"])
     signed = []
     ok = lambda what, host, since: signed.append((what, host)) or "appr_u1"   # the signed unlock (device-access)
-    assert g.unlock(g.tag_of("asus"), signed=ok) == 0 and not g.locked("asus")
+    assert g.unlock(g.dev_tag("asus"), signed=ok) == 0 and not g.locked("asus")
     assert g.unlock("PHONE", signed=ok) == 0 and not g.locked("phone")
     assert signed == [("unlock", "asus"), ("unlock", "phone")]              # the signature names the real device
     g.lock("tablet", "test", env["notify"])
     capsys.readouterr()
     g.unlock("laptop9", signed=ok)
     out = capsys.readouterr().out
-    assert "no locked device" in out and g.tag_of("tablet") in out and "tablet" not in out.replace(g.tag_of("tablet"), "")
+    assert "no locked device" in out and g.dev_tag("tablet") in out and "tablet" not in out.replace(g.dev_tag("tablet"), "")
     assert g.locked("tablet")
 
 
@@ -203,3 +204,13 @@ def test_thaw_needs_a_signature(env, monkeypatch, tmp_path):
     g.lockdown_on()
     assert g.thaw(signed=lambda w, h, since: "", requester=lambda w, h: "appr_th") == 2 and g.lockdown_state()
     assert g.thaw(signed=lambda w, h, since: "appr_th") == 0 and g.lockdown_state() is None
+
+
+def test_pin_finds_the_device_by_its_tailnet_name_or_a_host_name_with_spaces(env, monkeypatch, capsys):
+    st = '{"Peer": {"x": {"HostName": "   pad-renamed", "DNSName": "pad-console-name.example.ts.net.", "TailscaleIPs": ["100.64.0.13"]}}}'
+    who = '{"Node": {"Machine": "mkey:0123456789abcdef"}}'
+    run = lambda cmd: st if cmd[1] == "status" else who
+    assert g.pin("pad-console-name", runner=run) == 0                    # the admin console's Machine name
+    assert g.pinned("pad-console-name") == "mkey:0123456789abcdef"
+    assert g.peer_ips("pad-renamed", runner=run) == ["100.64.0.13"]       # the host name, its spaces stripped
+    assert g.peer_ips("nothing-like-it", runner=run) == []

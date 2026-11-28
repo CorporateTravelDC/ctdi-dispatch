@@ -184,7 +184,7 @@ def test_a_request_by_the_tailnet_name_is_bound_to_the_device_and_its_machine_ke
     row = _row(r["id"])
     cmd = json.loads(row["command"])
     assert row["command_pattern"] == "captive-portal-release-laptop1" and cmd["host"] == "laptop1"
-    assert cmd["machine"] == MK and cmd["tag"] == r["tag"] == gate_mod.tag_of("laptop1", KEY)
+    assert cmd["machine"] == MK and cmd["tag"] == r["tag"] == gate_mod.tag_of(MK, KEY)        # the machine-key tag
     assert "laptop1" not in row["reasoning"] and r["tag"] in row["reasoning"]       # the audit text names the tag
 
 
@@ -223,7 +223,7 @@ def test_the_gate_and_the_leak_watch_compute_the_same_tag():
 def test_cli_shows_the_tag_never_the_name(gate, capsys):
     assert gate_mod.main(["request", "--host", "laptop1-tailnet-name", "--reason", "portal"]) == 0
     out = capsys.readouterr().out
-    assert gate_mod.tag_of("laptop1", KEY) in out and "laptop1" not in out
+    assert gate_mod.tag_of(MK, KEY) in out and "laptop1" not in out
 
 
 def test_the_leak_watch_files_its_own_request_before_its_held_list_shows_the_hold(gate, tmp_path):

@@ -123,12 +123,15 @@ def tag_of(name: str, key: bytes | None = None, path: str = DEFAULTS["TAG_KEY_FI
     return "dev-" + h[:10]
 
 
-def tagged_peers(peers: list[dict], key_path: str) -> list[dict]:
-    """decide()'s peer list for the report: tags in place of names."""
+def tagged_peers(peers: list[dict], key_path: str, live: list[dict] | None = None, pins: dict | None = None) -> list[dict]:
+    """decide()'s peer list for the report: tags in place of names -- each device's machine-key tag (as the DNS leak
+    watch keys it; LIVE is the tailnet peer list in the same order), else the tag of its name."""
     out = []
-    for p in peers:
-        out.append({"tag": tag_of(p["host"], path=key_path) if p["host"] else "",
-                    "pinned_as": tag_of(p["pinned_as"], path=key_path) if p["pinned_as"] else "",
+    for i, p in enumerate(peers):
+        mk = (live[i].get("machine") if live and i < len(live) else "") or ""
+        pk = ((pins or {}).get(p["pinned_as"]) or {}).get("machine", "") if p["pinned_as"] else ""
+        out.append({"tag": tag_of(mk or p["host"], path=key_path) if (mk or p["host"]) else "",
+                    "pinned_as": tag_of(pk or p["pinned_as"], path=key_path) if p["pinned_as"] else "",
                     "state": p["state"]})
     return out
 
@@ -583,7 +586,7 @@ def run(c: dict, peers_run=None, nft=None, now: float | None = None, lock_run=No
                           "lockdown": eff["lockdown"] is not None, "signers_pinned": Path(c["SIGNERS"]).is_file()},
                "edge": edge,
                "allow": len(d["allow"]), "cut": len(d["cut"]), "gate": len(d["gate"]),
-               "peers": tagged_peers(d["peers"], c["TAG_KEY_FILE"]),
+               "peers": tagged_peers(d["peers"], c["TAG_KEY_FILE"], peers, eff["pins"]),
                "notes": led_notes + d["notes"]}
     rp.parent.mkdir(parents=True, exist_ok=True)
     tmp = rp.with_name(rp.name + ".tmp")
@@ -631,13 +634,14 @@ def main(argv=None) -> int:
             what = "the lockdown"
         elif a.host and HOST_RE.fullmatch(a.host):
             locks = led.get("locks", {})
-            name = next((h for h in locks if a.host.lower() == h.lower() or a.host == tag_of(h, path=c["TAG_KEY_FILE"])), None)
+            mtag = lambda h: tag_of(((led.get("pins") or {}).get(h) or {}).get("machine") or h, path=c["TAG_KEY_FILE"])
+            name = next((h for h in locks if a.host.lower() == h.lower() or a.host in (mtag(h), tag_of(h, path=c["TAG_KEY_FILE"]))), None)
             if name is None:
                 print("device-access: no ledger lock by that name or tag (locked: "
-                      + (", ".join(sorted(tag_of(h, path=c["TAG_KEY_FILE"]) for h in locks)) or "none") + ")")
+                      + (", ".join(sorted(mtag(h) for h in locks)) or "none") + ")")
                 return 1
             locks.pop(name, None)
-            what = f"the lock on {tag_of(name, path=c['TAG_KEY_FILE'])}"
+            what = f"the lock on {mtag(name)}"
         else:
             print("device-access: release HOST | release --thaw", file=sys.stderr)
             return 2

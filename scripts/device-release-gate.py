@@ -83,10 +83,19 @@ def tag_of(name: str, key: bytes | None = None) -> str:
     return "dev-" + h[:10]
 
 
+def dev_tag(host: str) -> str:
+    """The device's tag: of its pinned machine key (as the leak watch keys it), else of its name."""
+    try:
+        mk = (pins().get(host) or {}).get("machine", "")
+    except Exception:        # noqa: BLE001 -- no pins yet
+        mk = ""
+    return tag_of(mk or host)
+
+
 def _by_name_or_tag(arg: str, names) -> str | None:
     """The device name in NAMES that ARG is (its name, any case, or its tag), or None."""
     for n in names:
-        if arg.lower() == n.lower() or arg == tag_of(n):
+        if arg.lower() == n.lower() or arg in (dev_tag(n), tag_of(n)):
             return n
     return None
 
@@ -140,7 +149,7 @@ def lock(host: str, why: str, notify=None) -> None:
 
 
 def _notify(host: str, why: str) -> None:
-    t = tag_of(host)
+    t = dev_tag(host)
     body = f"{t}: closed ({why}). Signed unlock, in your own shell: scripts/device-release-gate.sh unlock {t}"
     try:
         sys.path.insert(0, str(REPO / "src"))
@@ -197,7 +206,11 @@ def peer_ips(host: str, runner=None) -> list[str]:
         st = json.loads(run(["tailscale", "status", "--json"]) or "{}")
     except ValueError:
         st = {}
-    return [ip for p in (st.get("Peer") or {}).values() if (p.get("HostName") or "").lower() == host.lower()
+    # 2026-11-28: the host name (stripped: Tailscale keeps leading spaces verbatim) OR the tailnet name (the first
+    # label of its MagicDNS name); a pin by the console's Machine name found nothing before
+    want = host.strip().lower()
+    return [ip for p in (st.get("Peer") or {}).values()
+            if want in ((p.get("HostName") or "").strip().lower(), (p.get("DNSName") or "").split(".")[0].strip().lower())
             for ip in p.get("TailscaleIPs") or []]
 
 
@@ -223,7 +236,7 @@ def pin(host: str, runner=None, role: str = "device") -> int:
         return 1
     mk = (_whois(ips[0], runner).get("Node") or {}).get("Machine") or ""
     if not mk:
-        say(f"could not read {tag_of(host)}'s machine key")
+        say(f"could not read {dev_tag(host)}'s machine key")
         return 1
     rows = [l for l in (PINS.read_text().splitlines() if PINS.exists() else []) if l.split()[:1] != [host]]
     PINS.parent.mkdir(parents=True, exist_ok=True)
@@ -231,7 +244,7 @@ def pin(host: str, runner=None, role: str = "device") -> int:
     tmp.write_text("".join(f"{r}\n" for r in rows) + f"{host} {mk}" + (" admin" if role == "admin" else "") + "\n")
     os.chmod(tmp, 0o600)
     os.replace(tmp, PINS)
-    say(f"pinned {tag_of(host)} as {role} (machine key ...{mk[-6:]})")
+    say(f"pinned {dev_tag(host)} as {role} (machine key ...{mk[-6:]})")
     return 0
 
 
@@ -375,12 +388,12 @@ def unlock(host: str, signed=None, requester=None) -> int:
     held = [q.name for q in LOCK_DIR.glob("*") if q.is_file()] if LOCK_DIR.is_dir() else []
     name = _by_name_or_tag(host, held)
     if name is None:
-        say(f"no locked device by that name or tag (locked now: {', '.join(sorted(tag_of(n) for n in held)) or 'none'})")
+        say(f"no locked device by that name or tag (locked now: {', '.join(sorted(dev_tag(n) for n in held)) or 'none'})")
         return 0
     lk = LOCK_DIR / name
     def apply():
         lk.unlink(missing_ok=True)
-        say(f"unlocked {tag_of(name)}")
+        say(f"unlocked {dev_tag(name)}")
     return _signed_step("unlock", name, lk.stat().st_mtime, apply, signed, requester)
 
 
@@ -543,11 +556,11 @@ def main(argv=None) -> int:
         st = lockdown_state()
         say(f"lockdown: {'ON since ' + time.strftime('%Y-%m-%d %H:%MZ', time.gmtime(st['start'])) if st else 'off'}")
         for p in sorted(LOCK_DIR.glob("*")) if LOCK_DIR.is_dir() else []:
-            say(f"locked {tag_of(p.name):<16} {p.read_text().strip()}")
+            say(f"locked {dev_tag(p.name):<16} {p.read_text().strip()}")
         for p in sorted(_passes().glob("*")) if _passes().is_dir() else []:
-            say(f"pass   {tag_of(p.name):<16} {p.read_text().strip()}")
+            say(f"pass   {dev_tag(p.name):<16} {p.read_text().strip()}")
         for h, v in sorted(pins().items()):
-            say(f"pinned {tag_of(h):<16} {v['role']} ...{v['machine'][-6:]}")
+            say(f"pinned {dev_tag(h):<16} {v['role']} ...{v['machine'][-6:]}")
         return 0
     if len(a) != 1 or not HOST_RE.fullmatch(a[0]) or not forced:
         say("usage: forced command for one device key (see the docstring)")
