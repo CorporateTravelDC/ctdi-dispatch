@@ -224,3 +224,13 @@ def test_cli_shows_the_tag_never_the_name(gate, capsys):
     assert gate_mod.main(["request", "--host", "laptop1-tailnet-name", "--reason", "portal"]) == 0
     out = capsys.readouterr().out
     assert gate_mod.tag_of("laptop1", KEY) in out and "laptop1" not in out
+
+
+def test_the_leak_watch_files_its_own_request_before_its_held_list_shows_the_hold(gate, tmp_path):
+    held_latest(tmp_path / "latest.json")                                       # nothing held there yet
+    with pytest.raises(ValueError, match="not held"):
+        gate_mod.request("laptop1", "x")
+    r = gate_mod.request("laptop1", "auto: held", filed_by_watch=True)           # the watch, holding it this pass
+    assert r["new"] and json.loads(_row(r["id"])["command"])["machine"] == MK
+    with pytest.raises(ValueError, match="no tailnet device"):
+        gate_mod.request("not-on-the-tailnet", "x", filed_by_watch=True)        # still a real tailnet device only

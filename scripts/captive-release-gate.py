@@ -132,7 +132,8 @@ def pending(host: str) -> dict | None:
     return None
 
 
-def request(host: str, reason: str, requester: str | None = None, runner=None, key=None, held=None) -> dict:
+def request(host: str, reason: str, requester: str | None = None, runner=None, key=None, held=None,
+            filed_by_watch: bool = False) -> dict:
     """Create the release request unless one for this device is still pending. Returns {"id", "new", "tag", "note"}.
     ValueError (tags only, never a name) when HOST is no tailnet device, or the leak watch is not holding it."""
     from common import governance
@@ -150,7 +151,9 @@ def request(host: str, reason: str, requester: str | None = None, runner=None, k
     tag = tag_of(dev["host"], key)
     held = held_tags() if held is None else held
     note = ""
-    if key is None or held is None:
+    if filed_by_watch:
+        pass       # the leak watch files this while it puts the hold on, before latest.json shows it (the signature still decides)
+    elif key is None or held is None:
         note = "the leak watch's held list could not be read here: the device's hold is not confirmed"
     elif tag not in held and tag_of(host, key) not in held:
         raise ValueError(f"that device is not held (held now: {', '.join(sorted(held)) or 'none'})")
@@ -236,6 +239,7 @@ def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
     q = sub.add_parser("request"); q.add_argument("--host", required=True); q.add_argument("--reason", required=True)
+    q.add_argument("--filed-by-watch", action="store_true", help="the leak watch's own request as it holds the device")
     c = sub.add_parser("check"); c.add_argument("--host", required=True); c.add_argument("--since", type=int, required=True)
     c.add_argument("--machine", default="")
     a = ap.parse_args(argv)
@@ -250,7 +254,7 @@ def main(argv: list[str]) -> int:
         print(f"ok {row['id']}")
         return 0
     try:
-        r = request(a.host, a.reason)
+        r = request(a.host, a.reason, filed_by_watch=a.filed_by_watch)
     except ValueError as e:
         print(f"refused: {e}", file=sys.stderr)
         return 65

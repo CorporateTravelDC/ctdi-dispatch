@@ -837,3 +837,53 @@ def test_status_lists_held_devices_by_tag_only(tmp_path, capsys):
     assert dl.main(["status", "--conf", str(tmp_path / "dnsleak.conf")]) == 0
     out = capsys.readouterr().out
     assert f"held: {T('phone')} (captive)" in out and "phone" not in out.replace(T("phone"), "")
+
+# ---- 2026-11-27 (3): the quiet hold notice ------------------------------------------------------------------------
+def test_a_hold_files_the_release_request_and_announces_it_quietly(tmp_path, monkeypatch):
+    calls = []
+    monkeypatch.setattr(dl, "request_release", lambda c, h, reason, runner=None: calls.append((h, reason)) or "appr_x1")
+    c = cconf(tmp_path, HOLD_NOTICE_TOPIC="quiet-topic")
+    pushes, st, nft = captive_run(tmp_path, c, OFFLINE_5)
+    assert st["devices"]["phone"]["captive_quarantine"] and calls and calls[0][0] == "phone"
+    quiet = [p for p in pushes if p[2] == "quiet-topic"]
+    assert quiet == [(f"{T('phone')}: pending", 1, "quiet-topic")]                      # priority 1, neutral title
+    assert not any("HELD" in t for t, _, _ in pushes)                           # no loud HELD push
+    assert any(p_ == 5 and "off the tunnel" in t for t, p_, _ in pushes)          # the off-tunnel alert stays
+
+
+def test_request_release_parses_both_answers_and_refuses_anything_else():
+    c = dl.parse_conf("CLIENTS=192.0.2.10\nIFACE=tailscale0\nRELEASE_APPROVAL_CMD=/opt/x/gate.sh\nRELEASE_APPROVAL_USER=op\n")
+    assert dl.request_release(c, "phone", "r", runner=lambda cmd: "requested ab12cd; sign with: x\n") == "ab12cd"
+    assert dl.request_release(c, "phone", "r", runner=lambda cmd: "already pending ab12cd; sign with: x\n") == "ab12cd"
+    assert dl.request_release(c, "phone", "r", runner=lambda cmd: "refused: nope\n") == ""
+    seen = []
+    dl.request_release(c, "phone", "r", runner=lambda cmd: seen.append(cmd) or "")
+    assert seen[0][:4] == ["runuser", "-u", "op", "--"] and seen[0][5] == "request"
+    assert seen[0][-1] == "--filed-by-watch"                  # the watch is holding it this pass; latest.json lags
+    tagged = "(the leak watch's held list could not be read here: x)\nrequested ab12cd for dev-0123456789; sign with: x\n"
+    assert dl.request_release(c, "phone", "r", runner=lambda cmd: tagged) == "ab12cd"     # the gate's 2026-11-28 reply
+    with pytest.raises(dl.ConfError):
+        dl.parse_conf("CLIENTS=192.0.2.10\nIFACE=tailscale0\nHOLD_NOTICE_PRIORITY=9\n")
+
+
+def test_the_device_release_script_signs_only_through_approve_and_relocks():
+    s = (D / "devices" / "ctdc-release").read_text()
+    assert not REAL.search(s)
+    assert '"$OP@$BOX" release' in s and "approve.sh" not in s.split("set -uo pipefail")[1]   # only the box's gate
+    assert "--on-active=5min" in s and "--relock" in s                   # the portal opening always closes itself
+    assert "--title=\" \" --text=\"\"" in s and "termux-dialog text -p -t \" \"" in s    # the blank box, every device
+    assert "source " not in s and ". \"$CONF\"" not in s                  # settings are read, never sourced
+
+
+def test_a_hold_is_verified_only_while_the_device_is_online_and_routed_here(tmp_path, monkeypatch):
+    monkeypatch.setattr(dl, "request_release", lambda c, h, reason, runner=None: "appr_x1")
+    c = cconf(tmp_path, HOLD_NOTICE_TOPIC="quiet-topic")
+    script = OFFLINE_5 + [(21, True, 9, False)]                           # held, still sending traffic through here
+    pushes, st, nft = captive_run(tmp_path, c, script)
+    assert st["devices"]["phone"]["captive_quarantine"] and st["devices"]["phone"]["hold_verified"] is True
+    pushes, st, nft = captive_run(tmp_path, c, [(45, True, None, False)])   # online, nothing routed for 20+ min
+    assert st["devices"]["phone"]["hold_verified"] is False
+    held = {"devices": {"phone": {"verdict": "FAIL", "online": True, "captive_quarantine": True, "hold_verified": True},
+                        "tablet": {"verdict": "FAIL", "online": True, "quarantined": True, "hold_verified": False}}}
+    s = "\n".join(dl.device_summary(held, NOW))
+    assert "HELD(captive portal) (verified: online, routed, dropped)" in s and "(not verified: not routed here now)" in s
