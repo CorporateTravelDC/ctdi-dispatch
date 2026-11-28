@@ -62,12 +62,16 @@ def test_a_refused_signature_locks(env, monkeypatch):
     assert "refused" in g.locked("tablet")
 
 
-def test_unlock_only_outside_a_device_key(env, monkeypatch, capsys):
+def test_operator_commands_refuse_a_device_key_and_unlock_needs_a_signature(env, monkeypatch, capsys):
     g.lock("asus", "test", env["notify"])
     monkeypatch.setenv("SSH_ORIGINAL_COMMAND", "release")
-    assert g.main(["unlock", "asus"]) == 1 and g.locked("asus")
+    for cmd in (["unlock", "asus"], ["pin", "asus"], ["lockdown", "on"], ["thaw"], ["locks"]):
+        assert g.main(cmd) == 1
     monkeypatch.delenv("SSH_ORIGINAL_COMMAND")
-    assert g.main(["unlock", "asus"]) == 0 and not g.locked("asus")
+    asked = []
+    assert g.unlock("asus", signed=lambda w, h, since: "", requester=lambda w, h: asked.append((w, h)) or "appr_u") == 2
+    assert asked == [("unlock", "asus")] and g.locked("asus")                  # not signed yet: still locked
+    assert g.unlock("asus", signed=lambda w, h, since: "appr_u", requester=None) == 0 and not g.locked("asus")
 
 
 def test_the_forced_command_accepts_only_release_and_status(env, monkeypatch, capsys):
@@ -107,7 +111,7 @@ def test_the_silent_tailnet_pass_locks_on_a_wrong_machine_or_outside_the_tailnet
     other = lambda cmd: '{"Node": {"Machine": "mkey:zzz999"}}'
     assert g.release("asus", runner=env["runner"], spawn=lambda *a: True, notify=env["notify"], whois_runner=other) == 7
     assert "does not match" in g.locked("asus") and capsys.readouterr().out.split() == ["locked"]   # silent
-    g.main(["unlock", "asus"])
+    (g.LOCK_DIR / "asus").unlink()
     assert g.release("asus", runner=env["runner"], spawn=lambda *a: True, notify=env["notify"], client_ip="198.51.100.7") == 7
     assert "not from the tailnet" in g.locked("asus")
 
@@ -154,11 +158,14 @@ def test_the_lock_notice_and_the_listing_name_the_tag_never_the_device(env, monk
 def test_unlock_takes_the_tag_or_the_name_and_a_miss_lists_tags(env, capsys):
     g.lock("asus", "test", env["notify"])
     g.lock("phone", "test", env["notify"])
-    assert g.main(["unlock", g.tag_of("asus")]) == 0 and not g.locked("asus")
-    assert g.main(["unlock", "PHONE"]) == 0 and not g.locked("phone")
+    signed = []
+    ok = lambda what, host, since: signed.append((what, host)) or "appr_u1"   # the signed unlock (device-access)
+    assert g.unlock(g.tag_of("asus"), signed=ok) == 0 and not g.locked("asus")
+    assert g.unlock("PHONE", signed=ok) == 0 and not g.locked("phone")
+    assert signed == [("unlock", "asus"), ("unlock", "phone")]              # the signature names the real device
     g.lock("tablet", "test", env["notify"])
     capsys.readouterr()
-    g.main(["unlock", "laptop9"])
+    g.unlock("laptop9", signed=ok)
     out = capsys.readouterr().out
     assert "no locked device" in out and g.tag_of("tablet") in out and "tablet" not in out.replace(g.tag_of("tablet"), "")
     assert g.locked("tablet")
@@ -170,3 +177,29 @@ def test_the_gate_and_the_leak_watch_compute_the_same_tag():
     k = bytes(range(32))
     for n in ("asus", "Phone", "office-pc"):
         assert g.tag_of(n, k) == dl.tag_of(n, k) and g.tag_of(n, b"") == dl.tag_of(n, b"")
+
+
+def test_lockdown_takes_every_pass_and_one_failure_revokes_them_all(env, monkeypatch, tmp_path):
+    monkeypatch.setattr(g, "ACCESS_DIR", tmp_path / "access")
+    monkeypatch.setattr(g, "node_key", lambda host, runner=None: f"nodekey:{host}")
+    assert g.lockdown_on() == 0 and g.lockdown_state()["nodekeys"]["asus"] == "nodekey:asus"
+    monkeypatch.setattr(g, "read_line", lambda t, stream=None: "pw")
+    receipts = []
+    rc = g.release("phone", runner=env["runner"], spawn=lambda *a: True, notify=env["notify"],
+                   access_requester=lambda w, h: f"appr_{w}_{h}",
+                   access_receipt=lambda w, h, since: receipts.append((w, h, since)) or "appr_pass_phone")
+    assert rc == 0 and (g._passes() / "phone").exists()                        # a signed lockdown pass
+    assert receipts == [("pass", "phone", g.lockdown_state()["start"])]         # its receipt, for the root firewall
+    monkeypatch.setattr(g, "read_line", lambda t, stream=None: None)
+    g.release("tablet", runner=env["runner"], spawn=lambda *a: True, notify=env["notify"],
+              access_requester=lambda w, h: "appr_t", access_receipt=lambda *a: "")
+    assert g.locked("tablet") and not (g._passes() / "phone").exists()          # B: every pass revoked
+    assert "every device's pass revoked" in env["sent"][-1][1]
+
+
+def test_thaw_needs_a_signature(env, monkeypatch, tmp_path):
+    monkeypatch.setattr(g, "ACCESS_DIR", tmp_path / "access")
+    monkeypatch.setattr(g, "node_key", lambda host, runner=None: "")
+    g.lockdown_on()
+    assert g.thaw(signed=lambda w, h, since: "", requester=lambda w, h: "appr_th") == 2 and g.lockdown_state()
+    assert g.thaw(signed=lambda w, h, since: "appr_th") == 0 and g.lockdown_state() is None

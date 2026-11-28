@@ -17,14 +17,25 @@ a blank box on the device. The gate then:
   4 signs THAT request with scripts/approve.sh allow, in a private pseudo-terminal: it confirms ALLOW for this one
     request (the passphrase the human typed is the consent) and passes the passphrase to ssh-keygen's prompt
   5 a refused signature (wrong passphrase, or anything else that fails) -> LOCK
-A LOCK is a file per device in LOCK_DIR; every later attempt from that device is refused until the operator, in his
-own shell (never through a device key), runs `device-release-gate.sh unlock <host>`. Each lock is pushed to
-the private hold topic at priority 1 (DEVICE_RELEASE_NOTICE_TOPIC) and posted on the board. The passphrase is never printed, logged or put on a command line.
+A LOCK is a file per device in LOCK_DIR. The device-access firewall (config/device-access, a root unit) then CUTS that
+device off from the box entirely over Tailscale (A). It is lifted only by the operator's SIGNED unlock: an approval of
+kind `device-access`, pattern device-access-unlock-<host> (`unlock HOST` files it; `approve.sh allow` signs it; `unlock
+HOST` again applies it). Each lock is pushed to the private hold topic at priority 1 and posted on the board. The
+passphrase is never printed, logged or put on a command line.
 
-  device-release-gate.sh HOST            forced command (SSH_ORIGINAL_COMMAND: release | status)
-  device-release-gate.sh pin HOST        operator only: record HOST's Tailscale machine key (the silent tailnet pass)
-  device-release-gate.sh unlock HOST     operator only, not through a device key
-  device-release-gate.sh locks           list the locked devices
+DEVICE LOCKDOWN (`lockdown on`, operator shell): every pinned device drops to GATE-ONLY (its Tailscale traffic to the
+box is dropped except SSH, which reaches only this gate), and any failure from any device locks it AND takes every
+other device's pass away (B). A device gets full access back during the lockdown with BOTH its pinned machine key
+(the silent tailnet pass) AND either a pass signed through this gate (`release` in lockdown files and signs
+device-access-pass-<host>) or a Tailscale re-authentication (its node key differs from the one recorded when the
+lockdown began, which takes the operator's Tailscale login). `thaw` ends the lockdown, SIGNED (device-access-thaw).
+
+  device-release-gate.sh HOST              forced command (SSH_ORIGINAL_COMMAND: release | status)
+  device-release-gate.sh pin HOST [admin]  operator: record HOST's Tailscale machine key (the allowlist; the tailnet pass)
+  device-release-gate.sh unlock HOST       operator: request, then (once signed) apply a device unlock
+  device-release-gate.sh lockdown on       operator: start the device lockdown (records each pinned node key)
+  device-release-gate.sh thaw              operator: request, then (once signed) end the device lockdown
+  device-release-gate.sh locks             list the locked devices, passes and the lockdown state
 """
 from __future__ import annotations
 
@@ -88,16 +99,49 @@ def locked(host: str) -> str | None:
         return None
 
 
+ACCESS_DIR = Path(os.environ.get("DEVICE_ACCESS_DIR", "/var/lib/corporatetraveldc/device-access"))
+KIND = "device-access"
+
+
+def _passes() -> Path:
+    return ACCESS_DIR / "passes"
+
+
+def _lockdown_file() -> Path:
+    return ACCESS_DIR / "lockdown.json"
+
+
+def lockdown_state() -> dict | None:
+    import json
+    try:
+        return json.loads(_lockdown_file().read_text())
+    except (OSError, ValueError):
+        return None
+
+
+def _write(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    os.chmod(path.parent, 0o700)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(text)
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, path)
+
+
 def lock(host: str, why: str, notify=None) -> None:
     LOCK_DIR.mkdir(parents=True, exist_ok=True)
     os.chmod(LOCK_DIR, 0o700)
     (LOCK_DIR / host).write_text(f"{time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())} {why}\n")
+    if lockdown_state() is not None:                      # B: in a lockdown one failure takes every pass away
+        for p in (_passes().glob("*") if _passes().is_dir() else []):
+            p.unlink(missing_ok=True)
+        why = f"{why}; lockdown: every device's pass revoked"
     (notify or _notify)(host, why)
 
 
 def _notify(host: str, why: str) -> None:
     t = tag_of(host)
-    body = f"{t}: closed ({why}). Unlock in your own shell: scripts/device-release-gate.sh unlock {t}"
+    body = f"{t}: closed ({why}). Signed unlock, in your own shell: scripts/device-release-gate.sh unlock {t}"
     try:
         sys.path.insert(0, str(REPO / "src"))
         from common import db, ntfy_push
@@ -129,15 +173,32 @@ def _whois(ip: str, runner=None) -> dict:
         return {}
 
 
-def pinned(host: str) -> str:
+def pins() -> dict[str, dict]:
+    """host -> {machine, role}; role 'device' (a release device) or 'admin' (allowlisted, e.g. a signing workstation)."""
+    out = {}
     try:
         for line in PINS.read_text().splitlines():
             f = line.split()
-            if len(f) == 2 and f[0] == host:
-                return f[1]
+            if len(f) in (2, 3) and HOST_RE.fullmatch(f[0]):
+                out[f[0]] = {"machine": f[1], "role": f[2] if len(f) == 3 else "device"}
     except OSError:
         pass
-    return ""
+    return out
+
+
+def pinned(host: str) -> str:
+    return (pins().get(host) or {}).get("machine", "")
+
+
+def peer_ips(host: str, runner=None) -> list[str]:
+    import json
+    run = runner or (lambda cmd: subprocess.run(cmd, capture_output=True, text=True, timeout=15).stdout)
+    try:
+        st = json.loads(run(["tailscale", "status", "--json"]) or "{}")
+    except ValueError:
+        st = {}
+    return [ip for p in (st.get("Peer") or {}).values() if (p.get("HostName") or "").lower() == host.lower()
+            for ip in p.get("TailscaleIPs") or []]
 
 
 def tailnet_pass(host: str, client_ip: str, runner=None) -> str:
@@ -153,17 +214,10 @@ def tailnet_pass(host: str, client_ip: str, runner=None) -> str:
     return "" if node["Machine"] == want else "machine key does not match the pin"
 
 
-def pin(host: str, runner=None) -> int:
+def pin(host: str, runner=None, role: str = "device") -> int:
     """Look up HOST in `tailscale status`, then its machine key with `tailscale whois`, and record it in PINS
     (0600). Prints only the last 6 characters, so you can tell two pins apart without the key being shown."""
-    import json
-    run = runner or (lambda cmd: subprocess.run(cmd, capture_output=True, text=True, timeout=15).stdout)
-    try:
-        st = json.loads(run(["tailscale", "status", "--json"]) or "{}")
-    except ValueError:
-        st = {}
-    ips = [ip for p in (st.get("Peer") or {}).values() if (p.get("HostName") or "").lower() == host.lower()
-           for ip in p.get("TailscaleIPs") or []]
+    ips = peer_ips(host, runner)
     if not ips:
         say("no tailnet peer by that name")
         return 1
@@ -174,11 +228,173 @@ def pin(host: str, runner=None) -> int:
     rows = [l for l in (PINS.read_text().splitlines() if PINS.exists() else []) if l.split()[:1] != [host]]
     PINS.parent.mkdir(parents=True, exist_ok=True)
     tmp = PINS.with_name(PINS.name + ".tmp")
-    tmp.write_text("".join(f"{r}\n" for r in rows) + f"{host} {mk}\n")
+    tmp.write_text("".join(f"{r}\n" for r in rows) + f"{host} {mk}" + (" admin" if role == "admin" else "") + "\n")
     os.chmod(tmp, 0o600)
     os.replace(tmp, PINS)
-    say(f"pinned {tag_of(host)} (machine key ...{mk[-6:]})")
+    say(f"pinned {tag_of(host)} as {role} (machine key ...{mk[-6:]})")
     return 0
+
+
+# -- signed device access: thaw, unlock, lockdown pass (approval kind device-access) ------------------------------
+def _access_command(what: str, host: str = "") -> str:
+    import json
+    return json.dumps({"type": KIND, "what": what, "host": host}, sort_keys=True, separators=(",", ":"))
+
+
+def access_request(what: str, host: str = "", requester: str | None = None) -> str:
+    """File (or reuse the pending) device-access approval for WHAT (thaw | unlock | pass) [HOST]. Returns its id."""
+    import getpass
+    sys.path.insert(0, str(REPO / "src"))
+    from common import db, governance
+    pat = f"{KIND}-{what}" + (f"-{host}" if host else "")
+    governance._ensure_approvals()
+    with db.conn() as c:
+        ids = [x["id"] for x in c.execute("SELECT id FROM approval_requests WHERE kind = ? AND command_pattern = ? "
+                                          "AND status = 'pending' ORDER BY created_at DESC", (KIND, pat)).fetchall()]
+    for i in ids:
+        row = governance.approval_view(i)
+        if row and row["status"] == "pending":
+            return row["id"]
+    r = governance.create_approval(pat, _access_command(what, host), kind=KIND,
+                                   requester=requester or f"operator:{getpass.getuser()}",
+                                   reasoning=f"device access: {what} {host}".strip(), ttl_seconds=governance.approval_ttl(KIND))
+    return r["id"]
+
+
+def access_signed(what: str, host: str, since: float) -> str:
+    """The id of a human-signed device-access WHAT [HOST] approval resolved after SINCE, re-verified like the captive
+    release gate (active human approval signer, not the requester, approval key apart from every board key, signature
+    over the canonical allow), or ''."""
+    import json
+    sys.path.insert(0, str(REPO / "src"))
+    from common import board_sign, db, governance
+    pat = f"{KIND}-{what}" + (f"-{host}" if host else "")
+    governance._ensure_approvals()
+    with db.conn() as c:
+        rows = [dict(r) for r in c.execute(
+            "SELECT * FROM approval_requests WHERE kind = ? AND command_pattern = ? AND status = 'allowed' "
+            "AND resolved_by IS NOT NULL AND resolution_sig IS NOT NULL AND resolved_at >= ? ORDER BY resolved_at DESC LIMIT 5",
+            (KIND, pat, float(since))).fetchall()]
+    for row in rows:
+        try:
+            cmd = json.loads(row.get("command") or "")
+        except ValueError:
+            continue
+        if cmd.get("what") != what or cmd.get("host", "") != host:
+            continue
+        signer, sig = row.get("resolved_by"), row.get("resolution_sig")
+        appr = governance.approval_signer_get(signer)
+        board = db.board_signer_get(signer)
+        if not (appr and appr["active"] and board and board.get("active") and board.get("kind") == "human"):
+            continue
+        if row.get("requester") == signer:
+            continue
+        try:
+            _, ablob, _ = board_sign.pubkey_line_to_blob(appr["pubkey"])
+            if ablob in governance._board_pubkey_blobs():
+                continue
+            if board_sign.verify(appr["pubkey"], sig, governance.approval_canonical(row, "allow"), signer,
+                                 namespace=governance.NAMESPACE_APPROVAL):
+                _receipt(row, what, host)
+                return row["id"]
+        except board_sign.BoardSignError:
+            continue
+    return ""
+
+
+RECEIPT_FIELDS = ("id", "kind", "requester", "expires_at", "command", "command_pattern", "reasoning", "resolved_by",
+                  "resolution_sig", "resolved_at")
+
+
+def _receipt(row: dict, what: str, host: str) -> None:
+    """The signed approval, copied for the root firewall (config/device-access), which re-verifies it on its own
+    against its pinned approval signers before it lets a lock, a pass or a lockdown go. Public data only."""
+    import json
+    try:
+        _write(ACCESS_DIR / "receipts" / (f"{what}-{host}" if host else what),
+               json.dumps({k: row.get(k) for k in RECEIPT_FIELDS}, sort_keys=True))
+    except OSError as e:
+        say(f"(receipt not written: {type(e).__name__}; the firewall keeps holding it)")
+
+
+def approval_signers_lines() -> list[str]:
+    """allowed_signers lines (public keys only) for every active human approval signer whose key is apart from every
+    board key: what the root firewall pins to re-verify receipts (apply.sh signers)."""
+    sys.path.insert(0, str(REPO / "src"))
+    from common import board_sign, db, governance
+    governance._ensure_approvals()
+    with db.conn() as c:
+        names = [r["account"] for r in c.execute("SELECT account FROM approval_signers WHERE active = 1").fetchall()]
+    boards = governance._board_pubkey_blobs()
+    out = []
+    for n in sorted(names):
+        appr, board = governance.approval_signer_get(n), db.board_signer_get(n)
+        if not (appr and appr["active"] and board and board.get("active") and board.get("kind") == "human"):
+            continue
+        f = appr["pubkey"].split()
+        if len(f) < 2 or board_sign.pubkey_line_to_blob(appr["pubkey"])[1] in boards:
+            continue
+        out.append(f'{n} namespaces="{governance.NAMESPACE_APPROVAL}" {f[0]} {f[1]}')
+    return out
+
+
+def node_key(host: str, runner=None) -> str:
+    ips = peer_ips(host, runner)
+    return ((_whois(ips[0], runner).get("Node") or {}).get("Key") or "") if ips else ""
+
+
+def lockdown_on(runner=None) -> int:
+    """Start the device lockdown: record each pinned device's current node key (a later, different one means it was
+    re-authenticated through Tailscale) and take every pass away."""
+    import json
+    if lockdown_state() is not None:
+        say("already in lockdown")
+        return 0
+    snap = {h: node_key(h, runner) for h in pins()}
+    _write(_lockdown_file(), json.dumps({"start": time.time(), "nodekeys": snap}))
+    for p in (_passes().glob("*") if _passes().is_dir() else []):
+        p.unlink(missing_ok=True)
+    say(f"lockdown on: {len(snap)} pinned device(s) are gate-only until each passes or you thaw")
+    return 0
+
+
+def _signed_step(what: str, host: str, since: float, apply, signed=None, requester=None) -> int:
+    """Apply WHAT once a signed approval exists; otherwise file the request and say how to sign it."""
+    rid = (signed or access_signed)(what, host, since)
+    if rid:
+        apply()
+        return 0
+    rid = (requester or access_request)(what, host)
+    say(f"requested {rid}: sign it with scripts/approve.sh allow {rid}, then run this command again")
+    return 2
+
+
+def unlock(host: str, signed=None, requester=None) -> int:
+    """HOST: the device's name (any case) or its tag. The signed request names the device (the signature needs it);
+    everything printed names it by tag."""
+    held = [q.name for q in LOCK_DIR.glob("*") if q.is_file()] if LOCK_DIR.is_dir() else []
+    name = _by_name_or_tag(host, held)
+    if name is None:
+        say(f"no locked device by that name or tag (locked now: {', '.join(sorted(tag_of(n) for n in held)) or 'none'})")
+        return 0
+    lk = LOCK_DIR / name
+    def apply():
+        lk.unlink(missing_ok=True)
+        say(f"unlocked {tag_of(name)}")
+    return _signed_step("unlock", name, lk.stat().st_mtime, apply, signed, requester)
+
+
+def thaw(signed=None, requester=None) -> int:
+    st = lockdown_state()
+    if st is None:
+        say("not in lockdown")
+        return 0
+    def apply():
+        _lockdown_file().unlink(missing_ok=True)
+        for p in (_passes().glob("*") if _passes().is_dir() else []):
+            p.unlink(missing_ok=True)
+        say("thawed: the lockdown is over")
+    return _signed_step("thaw", "", float(st.get("start", 0)), apply, signed, requester)
 
 
 def request_id(host: str, runner=None) -> str:
@@ -248,7 +464,10 @@ def sign(rid: str, passphrase: str, spawn=None) -> bool:
     return status is not None and os.waitstatus_to_exitcode(status) == 0 and sent_pass
 
 
-def release(host: str, stream=None, runner=None, spawn=None, notify=None, client_ip=None, whois_runner=None) -> int:
+def release(host: str, stream=None, runner=None, spawn=None, notify=None, client_ip=None, whois_runner=None,
+            access_requester=None, access_receipt=None) -> int:
+    """Outside a lockdown: sign this device's captive-portal release. In a lockdown: sign its device-access PASS
+    (full access back for this one device), recorded in ACCESS_DIR/passes/<host> for the firewall."""
     if locked(host):
         say("locked")
         return 3
@@ -261,7 +480,8 @@ def release(host: str, stream=None, runner=None, spawn=None, notify=None, client
         lock(host, why, notify)                            # silent: the device only ever sees "locked"
         say("locked")
         return 7
-    rid = request_id(host, runner)
+    in_lockdown = lockdown_state() is not None
+    rid = (access_requester or access_request)("pass", host) if in_lockdown else request_id(host, runner)
     if not rid:
         say("no request")
         return 2
@@ -277,6 +497,12 @@ def release(host: str, stream=None, runner=None, spawn=None, notify=None, client
         lock(host, "the signature was refused (wrong passphrase, or signing failed)", notify)
         say("locked")
         return 5
+    if in_lockdown:
+        _write(_passes() / host, f"{time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())} signed pass {rid}\n")
+        try:                                               # the receipt the root firewall re-verifies
+            (access_receipt or access_signed)("pass", host, float((lockdown_state() or {}).get("start", 0)))
+        except Exception:                                  # noqa: BLE001 -- no receipt = the firewall keeps it gate-only
+            pass
     say("signed")
     return 0
 
@@ -284,33 +510,51 @@ def release(host: str, stream=None, runner=None, spawn=None, notify=None, client
 def main(argv=None) -> int:
     a = list(sys.argv[1:] if argv is None else argv)
     forced = "SSH_ORIGINAL_COMMAND" in os.environ
-    if a[:1] == ["unlock"] and len(a) == 2 and HOST_RE.fullmatch(a[1]):
-        if forced:
-            say("refused: unlock runs only in the operator's own shell")
+    operator_cmds = {"unlock", "pin", "lockdown", "thaw", "locks", "notice", "signers"}
+    if a[:1] == ["notice"] and len(a) == 2 and not forced:     # the firewall's quiet notice (run as the operator)
+        text = " ".join(a[1].split())[:600]
+        try:
+            sys.path.insert(0, str(REPO / "src"))
+            from common import db, ntfy_push
+            ntfy_push.send(NOTICE_TOPIC, text, title="device access", priority=NOTICE_PRIORITY, tags="lock",
+                           kind="device_release_locked", vertical="platform_ops", entity="device-access",
+                           detail={"host": "device-access"})
+            db.board_insert(from_side="dispatch", to_side="dispatch", thread="coord", subject="device access", body=text)
+        except Exception as e:   # noqa: BLE001
+            print(f"(notice not sent: {type(e).__name__})", file=sys.stderr)
             return 1
-        held = [q.name for q in LOCK_DIR.glob("*") if q.is_file()] if LOCK_DIR.is_dir() else []
-        name = _by_name_or_tag(a[1], held)
-        if name is None:
-            say(f"no locked device by that name or tag (locked now: {', '.join(sorted(tag_of(n) for n in held)) or 'none'})")
-            return 0
-        (LOCK_DIR / name).unlink(missing_ok=True)
-        say(f"unlocked {tag_of(name)}")
         return 0
-    if a[:1] == ["pin"] and len(a) == 2 and HOST_RE.fullmatch(a[1]):
-        if forced:
-            say("refused: pin runs only in the operator's own shell")
-            return 1
-        return pin(a[1])
-    if a == ["locks"] and not forced:
+    if a[:1] and a[0] in operator_cmds and forced:
+        say(f"refused: {a[0]} runs only in the operator's own shell")
+        return 1
+    if a[:1] == ["unlock"] and len(a) == 2 and HOST_RE.fullmatch(a[1]):
+        return unlock(a[1])
+    if a[:1] == ["pin"] and len(a) in (2, 3) and HOST_RE.fullmatch(a[1]) and a[2:] in ([], ["admin"]):
+        return pin(a[1], role="admin" if a[2:] == ["admin"] else "device")
+    if a == ["lockdown", "on"]:
+        return lockdown_on()
+    if a == ["thaw"]:
+        return thaw()
+    if a == ["signers"]:
+        lines = approval_signers_lines()
+        print("\n".join(lines))
+        return 0 if lines else 1
+    if a == ["locks"]:
+        st = lockdown_state()
+        say(f"lockdown: {'ON since ' + time.strftime('%Y-%m-%d %H:%MZ', time.gmtime(st['start'])) if st else 'off'}")
         for p in sorted(LOCK_DIR.glob("*")) if LOCK_DIR.is_dir() else []:
-            say(f"{tag_of(p.name):<16} {p.read_text().strip()}")
+            say(f"locked {tag_of(p.name):<16} {p.read_text().strip()}")
+        for p in sorted(_passes().glob("*")) if _passes().is_dir() else []:
+            say(f"pass   {tag_of(p.name):<16} {p.read_text().strip()}")
+        for h, v in sorted(pins().items()):
+            say(f"pinned {tag_of(h):<16} {v['role']} ...{v['machine'][-6:]}")
         return 0
     if len(a) != 1 or not HOST_RE.fullmatch(a[0]) or not forced:
         say("usage: forced command for one device key (see the docstring)")
         return 1
     want = (os.environ.get("SSH_ORIGINAL_COMMAND") or "").strip()
     if want == "status":
-        say("locked" if locked(a[0]) else "open")
+        say("locked" if locked(a[0]) else ("lockdown" if lockdown_state() is not None else "open"))
         return 0
     if want != "release":
         say("refused")
