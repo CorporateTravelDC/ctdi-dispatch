@@ -251,7 +251,10 @@ lifted nothing, and the phone stayed held. Now:
 - **`apply.sh release` takes a name, the tailnet name, or the tag.** With no match it lists the held devices by tag.
   `apply.sh status` lists them too (`held: dev-… (captive)`).
 
-**A device is its machine key, not its name (2026-11-28).** The phone's host name follows its About Phone name, and
+**A device is its machine key, not its name (2026-11-28).** *(Correction, same day: `tailscale whois` on this box exposes no machine key for
+a peer. The identity used is Tailscale's **stable node ID** (`Node.StableID`, the `ID` in `tailscale status`). It
+behaves the same way: stable through renames and re-logins, new on a reinstall. A machine key is used only if a
+Tailscale version ever gives one. "Machine key" below means this identity.)* The phone's host name follows its About Phone name, and
 it changed about an hour after a rename there, which made it a "new" device with no hold and no exemption. Now every
 device record is keyed by its **Tailscale machine key** (`tailscale whois`, cached for an hour per address and node
 key). The host name and tailnet name are labels.

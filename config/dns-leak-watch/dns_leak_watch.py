@@ -745,7 +745,7 @@ def tag_of_name(name: str) -> str:
 
 def device_id(host: str, machine: str) -> str:
     """The device's record key: its Tailscale machine key when known (a rename keeps it), else its host name."""
-    return machine if re.fullmatch(r"mkey:[0-9a-f]{64}", machine or "") else host
+    return machine if re.fullmatch(r"(?:mkey:[0-9a-f]{64}|n[A-Za-z0-9]{6,40}CNTRL)", machine or "") else host
 
 
 def tag_of(name: str, key: bytes | None = None) -> str:
@@ -778,10 +778,13 @@ def tailscale_peers(c: dict, raw: dict | None = None):
         if addrs and host:
             out.append({"host": host, "os": (pe.get("OS") or "").lower(), "online": bool(pe.get("Online")), "addrs": addrs,
                         "aliases": [alias] if alias and alias.lower() != host.lower() else [],
-                        "node": str(pe.get("PublicKey") or pe.get("ID") or "")})
+                        "node": str(pe.get("PublicKey") or pe.get("ID") or ""), "id": str(pe.get("ID") or "")})
     return out, me
 
 
+# 2026-11-28: `tailscale whois` exposes no machine key for a peer, so a device's identity is its machine key
+# when given, else Tailscale's STABLE NODE ID (Node.StableID = status Peer.ID): stable through renames and
+# re-logins, new on a reinstall (which, with Tailnet Lock on, needs a trusted signature to join).
 def machine_key(addr: str, runner=None) -> str:
     """The peer's Tailscale machine key (stable across re-authentication and renames), or ''."""
     try:
@@ -790,7 +793,8 @@ def machine_key(addr: str, runner=None) -> str:
         else:
             r = subprocess.run(["tailscale", "whois", "--json", addr], capture_output=True, text=True, timeout=20)
             out = r.stdout if r.returncode == 0 else ""
-        return str((json.loads(out or "{}").get("Node") or {}).get("Machine") or "")
+        node = json.loads(out or "{}").get("Node") or {}
+        return str(node.get("Machine") or node.get("StableID") or "")
     except Exception:
         return ""
 
@@ -826,7 +830,7 @@ def signed_release(c: dict, host: str, since: float, runner=None, machine: str =
     if not c["RELEASE_APPROVAL_CMD"]:
         return ""
     cmd = ["runuser", "-u", c["RELEASE_APPROVAL_USER"], "--", c["RELEASE_APPROVAL_CMD"], "check", "--host", host,
-           "--since", str(int(since))] + (["--machine", machine] if re.fullmatch(r"mkey:[0-9a-f]{64}", machine) else [])
+           "--since", str(int(since))] + (["--machine", machine] if re.fullmatch(r"(?:mkey:[0-9a-f]{64}|n[A-Za-z0-9]{6,40}CNTRL)", machine) else [])
     try:
         if runner:
             out = runner(cmd)
@@ -980,7 +984,7 @@ def evaluate_devices(c: dict, state: dict, root: dict, peers, self_addrs, elemen
             got = (whois or machine_key)(a0)
             if got:
                 ent = mkc[ck] = {"mk": got, "at": now}
-        plan.append((pe, device_id(pe["host"], ent.get("mk", ""))))
+        plan.append((pe, device_id(pe["host"], ent.get("mk", "") or pe.get("id", ""))))
     present = {i for _, i in plan}
     _NAME_TAG.clear()
     for pe, i in plan:

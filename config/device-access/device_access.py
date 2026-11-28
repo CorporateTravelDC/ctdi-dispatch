@@ -177,7 +177,9 @@ def tailnet_peers(run=None) -> list[dict] | None:
             node = json.loads(run(["tailscale", "whois", "--json", ips[0]]) or "{}").get("Node") or {}
         except (ValueError, Exception):
             node = {}
-        out.append({"host": p.get("HostName") or "", "ips": ips, "machine": node.get("Machine") or "",
+        # machine key when given, else the stable node ID (whois exposes no peer machine key here, 2026-11-28)
+        out.append({"host": p.get("HostName") or "", "ips": ips,
+                    "machine": node.get("Machine") or node.get("StableID") or p.get("ID") or "",
                     "nodekey": node.get("Key") or "", "id": p.get("ID") or ""})
     return out
 

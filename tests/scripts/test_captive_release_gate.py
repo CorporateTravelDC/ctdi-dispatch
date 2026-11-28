@@ -234,3 +234,12 @@ def test_the_leak_watch_files_its_own_request_before_its_held_list_shows_the_hol
     assert r["new"] and json.loads(_row(r["id"])["command"])["machine"] == MK
     with pytest.raises(ValueError, match="no tailnet device"):
         gate_mod.request("not-on-the-tailnet", "x", filed_by_watch=True)        # still a real tailnet device only
+
+
+def test_a_request_binds_to_the_stable_node_id_when_whois_has_no_machine_key(gate, monkeypatch):
+    real = lambda cmd: json.dumps(TAILNET) if cmd[:2] == ["tailscale", "status"] else json.dumps(
+        {"Node": {"StableID": "nAbCdEf123CNTRL", "Key": "nodekey:ffff"}})
+    monkeypatch.setattr(gate_mod, "_run", real)
+    r = gate_mod.request("laptop1", "portal")
+    assert json.loads(_row(r["id"])["command"])["machine"] == "nAbCdEf123CNTRL"
+    assert gate_mod.check("other-name", 0, machine="nAbCdEf123CNTRL")[1] != "bad machine key"

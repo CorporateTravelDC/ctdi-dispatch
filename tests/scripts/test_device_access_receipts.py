@@ -49,3 +49,17 @@ def test_a_signed_unlock_leaves_a_receipt_the_root_firewall_verifies_alone(signe
     forged["reasoning"] = "edited"                                                # any edit breaks the signature
     rec.write_text(json.dumps(forged))
     assert da.receipt_ok(c, "unlock", "asus", since) == ""
+
+
+def test_no_gate_query_compares_a_boolean_column_to_an_integer():
+    """2026-11-28: `WHERE active = 1` passed here (SQLite) and failed on the live PostgreSQL (boolean = integer)."""
+    import re
+    for f in ("scripts/device-release-gate.py", "scripts/captive-release-gate.py"):
+        src = (ROOT / f).read_text()
+        assert not re.search(r"\bactive\s*=\s*[01]\b", src), f
+
+
+def test_signers_lines_skip_an_inactive_signer(signer):
+    assert len(g.approval_signers_lines()) == 1
+    gov.approval_signer_set_active("op", False)
+    assert g.approval_signers_lines() == []

@@ -222,9 +222,10 @@ def tailnet_pass(host: str, client_ip: str, runner=None) -> str:
     if not (TAILNET_V4.match(client_ip or "") or (client_ip or "").lower().startswith("fd7a:115c:a1e0:")):
         return "not from the tailnet"
     node = (_whois(client_ip, runner).get("Node") or {})
-    if not node.get("Machine"):
+    have = node.get("Machine") or node.get("StableID") or ""
+    if not have:
         return "tailnet lookup failed"
-    return "" if node["Machine"] == want else "machine key does not match the pin"
+    return "" if have == want else "machine identity does not match the pin"
 
 
 def pin(host: str, runner=None, role: str = "device") -> int:
@@ -234,7 +235,11 @@ def pin(host: str, runner=None, role: str = "device") -> int:
     if not ips:
         say("no tailnet peer by that name")
         return 1
-    mk = (_whois(ips[0], runner).get("Node") or {}).get("Machine") or ""
+    # 2026-11-28: `tailscale whois` exposes no machine key for a peer, so a device's identity is its machine key
+    # when given, else Tailscale's STABLE NODE ID (Node.StableID = status Peer.ID): stable through renames and
+    # re-logins, new on a reinstall (which, with Tailnet Lock on, needs a trusted signature to join).
+    node = _whois(ips[0], runner).get("Node") or {}
+    mk = node.get("Machine") or node.get("StableID") or ""
     if not mk:
         say(f"could not read {dev_tag(host)}'s machine key")
         return 1
@@ -337,7 +342,9 @@ def approval_signers_lines() -> list[str]:
     from common import board_sign, db, governance
     governance._ensure_approvals()
     with db.conn() as c:
-        names = [r["account"] for r in c.execute("SELECT account FROM approval_signers WHERE active = 1").fetchall()]
+        # every account; "active" is checked below through approval_signer_get (2026-11-28: comparing it to the
+        # integer 1 failed on PostgreSQL, where the column is a boolean, so no signer was ever pinned)
+        names = [r["account"] for r in c.execute("SELECT account FROM approval_signers").fetchall()]
     boards = governance._board_pubkey_blobs()
     out = []
     for n in sorted(names):

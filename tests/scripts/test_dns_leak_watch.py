@@ -982,3 +982,12 @@ def test_tag_lookup_by_either_name_prints_only_the_tag(tmp_path, capsys):
         assert dl.main(["tag", "--conf", str(tmp_path / "dnsleak.conf"), "--host", name]) == 0
         assert capsys.readouterr().out.strip() == dl.tag_of(MK_A)
     assert dl.main(["tag", "--conf", str(tmp_path / "dnsleak.conf"), "--host", "laptop9"]) == 1
+
+
+def test_the_record_is_keyed_by_the_stable_node_id_when_whois_has_no_machine_key(tmp_path):
+    sid = "nAbCdEf123CNTRL"
+    real = lambda cmd: json.dumps({"Node": {"StableID": sid, "Key": "nodekey:ffff"}})
+    assert dl.machine_key("100.64.0.11", runner=real) == sid
+    _, st, _ = held_run(tmp_path, cconf(tmp_path), [(m, h, sid, o, n, q) for m, h, _, o, n, q in HOLD]
+                        + [(21, "phone-renamed", sid, True, 8, True)])
+    assert list(st["devices"]) == [sid] and st["devices"][sid]["captive_quarantine"] is True   # rename kept the hold

@@ -41,7 +41,10 @@ MAX_AGE_S = 24 * 3600   # a release signed longer ago than this never counts, wh
 # the tag; screens and replies show the tag only.
 TAG_KEY = Path(os.environ.get("DNSLEAK_TAG_KEY", "/var/lib/ctdc-dnsleak/hold-tag.key"))
 LEAK_LATEST = Path(os.environ.get("DNSLEAK_LATEST", "/var/lib/ctdc-dnsleak/latest.json"))
-MKEY_RE = re.compile(r"mkey:[0-9a-f]{64}")
+# 2026-11-28: `tailscale whois` exposes no machine key for a peer, so a device's identity is its machine key
+# when given, else Tailscale's STABLE NODE ID (Node.StableID = status Peer.ID): stable through renames and
+# re-logins, new on a reinstall (which, with Tailnet Lock on, needs a trusted signature to join).
+MKEY_RE = re.compile(r"(?:mkey:[0-9a-f]{64}|n[A-Za-z0-9]{6,40}CNTRL)")
 
 
 def pattern(host: str) -> str:
@@ -99,7 +102,7 @@ def tailnet_device(name: str, runner=None) -> dict | None:
         if host and ips and want in (host.lower(), alias):
             try:
                 node = json.loads(run(["tailscale", "whois", "--json", ips[0]]) or "{}").get("Node") or {}
-                mk = str(node.get("Machine") or "")
+                mk = str(node.get("Machine") or node.get("StableID") or pe.get("ID") or "")
             except ValueError:
                 mk = ""
             return {"host": host, "machine": mk if MKEY_RE.fullmatch(mk) else ""}
