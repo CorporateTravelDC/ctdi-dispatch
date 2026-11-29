@@ -49,6 +49,16 @@ candidates. A marketing carrier may differ from the operating carrier. Record
 requested origin, destination and departure date/time when supplied. Never
 invent a schedule; distinguish a prior rotation or a different day's reuse of
 the same number from the requested leg.
+**Operating carrier on every add (operator 2026-11-29).** Check the operating
+carrier as well as the marketing number before reporting a leg or a watch: the
+number as given, its codeshare links, and the marketing carrier's regional
+partners with the same number (DAL: EDV, RPA, SKW, GJS; UAL: UCA, RPA, SKW, ASH,
+GJS, AWI; AAL: JIA, ENY, PDT, RPA, SKW, ASH, AWI; ASA: QXE, SKW). A partner counts
+only when its FDPS plan is this occurrence's and both airports agree. The add
+route, the batch add, the pending-identity sweep and the live binding all do
+this themselves (`fdps_predeparture.leg_plan`); the add response names
+`operating_callsign` and `operating_relation`. Report both. Another day's plan
+under the marketing number is never this leg.
 
 **1b. Check the local receiver through the API.**
 `GET /api/v1/adsb` is a public read of this box's receiver. Filter the returned

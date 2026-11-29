@@ -403,11 +403,31 @@ async def add_flight_watchlist(
     # Fall back to a flight_num (+ origin, if known) match across all
     # carriers when the direct lookup misses -- this is what actually
     # caught ASH4044/ASH4056 for UAL4044/UAL4056 during manual checking.
-    fdps_plan = db.get_flight_plan_by_callsign(ident)
+    # 2026-11-29 (operator: every add checks the operating carrier, not just the
+    # marketing number): THIS leg's plan across every identity first --
+    # codeshare links both ways and the regional partners, same occurrence and
+    # route (fdps_predeparture.leg_plan). The old order below only tried the
+    # operating carrier when the marketing number had no plan at all, so another
+    # day's plan under the marketing number hid the operating one.
+    operating_callsign = None
+    operating_relation = None
+    fdps_plan = None
+    try:
+        from common.fdps_predeparture import leg_plan
+        _leg = leg_plan({"id": entry_id, "identifier": ident,
+                         "origin": (body.origin or "").strip().upper() or None,
+                         "destination": (body.destination or "").strip().upper() or None,
+                         "scheduled_departure": body.scheduled_departure}, ident)
+    except Exception:
+        _leg = None
+    if _leg:
+        _leg_cs, operating_relation, fdps_plan = _leg
+        operating_callsign = _leg_cs if _leg_cs != ident else None
+    if not fdps_plan:
+        fdps_plan = db.get_flight_plan_by_callsign(ident)
     # 2026-10-05: a marketed number (AC8825 / UA8366) resolves through
     # codeshare_map to its operating flight (JZA825) before the blind
     # flight-number fallback below, which can never match an offset number.
-    operating_callsign = None
     if not fdps_plan:
         try:
             operating_callsign = db.resolve_operating_callsign(ident)
@@ -483,7 +503,10 @@ async def add_flight_watchlist(
         if _mkt_match:
             _marketing_carrier, _marketing_num = _mkt_match.group(1).upper(), _mkt_match.group(2)
             _operating_carrier = (fdps_plan.get("airline") or "").upper() or None
-            if _operating_carrier and _operating_carrier != _marketing_carrier:
+            # A reverse match (the caller gave the operating number and the plan sits
+            # under a marketing code) must never be learned backwards.
+            if _operating_carrier and _operating_carrier != _marketing_carrier and \
+                    operating_relation not in ("codeshare_reverse", "partner_fallback_marketing"):
                 try:
                     db.upsert_codeshare_mapping(
                         marketing_carrier=_marketing_carrier,
@@ -492,7 +515,7 @@ async def add_flight_watchlist(
                         operating_flight_num=fdps_plan.get("flight_num"),
                         origin=fdps_origin,
                         destination=fdps_dest,
-                        source="fdps_fallback_match",
+                        source=("leg_plan_" + operating_relation) if operating_relation else "fdps_fallback_match",
                     )
                 except Exception:
                     pass
@@ -603,6 +626,7 @@ async def add_flight_watchlist(
     response["fdps_confirmed"] = fdps_confirmed
     response["oooi_phase_seeded"] = seeded_phase
     response["operating_callsign"] = operating_callsign
+    response["operating_relation"] = operating_relation
     if fdps_plan:
         response["fdps_detail"] = {
             "aircraft_type": fdps_plan.get("aircraft_type"),
@@ -867,6 +891,33 @@ async def remove_watchlist_entry(
     )
 
 
+def _batch_operating(entry: dict, ident: str) -> tuple[str | None, str | None]:
+    """(operating callsign, relation) for one batch item via fdps_predeparture.leg_plan,
+    learning a forward marketing->operating link; (None, None) when no plan for this
+    leg is on file yet (the pending-identity sweep and live binding keep checking)."""
+    try:
+        from common.fdps_predeparture import leg_plan
+        leg = leg_plan(entry, ident)
+    except Exception:
+        return None, None
+    if not leg:
+        return None, None
+    cs, rel, plan = leg
+    m = re.match(r"^([A-Za-z]+)(\d+[A-Za-z]?)$", ident.strip())
+    op_c = (plan.get("airline") or "").upper() or None
+    if m and op_c and op_c != m.group(1).upper() and \
+            rel not in ("codeshare_reverse", "partner_fallback_marketing"):
+        try:
+            db.upsert_codeshare_mapping(
+                marketing_carrier=m.group(1).upper(), marketing_flight_num=m.group(2),
+                operating_carrier=op_c, operating_flight_num=plan.get("flight_num"),
+                origin=plan.get("origin"), destination=plan.get("destination"),
+                source="leg_plan_" + rel)
+        except Exception:
+            pass
+    return (cs if cs != ident else None), rel
+
+
 # ── POST /api/v1/watchlist/flights/batch ──────────────────────────────────────
 
 class FlightBatchItem(BaseModel):
@@ -932,9 +983,13 @@ async def add_flight_watchlist_batch(
             "last_event_at": None,
             "last_event_summary": None,
         }
+        # 2026-11-29: the batch add checks the operating carrier too (it checked
+        # nothing before). The link is learned the same way as the single add, so
+        # the live binding (shared.watchlist._watch_callsigns) can match it.
+        op_cs, op_rel = _batch_operating(entry, ident)
         try:
             db.upsert_watchlist_entry(entry)
-            added.append(entry)
+            added.append({**entry, "operating_callsign": op_cs, "operating_relation": op_rel})
         except Exception as e:
             errors.append(f"{ident}: {e}")
 
