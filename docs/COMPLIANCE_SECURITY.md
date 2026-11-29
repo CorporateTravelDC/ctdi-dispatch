@@ -550,9 +550,7 @@ tiers, `X-CTDI-Public`) still apply. Bound to every interface (`0.0.0.0`/`[::]`)
 Open WebUI `:3000`, ultrafeeder Beast `:30005`, acarsrouter `:9080`/`:15555`, fr24 `:8754`, the
 Pi-hole web UI `:8091` and chrony NTS-KE `:4460`; on the LAN these are limited only by the firewalld zone above.
 Also listening: chrony (udp/123, NTS-KE tcp/4460), intentional, as the box's NTP/NTS server. Found and removed in the same pass: wsdd (udp/3702 on the LAN and tailnet, GNOME gvfs network discovery; package removed, discovery disabled, udp/3702 and tcp/5357 dropped in and out by `config/firewall/ctdc-block-wsdd.nft`) and CUPS (`127.0.0.1:631`, no printing use; disabled and masked).)
-[UNVERIFIED: the live tailnet ACL; the tracked
-`tailscale/policy.hujson` was last changed ~~2026-08-05~~ (corrected 2026-10-25: 2026-10-07, `git log -1 -- tailscale/policy.hujson`) and still does not contain
-`tag:headless-admin`, which the node advertises.]
+~~[UNVERIFIED: the live tailnet ACL; the tracked `tailscale/policy.hujson` was last changed ~~2026-08-05~~ (corrected 2026-10-25: 2026-10-07, `git log -1 -- tailscale/policy.hujson`) and still does not contain `tag:headless-admin`, which the node advertises.]~~ (resolved 2026-11-29: the live policy was re-exported through the Tailscale API and committed as `tailscale/policy.hujson`. Its general layer is Tailscale's default allow-all, not a tag-scoped port list. Its Tailscale SSH layer carries `tag:headless-admin` (accept, admin identity, user `corporatetraveldc`). Per-device network control is on the box: Tailnet Lock and the device-access allowlist (`docs/HEADLESS_ACCESS.md`, `docs/DEVICE_ACCESS.md`).)
 
 **Edge layer: Cloudflare Access.** On 2026-10-06 the public
 `dispatch.example.com` answered 302 to the Cloudflare Access login
