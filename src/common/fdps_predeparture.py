@@ -26,7 +26,11 @@ plan exists, or the departure is still far off / unknown).
 """
 from __future__ import annotations
 
+import logging
+
 from common import flight_instance as fi
+
+log = logging.getLogger(__name__)
 
 LEAD_MIN = 45.0                        # warn this long before scheduled departure
 AIRBORNE_PHASES = ("off", "on", "in")
@@ -99,6 +103,43 @@ def candidate_identities(identifier: str | None, origin: str | None = None,
     for mk in PARTNER_MARKETING.get(carrier, ()):
         add(f"{mk}{num}", "partner_fallback_marketing")
     return out
+
+
+def leg_plan(entry: dict, ident: str | None = None, now: float | None = None,
+             get_plan=None) -> tuple[str, str, dict] | None:
+    """(callsign, relation, plan) for THIS leg's FDPS plan across every identity the
+    watch can fly under, or None (operator 2026-11-29: every watch add checks the
+    operating carrier, not just the marketing number).
+
+    Same candidates and acceptance as gather(): the number as given, its codeshare
+    and ATC-callsign links both ways, then the regional partners with the same
+    number. A plan counts only for this dated occurrence
+    (fi.fdps_plan_occurrence_rejection) on a route the watch does not contradict;
+    a partner fallback needs both airports to agree positively. A stale plan under
+    the marketing number therefore never hides the operating carrier's plan.
+    Read-only: binds and writes nothing."""
+    if get_plan is None:
+        from common import db
+        dest = entry.get("destination")
+        get_plan = lambda cs: db.get_flight_plan_by_callsign(cs, destination_hint=dest)  # noqa: E731
+    for cs, rel in candidate_identities(ident or entry.get("identifier"),
+                                        entry.get("origin"), entry.get("destination")):
+        try:
+            p = get_plan(cs)
+        except Exception as e:  # noqa: BLE001
+            log.debug("leg_plan %s: lookup failed (non-fatal): %s", cs, e)
+            continue
+        if not p:
+            continue
+        if rel in FALLBACK:
+            if not _route_matches(p, entry):
+                continue
+        elif fi.airports_agree(p.get("origin"), entry.get("origin")) is False or \
+                fi.airports_agree(p.get("destination"), entry.get("destination")) is False:
+            continue
+        if fi.fdps_plan_occurrence_rejection(entry, p, now_epoch=now) is None:
+            return cs, rel, p
+    return None
 
 
 def _route_matches(row: dict | None, entry: dict) -> bool:

@@ -354,6 +354,20 @@ def _watch_callsigns(entry: dict, ident_clean: str) -> list[str]:
                 out.append(f"{c}{n}")
     except Exception as e:  # noqa: BLE001
         log.debug("watch callsign lookaside failed (non-fatal): %s", e)
+    # 2026-11-29 (operator: check the operating carrier on every watch): a regional
+    # partner with no learned codeshare row joins ONLY when this leg's own FDPS plan
+    # is filed under it (same occurrence, both airports agree), never as a guess.
+    # Only while the airframe is unbound: a bound watch already tracks its hex, and
+    # this costs one plan lookup per candidate identity on every poll.
+    if entry.get("hex_id") or entry.get("registration"):
+        return out
+    try:
+        from common.fdps_predeparture import leg_plan
+        leg = leg_plan(entry, ident_clean)
+        if leg and leg[0] not in out:
+            out.append(leg[0])
+    except Exception as e:  # noqa: BLE001
+        log.debug("watch leg-plan lookaside failed (non-fatal): %s", e)
     return out
 
 

@@ -168,6 +168,13 @@ def _occurrence_plan(entry: dict) -> dict | None:
     failed lookup (callers decide what unknown means)."""
     from common import db
     ident = (entry.get("identifier") or "").upper()
+    # 2026-11-29: every identity first (operating carrier, codeshare links, regional
+    # partners), so a stale plan under the marketing number never makes a watch
+    # expire "no plan filed" while the operating carrier's plan is on file.
+    from common.fdps_predeparture import leg_plan
+    leg = leg_plan(entry, ident)
+    if leg:
+        return leg[2]
     p = db.get_flight_plan_by_callsign(ident)
     if not p:
         op = db.resolve_operating_callsign(ident)
