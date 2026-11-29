@@ -1,107 +1,92 @@
-// corporatetraveldc tailnet ACL policy.
-//
-// Mirrors the dispatch/runner tiered-auth model (src/auth/auth.py,
-// 2026-07-17): Tailscale identity alone grants NO application tier --
-// resolve_tier only trusts the X-CTDI-Public marker and a bearer token.
-// This policy's job is strictly network-layer reachability, one level
-// below and independent of the app's own tiers. Do NOT feed Tailscale
-// identity/capability grants back into resolve_tier -- that reintroduces
-// the exact trust-the-tailnet gap this whole change closed.
-//
-// Default posture is explicit-allow: anything not listed below is
-// denied, including any device added to this tailnet in the future.
-// Replaces the stock personal-tailnet default of
-//   "acls": [{"action": "accept", "src": ["*"], "dst": ["*:*"]}]
-//
-// PROCESS: /etc/corporatetraveldc/PORTS.md requires a new row in the
-// SAME commit as whatever claims a port. Whenever that row documents a
-// bind scope wider than 127.0.0.1/::1 (i.e. it becomes reachable from
-// the tailscale interface, which owns 0.0.0.0/tailscale-IP binds too),
-// add the matching tcp:/udp: entry to the grant below in that same
-// commit. This file is the tailnet-reachability half of that same
-// discipline -- treat a new wide-bind port with no matching grant here
-// as a bug, same as PORTS.md does for an unregistered port.
-//
-// Current coverage (every port in PORTS.md bound wider than loopback,
-// as of 2026-07-17):
-//   22    sshd
-//   53    Pi-hole DNS (exit-node / DNS-override clients)
-//   80/443 nginx -- every public vhost reachable directly over the
-//          tailnet IP too, incl. the tailscale-only runner vhost and
-//          the planned dispatch-runner.example.com
-//          demo-archiver stub (README.md) once built -- it's slated to
-//          reuse this same vhost/port, not a new one, so no new grant
-//          is needed for it unless that changes.
-//   2586  ntfy (direct app subscription, bypassing the public vhost)
-//   3000  Open WebUI
-//   8000  dispatch (still token-gated at the app layer)
-//   8001  runner (still token-gated at the app layer)
-//   8080  ultrafeeder (ADS-B feed)
-//   SUPERSEDED 2026-10-06: 11434 ollama (grant removed; Ollama retired 2026-08-27)
-//   9080  acarsrouter (no nginx vhost in front of it -- tailnet is the
-//          only auth-adjacent boundary it has at all right now)
-//
-// Deliberately NOT granted -- loopback-only today, no tailnet exposure
-// to restrict or preserve: 631 (cups), 5335 (unbound), 8002 (www
-// contact-form backend), 8082 (mcpo), 8091 (Pi-hole admin, reachable
-// via the public vhost's 80/443 instead), 9081 (acarshub, same). If any
-// (corrected 2026-11-02, `ss`: 8091 is NOT loopback-only -- pihole-FTL binds
-// it on 0.0.0.0 and [::]. Not granting it here still keeps tailnet peers off it;
-// LAN reach depends on the firewalld zone. Either bind it to 127.0.0.1 or
-// accept and document the LAN exposure.)
-// of these is meant to go tailnet-direct, add its row to PORTS.md and
-// its port here in the same change.
+// tailscale/policy.hujson -- the LIVE tailnet policy, re-exported 2026-11-29 07:06Z through the Tailscale API
+// (GET /api/v2/tailnet/-/acl, Accept: application/hujson) and committed unchanged apart from example identities in
+// comments. It REPLACES the earlier tracked copy, which described an owner-only, port-listed policy that was not the
+// one in force. Two layers (docs/HEADLESS_ACCESS.md):
+//   grants  general network access: Tailscale's default allow-all. Per-device control is on the box (Tailnet Lock for
+//           joining; the device-access firewall's allowlist, docs/DEVICE_ACCESS.md).
+//   ssh     Tailscale SSH: the 2026-08-05 headless-admin rule (accept, admin identity -> tag:headless-admin, as
+//           corporatetraveldc, never root) beside the default own-devices check rule.
+// The admin-console editor is LOCKED on purpose (Settings > Policy file management, "managed externally"; operator,
+// after the 2026-08-04 tag-change lockout that forced the tailnet rebuild): neither the console nor the box's
+// terminal can change the policy by accident. A change goes only through the Tailscale API with the operator's own
+// short-lived API access token: fetch with its ETag, validate (POST .../acl/validate), save with If-Match, revoke
+// the token, then re-export the result here. No pipeline pushes this file; it is a record, not the source.
+// Example/default ACLs for unrestricted connections.
 {
-	"tagOwners": {
-		"tag:corporatetraveldc-server": ["owner@example.com"],
-	},
+	// Declare static groups of users. Use autogroups for all users or users with a specific role.
+	// "groups": {
+	//  	"group:example": ["user@example.com", "user@example.com"],
+	// },
 
-	"acls": [
-		// Intentionally empty -- everything expressed as "grants" below.
-	],
+	// Define the tags which can be applied to devices and by which users.
+	// "tagOwners": {
+	//  	"tag:example": ["autogroup:admin"],
+	// },
 
+	// Define grants that govern access for users, groups, autogroups, tags,
+	// Tailscale IP addresses, and subnet ranges.
 	"grants": [
-		// Owner's own devices (phone, laptop) may reach the tailnet-facing
-		// services on the dispatch server. Single-owner tailnet today, but
-		// tag-scoping means any future device added to this tailnet gets
-		// NO access by default instead of inheriting a wildcard allow.
-		{
-			// dst matches both the tag (once corporatetraveldc-dispatch is
-			// re-advertised with it -- requires root on the box, a separate
-			// manual step) AND autogroup:self ("my own devices"), so this
-			// grant works immediately with no tagging dependency. Raw tailnet
-			// IPs aren't accepted as a dst value by this API, so autogroup:self
-			// is the safe stand-in until tagging happens -- note it also permits
-			// the owner's OTHER devices to reach each other on these ports (all
-			// owned by the same identity), not just device-to-server. Drop
-			// autogroup:self later, once tagging is confirmed working, to
-			// tighten that back down.
-			"src": ["owner@example.com"],
-			"dst": ["tag:corporatetraveldc-server", "autogroup:self"],
-			"ip": [
-				"tcp:22",     // sshd -- see also the "ssh" block below
-				"tcp:2242",   // the release gate's own sshd (docs/DEVICE_RELEASE_SSHD.md, 2026-11-29): device release keys only
-				"tcp:53",     // Pi-hole DNS -- exit-node / DNS-override clients
-				"udp:53",
-				"tcp:80",     // nginx -- every public vhost, direct over tailnet
-				"tcp:443",    // nginx TLS + tailscale-dispatch-runner.conf vhost
-				"tcp:2586",   // ntfy -- direct app subscription
-				"tcp:3000",   // Open WebUI
-				"tcp:8000",   // dispatch -- direct tailnet access, still token-gated
-				"tcp:8001",   // runner -- direct tailnet access, still token-gated
-				"tcp:8080",   // ultrafeeder (ADS-B feed)
-				"tcp:9080",   // acarsrouter
-				// SUPERSEDED 2026-10-06: "tcp:11434",  // ollama -- OLLAMA_BASE_URL points here from other devices
-			],
-		},
+		// Allow all connections.
+		// Comment this section out if you want to define specific restrictions.
+		{"src": ["*"], "dst": ["*"], "ip": ["*"]},
+
+		// Allow users in "group:example" to access "tag:example", but only from
+		// devices that are running macOS and have enabled Tailscale client auto-updating.
+		// {"src": ["group:example"], "dst": ["tag:example"], "ip": ["*"], "srcPosture":["posture:autoUpdateMac"]},
 	],
 
+	// Define postures that will be applied to all rules without any specific
+	// srcPosture definition.
+	// "defaultSrcPosture": [
+	//      "posture:anyMac",
+	// ],
+
+	// Define device posture rules requiring devices to meet
+	// certain criteria to access parts of your system.
+	// "postures": {
+	//      // Require devices running macOS, a stable Tailscale
+	//      // version and auto update enabled for Tailscale.
+	// 	"posture:autoUpdateMac": [
+	// 	    "node:os == 'macos'",
+	// 	    "node:tsReleaseTrack == 'stable'",
+	// 	    "node:tsAutoUpdate",
+	// 	],
+	//      // Require devices running macOS and a stable
+	//      // Tailscale version.
+	// 	"posture:anyMac": [
+	// 	    "node:os == 'macos'",
+	// 	    "node:tsReleaseTrack == 'stable'",
+	// 	],
+	// },
+
+	// Define users and devices that can use Tailscale SSH.
 	"ssh": [
+		// Allow all users to SSH into their own devices in check mode.
+		// Comment this section out if you want to define specific restrictions.
 		{
 			"action": "check",
-			"src": ["owner@example.com"],
-			"dst": ["tag:corporatetraveldc-server", "autogroup:self"],
-			"users": ["autogroup:nonroot", "corporatetraveldc"],
+			"src":    ["autogroup:member"],
+			"dst":    ["autogroup:self"],
+			"users":  ["autogroup:nonroot", "root"],
+		},
+		{
+			"action": "accept",
+			"src":    ["autogroup:admin"],
+			"dst":    ["tag:headless-admin"],
+			"users":  ["corporatetraveldc"],
 		},
 	],
+
+	// Test access rules every time they're saved.
+	// "tests": [
+	//  	{
+	//  		"src": "user@example.com",
+	//  		"accept": ["tag:example"],
+	//  		"deny": ["192.0.2.1:443"],
+	//  	},
+	// ],
+	"tagOwners": {
+		"tag:corporatetraveldc-server": ["autogroup:admin"],
+		"tag:headless-admin":           ["autogroup:admin"],
+	},
 }

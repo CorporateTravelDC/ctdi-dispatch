@@ -38,10 +38,9 @@ A second OpenSSH daemon, `ctdc-release-sshd.service` (root unit), on **tcp/2242*
 
 The normal sshd and Tailscale SSH on port 22 are untouched.
 
-**The tailnet policy must admit tcp/2242.** The policy's grant to the server tag lists its ports explicitly, so
-until `tcp:2242` is added there, tailscaled drops the traffic before it reaches the box. The tracked copy
-(`tailscale/policy.hujson`) carries the line. Apply it in the Tailscale admin console (Access controls), then
-re-export as `docs/HEADLESS_ACCESS.md` describes.
+**The tailnet policy admits tcp/2242 already.** The live general layer is Tailscale's default allow-all
+(re-exported 2026-11-29, `tailscale/policy.hujson`), so no policy change is needed. If the general layer is ever
+narrowed to a port list, `tcp:2242` must be in it.
 
 ## Operator use
 
@@ -56,12 +55,13 @@ key for `[<box>]:2242`, which is separate from port 22's:
 
 ## Still open (not fixed by this)
 
-- **Tailscale SSH and the device firewall.** The tracked policy's SSH rule is `action: check`, `src` the owner identity,
-  so every device signed in as the owner, a held phone included, may open a Tailscale SSH session.
+- **Tailscale SSH and the device firewall.** The live SSH layer's headless-admin rule is `action: accept` from
+  `autogroup:admin`, so every device signed in as the admin, a held phone included, may open a Tailscale SSH session
+  as `corporatetraveldc` without re-authenticating.
   Also, by Tailscale's design, port-22 Tailscale SSH sessions are handled inside
   tailscaled. A gate-only or cut device that the tailnet SSH policy admits may therefore never meet this box's
   `ctdc_devaccess` table (unverified here). The controls are in the tailnet policy:
-  - narrow the `ssh` rule's `src` from the owner identity to the admin devices (a tag on each), keeping `check`; or
+  - make the headless-admin rule `check`, and/or narrow its `src` to the admin's chosen devices; or
   - make a plain sshd the primary path and keep Tailscale SSH for break-glass.
 - **SELinux for tailscaled.** `selinux/corporatetraveldc-tailscaled.te` grants the stock **`sshd_t`** domain wide
   rights (write to all `var_lib_t`, netfilter sockets, iptables, TPM, NetworkManager D-Bus). tailscaled runs as
