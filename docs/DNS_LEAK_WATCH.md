@@ -288,8 +288,9 @@ laptop (bind it to a key; no terminal needed) and Android (Termux + Termux:Widge
 Every prompt is the same blank box with a blinking cursor: no title, no label, no name. On a laptop with no tunnel (a
 captive portal) the box takes the sudo password, the venue's DNS opens for at most 5 minutes and a timer re-locks it.
 
-The device's SSH key can do one thing on the box: its `authorized_keys` line pins it to `scripts/device-release-gate.sh
-<host>` (`restrict,command=...`; a FIDO2 laptop key also gets `verify-required`, so the key's PIN is required). The
+The device's SSH key can do one thing on the box: on the gate's own sshd (tcp/2242, `docs/DEVICE_RELEASE_SSHD.md`;
+2026-11-29: Tailscale SSH owns port 22 and never applied the line) its key-list line pins it to
+`scripts/device-release-gate.sh <host>` (`restrict,command=...`; a FIDO2 laptop key also gets `verify-required`, so the key's PIN is required). The
 device sends the operator's approval-key passphrase on stdin; the gate signs that device's own captive-portal release
 request with `scripts/approve.sh` in a private pseudo-terminal. **No answer within 10 minutes, or a refused signature,
 locks that device's key** (a file per device in `/var/lib/corporatetraveldc/device-release-locks/`, a quiet priority-1

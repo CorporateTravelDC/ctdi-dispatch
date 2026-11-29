@@ -1,0 +1,46 @@
+# /etc/ctdc-release-sshd/sshd_config -- the release gate's own sshd (2026-11-29; docs/DEVICE_RELEASE_SSHD.md).
+# Installed by config/device-release-sshd/apply.sh. It answers ONLY on this box's tailnet addresses (listen.conf, written
+# at every start from `tailscale ip`; no address = no start), ONLY release keys from the root key list, and runs ONLY the
+# gate (ForceCommand). Tailscale SSH keeps port 22; the normal sshd is untouched.
+Include /etc/ctdc-release-sshd/listen.conf
+PidFile /run/ctdc-release-sshd.pid
+HostKey /etc/ssh/ssh_host_ed25519_key
+
+AuthorizedKeysFile /etc/ctdc-release-sshd/keys/%u
+AuthorizedKeysCommand none
+AuthorizedPrincipalsFile none
+AllowUsers corporatetraveldc
+PermitRootLogin no
+StrictModes yes
+
+PubkeyAuthentication yes
+AuthenticationMethods publickey
+PubkeyAcceptedAlgorithms ssh-ed25519,sk-ssh-ed25519@openssh.com
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+GSSAPIAuthentication no
+HostbasedAuthentication no
+UsePAM yes
+
+ExposeAuthInfo yes
+ForceCommand /usr/bin/python3 /usr/local/libexec/ctdc-release-sshd/release_sshd.py force
+
+DisableForwarding yes
+AllowTcpForwarding no
+AllowStreamLocalForwarding no
+AllowAgentForwarding no
+X11Forwarding no
+PermitTunnel no
+PermitTTY no
+PermitUserRC no
+PermitUserEnvironment no
+
+LoginGraceTime 30
+MaxAuthTries 2
+MaxSessions 1
+MaxStartups 3:50:6
+# the gate waits up to 10 minutes for the passphrase line; keep the session alive that long, reap a dead peer
+ClientAliveInterval 30
+ClientAliveCountMax 4
+LogLevel VERBOSE
+SyslogFacility AUTHPRIV

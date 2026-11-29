@@ -2,7 +2,8 @@
 """device-release-gate -- the ONLY thing a device's release key may run on the box (2026-11-28, operator).
 
 A device (laptop, phone, tablet) held by the DNS leak watch releases itself with its own ctdc-release shortcut. Its SSH
-key is pinned in the operator's authorized_keys to this gate, with the device's name baked in:
+key is pinned to this gate, with the device's name baked in, in the key list of the gate's own sshd (tcp/2242,
+config/device-release-sshd, 2026-11-29; Tailscale SSH owns port 22 and never applied an authorized_keys line):
 
   restrict,command="/opt/corporatetraveldc/private/ctdi-dispatch-internal/scripts/device-release-gate.sh <host>" <key>
   (laptop, FIDO2 key: add verify-required, so the key's PIN is required too)

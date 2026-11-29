@@ -21,7 +21,7 @@ phone, a tablet, and any workstation the operator pins. It sits **inside** two o
 | | A device that fails a check | Every other device |
 |---|---|---|
 | **Normal** | **cut off** from the box over Tailscale: every packet dropped, open sessions too | unaffected |
-| **Lockdown** | cut off | every pinned device loses its pass and is **gate-only**: only SSH to the box, which reaches only the release gate |
+| **Lockdown** | cut off | every pinned device loses its pass and is **gate-only**: only SSH to the gate's own sshd (`SSH_PORT`, tcp/2242, `docs/DEVICE_RELEASE_SSHD.md`), which reaches only the release gate |
 
 A **failed check** is no answer within 10 minutes, a refused signature (a wrong approval passphrase), or a failed
 **silent tailnet pass**: the connection is not from the device's own Tailscale address with the machine key pinned

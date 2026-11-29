@@ -76,7 +76,7 @@ def test_rendered_table_order_and_sets():
     t = da.render(c, d)
     i = t.index("chain input_main")
     body = t[i:t.index("chain forward_main")]
-    assert body.index("@cut4") < body.index("tcp dport 22 accept") < body.index("@gate4 counter drop") \
+    assert body.index("@cut4") < body.index("tcp dport 2242 accept") < body.index("@gate4 counter drop") \
         < body.index("established,related accept") < body.index("!= @allow4")
     assert "elements = { 100.64.0.12 }" in t and "!= @allow6" in t
     assert "!= @allow4" not in da.render(c, {**d, "allowlist": False})
