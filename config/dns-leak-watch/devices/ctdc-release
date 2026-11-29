@@ -14,6 +14,8 @@
 #
 # Settings (read, never sourced) from ~/.config/ctdc-release.conf, key=value:
 #   BOX=<box tailnet name>   OP=corporatetraveldc   KEY=~/.ssh/id_ctdc_release   CHECK=/usr/local/bin/dns-lockdown-check.sh
+#   PORT=2242  (the gate's own sshd, 2026-11-29: Tailscale SSH owns port 22 and never applies a release key's
+#              forced command; docs/DEVICE_RELEASE_SSHD.md)
 #   SHOW=yes  (optional: a 2-word note when it finishes; by default nothing shows and the result is only logged)
 set -uo pipefail
 SELF="$(readlink -f "$0")"
@@ -47,10 +49,11 @@ get() { grep -m1 -E "^$1=" "$CONF" 2>/dev/null | cut -d= -f2- | tr -cd 'A-Za-z0-
 BOX="$(get BOX)"; OP="$(get OP)"; OP="${OP:-corporatetraveldc}"
 KEY="$(get KEY)"; KEY="${KEY:-$HOME/.ssh/id_ctdc_release}"; KEY="${KEY/#\~/$HOME}"
 CHECK="$(get CHECK)"; CHECK="${CHECK:-/usr/local/bin/dns-lockdown-check.sh}"
+PORT="$(get PORT)"; [[ "$PORT" =~ ^[0-9]{1,5}$ ]] || PORT=2242
 [[ -n "$BOX" && -f "$KEY" ]] || { say "not set up"; exit 2; }
 # StrictHostKeyChecking=yes: a key-bound run has no terminal, so an unknown host key is refused, never asked about
 # (connect once by hand first so the box's host key is recorded)
-SSH=(ssh -i "$KEY" -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=8 -o ServerAliveInterval=15)
+SSH=(ssh -p "$PORT" -i "$KEY" -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=8 -o ServerAliveInterval=15)
 reach() { tailscale ping -c 1 --timeout 5s "$BOX" >/dev/null 2>&1; }   # Linux; Android goes straight to the box
 
 if [[ $ANDROID == 0 ]]; then

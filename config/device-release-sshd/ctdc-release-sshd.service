@@ -1,0 +1,21 @@
+# ctdc-release-sshd.service -- the release gate's own sshd (2026-11-29; docs/DEVICE_RELEASE_SSHD.md).
+# Tailnet addresses only: listen.conf is rewritten from `tailscale ip` before every start, and a start with no tailnet
+# address fails (and retries) instead of listening everywhere.
+[Unit]
+Description=Release-gate sshd (device release keys only, tailnet addresses only)
+After=network-online.target tailscaled.service
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+ExecStartPre=/usr/bin/python3 /usr/local/libexec/ctdc-release-sshd/release_sshd.py listen /etc/ctdc-release-sshd/listen.conf 2242
+ExecStartPre=/usr/bin/python3 /usr/local/libexec/ctdc-release-sshd/release_sshd.py check /etc/ctdc-release-sshd/keys/corporatetraveldc
+ExecStartPre=/usr/sbin/sshd -t -f /etc/ctdc-release-sshd/sshd_config
+ExecStart=/usr/sbin/sshd -D -e -f /etc/ctdc-release-sshd/sshd_config
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=on-failure
+RestartSec=20s
+
+[Install]
+WantedBy=multi-user.target

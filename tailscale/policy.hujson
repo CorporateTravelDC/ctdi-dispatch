@@ -80,6 +80,7 @@
 			"dst": ["tag:corporatetraveldc-server", "autogroup:self"],
 			"ip": [
 				"tcp:22",     // sshd -- see also the "ssh" block below
+				"tcp:2242",   // the release gate's own sshd (docs/DEVICE_RELEASE_SSHD.md, 2026-11-29): device release keys only
 				"tcp:53",     // Pi-hole DNS -- exit-node / DNS-override clients
 				"udp:53",
 				"tcp:80",     // nginx -- every public vhost, direct over tailnet

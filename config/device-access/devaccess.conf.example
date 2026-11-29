@@ -6,7 +6,8 @@ PINS=/var/lib/corporatetraveldc/device-release-pins.conf
 
 # The Tailscale interface the table guards (input and forward), and the SSH port a gate-only device may still reach.
 IFACE=tailscale0
-SSH_PORT=22
+# the release gate's own sshd (config/device-release-sshd); Tailscale SSH owns 22 and bypasses the gate
+SSH_PORT=2242
 
 # yes: only peers whose machine key is pinned (devices and admin pins) reach this box over Tailscale. Never applied
 # while it would resolve to zero addresses. In a lockdown it applies regardless.

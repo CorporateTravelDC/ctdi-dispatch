@@ -58,7 +58,7 @@ KEYS = {"STATE_DIR", "LOCK_DIR", "PINS", "IFACE", "ALLOWLIST", "SSH_PORT", "REPO
 DEFAULTS = {"STATE_DIR": "/var/lib/corporatetraveldc/device-access",
             "LOCK_DIR": "/var/lib/corporatetraveldc/device-release-locks",
             "PINS": "/var/lib/corporatetraveldc/device-release-pins.conf", "IFACE": "tailscale0", "ALLOWLIST": "no",
-            "SSH_PORT": "22", "REPORT": "/var/lib/corporatetraveldc/device-access-firewall.json", "READ_GROUP": "root",
+            "SSH_PORT": "2242", "REPORT": "/var/lib/corporatetraveldc/device-access-firewall.json", "READ_GROUP": "root",
             "REAUTH_PASSES": "no", "LOCK_PIN": "/etc/ctdc-devaccess/tailnet-lock.pin", "OWNER": "corporatetraveldc",
             "GATE": "/opt/corporatetraveldc/private/ctdi-dispatch-internal/scripts/device-release-gate.sh",
             "LEDGER": "/etc/ctdc-devaccess/ledger.json", "SIGNERS": "/etc/ctdc-devaccess/approval-signers",
