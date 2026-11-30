@@ -52,6 +52,18 @@
           }
         ]
       }
+    ],
+    "SessionStart": [
+      {
+        "matcher": "compact|resume",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/usr/bin/python3 /usr/local/libexec/ctdc/ctdc-skill-freshness-hook.py",
+            "timeout": 10
+          }
+        ]
+      }
     ]
   }
 }

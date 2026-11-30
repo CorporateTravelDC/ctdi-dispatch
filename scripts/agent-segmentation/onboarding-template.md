@@ -201,6 +201,15 @@ because the checkout fails `verify-manifest`) without a new pamphlet.
   as read-only copies owned by root. Each one carries a `.ctdc-grant` marker. Two
   more (`dispatch-context-guardian`, `personal-export-analysis`) load from the repo's
   `.claude/skills/` whenever your session starts there.
+- **One executable edition (operator 2026-11-29).** Only the installed, granted copy of a
+  skill is ever executable. Before you use a skill, read its `SKILL.md` from that copy
+  (on the box: the installed file on disk; cloud: `skill_read` again), even if its text is
+  already in your conversation: a compacted or resumed session carries the copy from its
+  first use, which can be weeks old (2026-11-29: an 11-01 copy of `flight-hifi-track` was
+  followed instead of the 11-19 one). On the box a managed SessionStart hook names every
+  installed skill that changed since your session began. Older versions are history only
+  (git and the signed vault snapshots), never instructions; a skill folder anywhere else
+  (a repo worktree, the public mirror, a retired account's copy) is never one to follow.
 - **How to use one.** Use the active client's supported skill invocation or
   automatic discovery. Claude Code uses `/<skill-name>`; Codex discovers its
   granted copies under `.agents/skills`. `skill_read` through your own connector
@@ -307,6 +316,11 @@ Retired -- never use, never revive:
 - Read the shared `/srv/ctdc-context/PLATFORM_CONTEXT.md` through the repo's
   `AGENTS.md` loader; cloud clients use `research_read` resource `platform-context`.
   The vault remains the authority for decisions and history.
+- Flight watches (operator 2026-11-29): every watch add checks the operating carrier, not
+  just the marketing number -- its codeshare links and the marketing carrier's regional
+  partners with the same number, counted only on this leg's own plan with both airports
+  agreeing. The platform does this on every add path; report the `operating_callsign` it
+  returns, and never take another day's plan under the marketing number as this leg.
 - Verify before claiming: tests run, outputs read, live state checked.
 - Report outcomes faithfully; when a step is skipped, say so.
 - Hand the operator exact, copy-pasteable commands for anything privileged.
