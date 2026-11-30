@@ -161,6 +161,14 @@ PG_TABLES: frozenset[str] = frozenset({
     "drone_events", "ais_sample_positions",
     # 2026-11-04: push parity lock state (pg_schema/0087)
     "push_policy_state",
+    # 2026-11-24: created by 0085-0089 without being registered here, so test_pg_migrate's table-set check
+    # failed on the operator's scratch schema (it skips without one). The only reader of this set is
+    # scripts/snapshot-db-manifest.py (content hashes and row counts, no row content).
+    "withheld_audit", "withheld_identifiers", "withheld_masters", "withheld_pairings",
+    "withheld_settings",                                                    # 0085
+    "pia_callsign_prefixes", "pia_watch_state",                             # 0086
+    "agent_lapse_dismissals", "agent_lapse_state",                          # 0088
+    "flight_expiry_state", "swim_message_census",                           # 0089
     "watchlist_entries", "watchlist_history", "watchlist_sessions",
     "webhook_events", "wpc_discussions",
 })
