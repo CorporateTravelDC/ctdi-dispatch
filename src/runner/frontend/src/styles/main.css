@@ -987,7 +987,8 @@ body::before {
   color: var(--muted); font-family: var(--font-ui); font-size: 0.78rem;
   text-align: center; padding: 1.5rem 1rem; line-height: 1.8;
 }
-.dd-msg { display: flex; gap: 0.7rem; font-family: var(--font-ui); font-size: 0.78rem; line-height: 1.65; }
+.dd-msg { display: flex; gap: 0.7rem; font-family: var(--font-ui); font-size: 0.86rem; line-height: 1.6; }
+.dd-msg-main { display: flex; flex-direction: column; gap: 0.35rem; min-width: 0; flex: 1; }
 .dd-msg-role {
   font-size: 0.6rem; font-weight: 700; letter-spacing: 0.12em; padding-top: 0.15rem;
   flex-shrink: 0; min-width: 3rem;
@@ -1010,12 +1011,51 @@ body::before {
 }
 .dd-input {
   flex: 1; background: var(--bg); border: 1px solid var(--border);
-  color: var(--text); font-family: var(--font-data); font-size: 0.78rem;
-  padding: 0.35rem 0.55rem; border-radius: var(--radius); resize: none; line-height: 1.4;
+  color: var(--text); font-family: var(--font-data); font-size: 0.9rem;
+  padding: 0.45rem 0.6rem; border-radius: var(--radius); resize: none; line-height: 1.4;
+  min-height: 2.4rem; max-height: 160px; overflow-y: auto;
   transition: border-color var(--transition);
 }
 .dd-input:focus   { outline: none; border-color: var(--cyan); }
 .dd-input:disabled { opacity: 0.45; }
+
+/* 2026-11-29 (Ask P1-P4): resize edge, fact lines, fallback/notice, the watch proposal */
+.dd-resize {
+  height: 10px; margin-top: -5px; cursor: ns-resize; flex-shrink: 0; touch-action: none;
+  position: relative;
+}
+.dd-resize::after {
+  content: ""; position: absolute; left: 50%; top: 3px; width: 44px; height: 4px;
+  transform: translateX(-50%); border-radius: 2px; background: var(--border);
+}
+.dd-resize:hover::after { background: var(--cyan); }
+.dd-facts {
+  display: flex; flex-direction: column; gap: 0.2rem;
+  border-left: 2px solid var(--cyan); padding: 0.15rem 0 0.15rem 0.6rem;
+}
+.dd-fact {
+  font-family: var(--font-data); font-size: 0.8rem; color: var(--text-2);
+  white-space: pre-wrap; word-break: break-word; font-variant-numeric: tabular-nums;
+}
+.dd-fallback, .dd-notice { font-size: 0.74rem; color: var(--muted); font-style: italic; }
+.dd-proposal {
+  border: 1px solid var(--cyan); border-radius: var(--radius); padding: 0.55rem 0.7rem;
+  display: flex; flex-direction: column; gap: 0.45rem; max-width: 34rem;
+}
+.dd-proposal-title { font-weight: 600; color: var(--text); }
+.dd-proposal-actions { display: flex; gap: 0.5rem; flex-wrap: wrap; }
+.dd-proposal-yes, .dd-proposal-no {
+  font-family: var(--font-ui); font-size: 0.74rem; font-weight: 600; letter-spacing: 0.04em;
+  padding: 0.35rem 0.8rem; border-radius: var(--radius); cursor: pointer; min-height: 36px;
+}
+.dd-proposal-yes { background: var(--cyan); color: var(--bg); border: 1px solid var(--cyan); }
+.dd-proposal-no  { background: none; color: var(--muted); border: 1px solid var(--border); }
+.dd-proposal-yes:focus-visible, .dd-proposal-no:focus-visible, .dd-resize:focus-visible {
+  outline: 2px solid var(--cyan); outline-offset: 2px;
+}
+.dd-proposal-note { font-size: 0.76rem; color: var(--muted); }
+.dd-proposal-ok   { font-size: 0.76rem; color: var(--go, var(--cyan)); }
+.dd-proposal-bad  { font-size: 0.76rem; color: var(--nogo); }
 
 /* ── Topbar DISP toggle ────────────────────────────────────────────────────── */
 .disp-topbar-btn {
@@ -1064,7 +1104,10 @@ body::before {
   }
   .panel-view { padding: 0.75rem; }
   .sig-grid   { grid-template-columns: 1fr; }
-  .dd-drawer  { height: 55vh; }
+  .dd-drawer  { height: 62vh; }
+  .dd-input   { font-size: 16px; }  /* 16px stops iOS zooming into the field */
+  .dd-log     { padding: 0.6rem 0.75rem; }
+  .dd-msg-role { min-width: 2.4rem; }
   .settings-inner { padding: 0.6rem 0.75rem; }
   .ov-metrics { grid-template-columns: 1fr 1fr; }
   .intel-cat-tabs { gap: 0.3rem; }

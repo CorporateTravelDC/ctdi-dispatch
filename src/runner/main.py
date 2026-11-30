@@ -2088,21 +2088,14 @@ class AskRequest(BaseModel):
     message: str
     history: list[dict] = []
     model:   Optional[str] = None  # operator override; None → use OLLAMA_CHAT_MODEL
+    session: Optional[str] = None  # 2026-11-29 (Ask P1): the drawer's own session id (a UUID)
 
 
 # Topic keyword patterns — used by the local resolver to classify queries.
 # A query matching any of these patterns gets a structured local answer
 # built directly from dispatch feed data, no LLM required.
-_TOPIC_RX: dict[str, re.Pattern] = {
-    "cps":     re.compile(r'\b(cps|go[\s\-]?no[\s\-]?go|hems)\b', re.I),
-    "weather": re.compile(r'\b(weather|metar|wind|ceiling|vis|wx)\b', re.I),
-    "tfr":     re.compile(r'\b(tfr|flight[\s\-]?restrict|potus|marine[\s\-]?one|vip[\s\-]?air)\b', re.I),
-    "amtrak":  re.compile(r'\b(amtrak|train|was\b|union[\s\-]?sta)\b', re.I),
-    "notam":   re.compile(r'\bnotams?\b', re.I),
-    "alerts":  re.compile(r'\b(alert|warning|advisory|nws)\b', re.I),
-    "feeds":   re.compile(r'\b(feed|health|nominal|degrad|error)\b', re.I),
-    "brief":   re.compile(r'\b(brief|summary|status|situation|sitrep)\b', re.I),
-}
+from common import ask_intents  # noqa: E402  (Ask P1: router, flight facts, redaction)
+_TOPIC_RX: dict[str, re.Pattern] = ask_intents.TOPIC_RX
 
 
 # 2026-10-18 (relay L1, panel phase 0): the live shapes of the endpoints the panel
@@ -2215,24 +2208,17 @@ def _brief_text(ctx: dict[str, Any]) -> str:
     return ""
 
 
-async def _build_context_rich() -> dict[str, Any]:
+async def _build_context_rich(topics: list[str] | None = None) -> dict[str, Any]:
     """
     Fetch all dispatch feed data in parallel. Returns a structured dict keyed
     by topic. Never raises — missing feeds produce no entry (caller handles).
     This is the canonical data source; LLMs get a stringified view of this,
     but the raw dict is available for local resolution without LLM involvement.
     2026-10-18: a non-JSON body (the brief is text/plain) is kept as text.
+    2026-11-29 (Ask P1): `topics` fetches only those (the router's pick); None = all eight,
+    for a general question.
     """
-    endpoints = {
-        "cps":     "api/v1/cps",
-        "weather": "api/v1/weather",
-        "tfr":     "api/v1/tfr",
-        "feeds":   "api/v1/feeds",
-        "alerts":  "api/v1/alerts",
-        "notam":   "api/v1/notams",
-        "amtrak":  "api/v1/amtrak",
-        "brief":   "api/v1/brief",
-    }
+    endpoints = {t: p for t, p in ask_intents.TOPIC_PATHS.items() if topics is None or t in topics}
     ctx: dict[str, Any] = {}
     async with httpx.AsyncClient(timeout=5) as c:
         tasks = {
@@ -2327,7 +2313,11 @@ def _local_answer(query: str, ctx: dict[str, Any]) -> str | None:
     can be answered here, it is — instantly, from local data, with no
     network dependency beyond the dispatch spine itself.
     """
-    matched = [t for t, rx in _TOPIC_RX.items() if rx.search(query)]
+    return _local_answer_topics([t for t, rx in _TOPIC_RX.items() if rx.search(query)], ctx)
+
+
+def _local_answer_topics(matched: list[str], ctx: dict[str, Any]) -> str | None:
+    """_local_answer for the topics the router already picked (Ask P1)."""
     if not matched:
         return None  # general query — pass to LLM tier
 
@@ -2541,32 +2531,123 @@ def _ask_system_prompt(model: str | None, ctx_str: str, now_utc: str) -> str:
     )
 
 
+# 2026-11-29 (Ask P1): Ask answers on the chat persona or the short hot persona only. A report
+# persona (ops-brief and the other long-lane ones) belongs to the long lane and is refused here --
+# under /model it used to share chat's single slot for a report-length answer. The per-user
+# `ask.model` grant (operator decision 2026-11-03) is not built yet; until it is, this list is the
+# whole gate, and an unknown or refused name falls back to the default with a notice.
+ASK_MODEL_TIERS = ("chat", "hot")
+# First text from the model within this many seconds, or the drawer gets the facts alone (they are
+# sent first anyway). 110 s is the old read bound, kept until the measured latency baseline sets it
+# (operator decision 5, 2026-11-03); ASK_FIRST_TOKEN_S overrides.
+ASK_FIRST_TOKEN_S = float(os.getenv("ASK_FIRST_TOKEN_S", "110"))
+_SESSION_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+_FLIGHT_NOT_STORED = "[flight answer: not stored]"
+
+
+def _ask_models() -> list[str]:
+    from common.personas import PERSONAS
+    return [f"corporatetraveldc-pi5-{k}" for k, v in PERSONAS.items() if v.get("tier") in ASK_MODEL_TIERS]
+
+
+def _ask_model(name: str | None) -> tuple[str, str | None]:
+    """(model Ask uses, notice or None)."""
+    if not name:
+        return OLLAMA_CHAT_MODEL, None
+    from common.personas import PERSONAS, persona_key_for
+    key = persona_key_for(name)
+    if key and PERSONAS[key].get("tier") in ASK_MODEL_TIERS:
+        return f"corporatetraveldc-pi5-{key}", None
+    return OLLAMA_CHAT_MODEL, f"{name[:60]} is not an Ask model; using the default"
+
+
+def _ask_session(raw: str | None) -> str:
+    v = (raw or "").strip().lower()
+    return v if _SESSION_RE.match(v) else ""
+
+
+def _ask_dispatch_headers(request: Request) -> dict:
+    """Headers for Ask's own server-side reads: the runner's T1 service token and the caller's
+    withheld pass (trusted origin only, _withheld_pass). A client Authorization header is never
+    forwarded from Ask -- the drawer sends none, and an admin token has no business on a read."""
+    headers = {"Authorization": f"Bearer {RUNNER_ENRICHED_TOKEN}"} if RUNNER_ENRICHED_TOKEN else {}
+    p = _withheld_pass(request)
+    if p:
+        headers[WITHHELD_HEADER] = p
+    return headers
+
+
+async def _ask_get(c: "httpx.AsyncClient", path: str, params: dict, headers: dict):
+    try:
+        r = await c.get(f"{DISPATCH_BASE}/{path}", params=params, headers=headers)
+        if r.status_code != 200:
+            return None
+        return r.json()
+    except Exception as e:  # noqa: BLE001
+        log.debug("ask: dispatch %s unavailable: %s", path, type(e).__name__)
+        return None
+
+
+async def _ask_flight(request: Request, rt: "ask_intents.Route") -> tuple[list[str], dict]:
+    """P2: the flight's facts from dispatch-web (each answer screened there for this caller)."""
+    cs = rt.flight
+    headers = _ask_dispatch_headers(request)
+    async with httpx.AsyncClient(timeout=6) as c:
+        plan_t = asyncio.create_task(_ask_get(c, f"api/v1/flightplan/{cs}", {}, headers))
+        leg_t = asyncio.create_task(_ask_get(c, "api/v1/swim/last-leg", {"ident": cs}, headers))
+        asg_t = asyncio.create_task(_ask_get(c, f"api/v1/flights/{cs}/assignments", {}, headers))
+        # the watch ETA only in answer to a request for it (glossary rule); the plain list
+        # still tells a watch request whether the flight is already watched
+        wl_t = (asyncio.create_task(_ask_get(c, "api/v1/watchlist", {"include": "eta"} if rt.eta else {}, headers))
+                if (rt.eta or rt.watch) else None)
+        plan, leg, asg = await plan_t, await leg_t, await asg_t
+        wl = await wl_t if wl_t else None
+    return ask_intents.flight_facts(cs, plan, leg, asg, wl, want_eta=rt.eta, now=time.time())
+
+
+def _sse(obj: dict) -> str:
+    return f"data: {json.dumps(obj)}\n\n"
+
+
+@app.get("/api/ask/capabilities")
+async def ask_capabilities(request: Request):
+    """What the Ask bar can do for this caller (P1): the topics, flight lookups, the models
+    /model accepts, the history scope and whether a watch add can be proposed."""
+    if not _ask_allowed(request):
+        return JSONResponse(status_code=404, content={"detail": "Not Found"})
+    return {
+        "topics": list(ask_intents.TOPIC_PATHS),
+        "flight": not DEMO_MODE,
+        "watch_add": "propose" if not DEMO_MODE else None,
+        "models": _ask_models(),
+        "default_model": OLLAMA_CHAT_MODEL,
+        "history": "session",
+        "first_token_s": ASK_FIRST_TOKEN_S,
+        "withheld_pass": bool(_withheld_pass(request)),
+    }
+
+
 @app.post("/api/ask")
 async def ask_dispatch(req: AskRequest, request: Request):
     """
-    Local-first dispatch chat. Resolution order:
+    Local-first dispatch chat (rebuilt 2026-11-29, Ask P1 + P2 + P4):
 
-    1. Fetch all dispatch feed data (always — unconditional, no LLM needed).
-    2. Run local resolver: if the query matches a known topic (CPS, weather,
-       TFRs, Amtrak, NOTAMs, alerts, feeds, brief), build a structured
-       answer directly from the data — zero LLM, zero external dependency.
-    3. The local llama.cpp service (common/llama_pool.py) synthesizes a plain-text answer
-       with the signed persona + glossary rules and the data as context (_ask_system_prompt).
-    4. If no LLM is available, stream the local structured answer directly.
+    1. Route the question (common.ask_intents.route): the topics it names, a flight number,
+       and whether an ETA, a gate or a watch was asked for.
+    2. Fetch only what the route needs -- the named topics, or all eight for a general
+       question; a flight's plan, last position, assignments and (when asked) watch ETA.
+    3. Send the plain-data facts first ({"type":"fact"}), straight from the data.
+    4. The model (the signed persona + glossary rules, the facts as context) phrases an
+       answer. No first text within ASK_FIRST_TOKEN_S -> {"type":"fallback"}; the facts stand.
+    5. A watch request for an available, unwatched flight ends with a {"type":"proposal"}:
+       the drawer confirms it with the operator's own admin token (P4).
 
-    The LLM is a synthesis layer, not a gatekeeper. Every query returns
-    something useful as long as the dispatch spine is reachable.
-
-    SSE events: {"type":"text","text":"..."} | {"type":"done"} | {"type":"error","detail":"..."}
+    SSE events: meta | fact | notice | model_info | text | fallback | proposal | done | error.
+    History is per drawer session; a flight number is stored as [flight] and a flight answer
+    is not stored at all.
     """
     if not _ask_allowed(request):
         return JSONResponse(status_code=404, content={"detail": "Not Found"})
-
-    # 2026-08-27 cutover: llama.cpp (common/llama_pool.py) is always
-    # configured on this box -- no env var gate anymore. Actual
-    # reachability failures are handled inside _llm_stream()'s own
-    # try/except, which degrades to {"type": "no_llm"} same as before.
-    has_llm = True
 
     # ── Operator model override: "/model <name> <rest-of-message>" ────────────
     # Stripping before history insertion so the model directive doesn't
@@ -2578,20 +2659,32 @@ async def ask_dispatch(req: AskRequest, request: Request):
     if _mx:
         model_override = _mx.group(1).strip()
         raw_message    = _mx.group(2).strip() or raw_message  # keep full msg if no remainder
-    effective_model = model_override or OLLAMA_CHAT_MODEL
+    effective_model, model_notice = _ask_model(model_override)
+    session = _ask_session(req.session)
+    rt = ask_intents.route(raw_message)
+    if DEMO_MODE:
+        rt.flight = None  # never reached (the demo refuses /api/ask), and never a live lookup
 
-    # Load history from persistent DB (last 40 turns, chronological).
-    messages = await asyncio.to_thread(_chat_load_history, 40)
+    messages = await asyncio.to_thread(_chat_load_history, 40, session)
     messages.append({"role": "user", "content": raw_message})
 
     async def stream_response():
         # Emit keep-alive comment immediately — flushes Cloudflare/proxy buffer
         # before context fetch (up to 5s with parallel dispatch requests).
         yield ": keep-alive\n\n"
+        yield _sse({"type": "meta", **rt.as_meta(), "model": effective_model})
+        if model_notice:
+            yield _sse({"type": "notice", "text": model_notice})
 
-        ctx     = await _build_context_rich()
-        local   = _local_answer(raw_message, ctx)
-        ctx_str = _context_to_str(ctx)
+        ctx_t = asyncio.create_task(_build_context_rich(None if rt.general else (rt.topics or [])))
+        fl_t = asyncio.create_task(_ask_flight(request, rt)) if rt.flight else None
+        ctx = await ctx_t
+        flight_lines, known = (await fl_t) if fl_t else ([], {})
+        local = _local_answer_topics(rt.topics, ctx)
+        facts = flight_lines + ([local] if local else [])
+        for line in facts:
+            yield _sse({"type": "fact", "text": line})
+        ctx_str = "\n".join(flight_lines + ([_context_to_str(ctx)] if ctx else []))
         # 2026-10-18: UTC, labelled (host and containers are UTC; never a bare time).
         now     = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M:%SZ")
 
@@ -2602,55 +2695,65 @@ async def ask_dispatch(req: AskRequest, request: Request):
         # short Ask appendix follow; nothing operator-identifying is restated here.
         system_prompt = _ask_system_prompt(effective_model, ctx_str, now)
 
-        # Accumulate assistant text for DB persistence.
         assistant_parts: list[str] = []
-
-        def _capture(chunk: str) -> None:
-            """Extract text payload from SSE chunk and append to assistant_parts."""
-            try:
-                payload = json.loads(chunk.split("data: ", 1)[1].rstrip())
+        fell_back = False
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + ASK_FIRST_TOKEN_S
+        got_text = False
+        agen = _llm_stream(system_prompt, messages, model=effective_model).__aiter__()
+        try:
+            while True:
+                try:
+                    if got_text:
+                        chunk = await agen.__anext__()
+                    else:
+                        chunk = await asyncio.wait_for(agen.__anext__(), max(0.05, deadline - loop.time()))
+                except StopAsyncIteration:
+                    break
+                except asyncio.TimeoutError:
+                    fell_back = True
+                    break
+                if '"type": "no_llm"' in chunk or '"type":"no_llm"' in chunk:
+                    fell_back = True
+                    break
+                if '"type": "done"' in chunk:
+                    break
+                try:
+                    payload = json.loads(chunk.split("data: ", 1)[1].rstrip())
+                except Exception:
+                    payload = {}
                 if payload.get("type") == "text":
+                    got_text = True
                     assistant_parts.append(payload["text"])
-            except Exception:
-                pass
+                yield chunk
+        finally:
+            await agen.aclose()
+        if not got_text:
+            fell_back = True
 
-        if not has_llm:
-            # No LLM available — serve local data directly, always useful.
-            answer = local or ctx_str or "Dispatch spine unreachable — no data available."
-            assistant_parts.append(answer)
-            yield f"data: {json.dumps({'type': 'text', 'text': answer})}\n\n"
-            yield f"data: {json.dumps({'type': 'done'})}\n\n"
-            await asyncio.to_thread(_chat_save_exchange, raw_message, answer)
-            return
+        if fell_back:
+            # the facts above already answer; with none, the flattened data does
+            answer = None if facts else (ctx_str or "Dispatch spine unreachable — no data available.")
+            yield _sse({"type": "fallback", "reason": "model busy or unavailable", "text": answer})
+            if answer:
+                assistant_parts = [answer]
+            elif not assistant_parts:
+                assistant_parts = ["\n".join(facts)]
 
-        # LLM available — synthesize with full context injected.
-        # If LLM is unavailable mid-stream, fall through to local answer.
-        got_any = False
-        async for chunk in _llm_stream(system_prompt, messages, model=effective_model):
-            if '"type": "no_llm"' in chunk or '"type":"no_llm"' in chunk:
-                # Backend reported no LLM — fall back to local data
-                answer = local or ctx_str or "Dispatch spine unreachable."
-                assistant_parts.append(answer)
-                yield f"data: {json.dumps({'type': 'text', 'text': answer})}\n\n"
-                yield f"data: {json.dumps({'type': 'done'})}\n\n"
-                await asyncio.to_thread(
-                    _chat_save_exchange, raw_message, "".join(assistant_parts)
-                )
-                return
-            got_any = True
-            _capture(chunk)
-            yield chunk
+        proposal = ask_intents.watch_proposal(known) if (rt.flight and rt.watch) else None
+        if proposal:
+            yield _sse({"type": "proposal", **proposal})
+        elif rt.flight and rt.watch and known.get("watched"):
+            yield _sse({"type": "notice", "text": f"{rt.flight} is already on the watchlist"})
+        yield _sse({"type": "done"})
 
-        if not got_any:
-            answer = local or ctx_str or "No response from any backend."
-            assistant_parts.append(answer)
-            yield f"data: {json.dumps({'type': 'text', 'text': answer})}\n\n"
-            yield f"data: {json.dumps({'type': 'done'})}\n\n"
-
-        # Persist the full exchange (using stripped raw_message, not the /model directive).
+        # Persist the exchange: the /model directive stripped, flight numbers as [flight], and a
+        # flight answer replaced by a marker (it carries which flight was asked about).
         full_response = "".join(assistant_parts)
         if full_response:
-            await asyncio.to_thread(_chat_save_exchange, raw_message, full_response)
+            stored = _FLIGHT_NOT_STORED if rt.flight else full_response
+            await asyncio.to_thread(_chat_save_exchange, ask_intents.redact_for_history(raw_message),
+                                    stored, session)
 
     return StreamingResponse(
         stream_response(),
@@ -2680,20 +2783,21 @@ async def ask_dispatch(req: AskRequest, request: Request):
 # middleware uses.
 
 @app.get("/api/chat/history")
-async def chat_history(request: Request, limit: int = 80):
-    """Return persisted chat history (newest `limit` messages, chronological)."""
+async def chat_history(request: Request, limit: int = 80, session: str = ""):
+    """Return one session's persisted chat history (newest `limit` messages, chronological)."""
     if not _is_trusted(request):
         return JSONResponse(status_code=404, content={"detail": "Not Found"})
-    msgs = await asyncio.to_thread(_chat_load_history, limit)
+    limit = max(1, min(int(limit), 200))
+    msgs = await asyncio.to_thread(_chat_load_history, limit, _ask_session(session))
     return {"messages": msgs, "count": len(msgs)}
 
 
 @app.delete("/api/chat/history")
-async def chat_history_clear(request: Request):
-    """Erase all chat history from the persistent DB."""
+async def chat_history_clear(request: Request, session: str = ""):
+    """Erase one session's chat history from the persistent DB."""
     if not _is_trusted(request):
         return JSONResponse(status_code=404, content={"detail": "Not Found"})
-    await asyncio.to_thread(_chat_clear)
+    await asyncio.to_thread(_chat_clear, _ask_session(session))
     return {"status": "cleared"}
 
 
@@ -2930,38 +3034,48 @@ def _chat_db_init() -> None:
     """Ensure chat_messages exists. Real DDL on the SQLite fallback path
     (db.init_db()'s executescript(SCHEMA)); a confirmed no-op on Postgres,
     where the table is already built by 0056_dispatch_chat.sql -- see
-    db_backend._TranslatingConnection.executescript()."""
+    db_backend._TranslatingConnection.executescript().
+    2026-11-29 (Ask P1): the session column -- 0094_chat_session.sql on Postgres; on an
+    older SQLite file the column is added here."""
     db.init_db()
+    from common import db_backend
+    if db_backend.backend() == "sqlite":
+        with db.conn() as c:
+            cols = {r[1] for r in c.execute("PRAGMA table_info(chat_messages)").fetchall()}
+            if "session" not in cols:
+                c.execute("ALTER TABLE chat_messages ADD COLUMN session TEXT NOT NULL DEFAULT ''")
 
 
-def _chat_load_history(limit: int = 40) -> list[dict]:
-    """Return last `limit` messages in chronological order."""
+# 2026-11-29 (Ask P1): history is per drawer session (the drawer's own UUID; '' = the shared
+# pre-P1 history, kept for a client that sends none). One session never reads or clears another.
+def _chat_load_history(limit: int = 40, session: str = "") -> list[dict]:
+    """Return the session's last `limit` messages in chronological order."""
     with db.conn() as c:
         rows = c.execute(
-            "SELECT role, content FROM chat_messages ORDER BY ts DESC LIMIT ?",
-            (limit,)
+            "SELECT role, content FROM chat_messages WHERE session = ? ORDER BY ts DESC LIMIT ?",
+            (session, limit)
         ).fetchall()
     return [{"role": r["role"], "content": r["content"]} for r in reversed(rows)]
 
 
-def _chat_save_exchange(user_msg: str, assistant_msg: str) -> None:
+def _chat_save_exchange(user_msg: str, assistant_msg: str, session: str = "") -> None:
     """Persist one user/assistant exchange atomically."""
     now = time.time()
     with db.conn() as c:
         c.execute(
-            "INSERT INTO chat_messages (role, content, ts) VALUES (?, ?, ?)",
-            ("user", user_msg, now - 0.001),
+            "INSERT INTO chat_messages (role, content, ts, session) VALUES (?, ?, ?, ?)",
+            ("user", user_msg, now - 0.001, session),
         )
         c.execute(
-            "INSERT INTO chat_messages (role, content, ts) VALUES (?, ?, ?)",
-            ("assistant", assistant_msg, now),
+            "INSERT INTO chat_messages (role, content, ts, session) VALUES (?, ?, ?, ?)",
+            ("assistant", assistant_msg, now, session),
         )
 
 
-def _chat_clear() -> None:
-    """Erase all chat history from the persistent store."""
+def _chat_clear(session: str = "") -> None:
+    """Erase one session's chat history from the persistent store."""
     with db.conn() as c:
-        c.execute("DELETE FROM chat_messages")
+        c.execute("DELETE FROM chat_messages WHERE session = ?", (session,))
 
 
 @app.on_event("startup")

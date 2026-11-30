@@ -102,8 +102,9 @@ hostname via `_RETIRED_HOSTNAMES` (~~`main.py:349`~~ (corrected 2026-10-25: `mai
 | GET | `/api/vdl2/messages` · `/api/acars/messages` · `/api/hfdl/messages` | Decoded message feeds ~~(acarshub; HFDL hardware pending)~~ (corrected 2026-10-25: not from acarshub -- the local step, `_acarshub_messages`, always raises because acarshub serves its data over WebSocket only, so the messages come from the ACARS Drama Jumpseat REST API, then airframes.io; there is no local HFDL decoder -- `main.py:1544-1700`) |
 | GET | `/api/ais/vessels` | AIS vessels (hardware pending; AISHub/Kpler sources) |
 | GET | `/api/utm/drones` | Remote-ID / UAS view (receiver disabled pending hardware) |
-| POST | `/api/ask` | Dispatch Drawer chat (SSE); 2026-10-18: 404 unless `_is_trusted` (tailnet/LAN), same gate as `/api/chat/history` |
-| GET / DELETE | `/api/chat/history` | Chat history (trust-gated) |
+| POST | `/api/ask` | Dispatch Drawer chat (SSE); 2026-10-18: 404 unless `_is_trusted` (tailnet/LAN), same gate as `/api/chat/history`. 2026-11-29 (Ask P1/P2/P4): routed (`common/ask_intents.py`): only the named topics are fetched, a flight number gets FDPS plan, SWIM last position, assignments and (on request) the watch ETA, with no tail or hex and a withheld flight reading like a miss; facts are sent before the model text; `ASK_FIRST_TOKEN_S` fallback; `/model` takes the chat and hot personas only; a watch request ends with a proposal the drawer confirms with the operator's own admin token |
+| GET | `/api/ask/capabilities` | 2026-11-29: what Ask offers this caller (topics, models, history scope, watch proposal); trust-gated |
+| GET / DELETE | `/api/chat/history` | Chat history (trust-gated); 2026-11-29: per drawer session (`?session=<uuid>`, `pg_schema/0094_chat_session.sql`); a flight number is stored as `[flight]` and a flight answer is not stored |
 | GET / POST / DELETE | `/api/dispatch/{path}` | Proxy → dispatch web API |
 | GET | `/api/stream` | SSE: CPS + TFR count + feed health, 30 s |
 | GET | `/api/ntfy/stream` | ntfy stream proxy |
@@ -192,7 +193,7 @@ The runner does not run the signed-manifest check at start (its `CMD` is
 - HFDL overlay once the HFDL dongle is acquired
 - AIS and Remote-ID local receive (`ais`, `ais-watcher`, `utm-watcher` ship `.disabled`)
 - ~~Replace the GLOBE mode's third-party iframe with a local view, if fully-local display is required~~ (done 2026-10-24: the iframe is gone, `docs/MAP.md`)
-- Fix the chat context shape mismatch (`docs/DISPATCH_PANEL_PARITY.md` §2) (unverified 2026-10-25: whether it is still open was not checked)
+- ~~Fix the chat context shape mismatch (`docs/DISPATCH_PANEL_PARITY.md` §2)~~ (done 2026-10-18 in relay L1, `20146fae`, held by `tests/runner/test_ask_context_shapes.py`; re-checked 2026-11-29)
 - Persistent RSS cache on disk
 
 ---

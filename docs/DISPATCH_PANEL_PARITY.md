@@ -41,7 +41,7 @@ valued. Known defects in the current panel are marked **DO NOT REPLICATE**.
 | Piece | Where | Notes |
 |---|---|---|
 | UI (drawer) | `src/runner/frontend/src/components/DispatchDrawer.jsx` | React; slide-up drawer with input box, history list, streaming bubble, `/model` menu |
-| UI (second caller) | `src/runner/frontend/src/components/DispatchView.jsx:39` | Older full-view variant; POSTs `{message, history}` to the same endpoint |
+| ~~UI (second caller)~~ | ~~`src/runner/frontend/src/components/DispatchView.jsx:39`~~ | ~~Older full-view variant~~ (deleted 2026-11-29: nothing imported it) |
 | Backend | `src/runner/main.py` (`dispatch-runner`, FastAPI) | Prod instance port **8001** (tailnet + loopback); demo instance port **8005** with `DEMO_MODE=true` (`~/.config/containers/systemd/corporatetraveldc-runner{,-demo}.container`) |
 | Chat endpoint | `POST /api/ask` — `src/runner/main.py:1636` | SSE stream |
 | History endpoints | `GET /api/chat/history`, `DELETE /api/chat/history` — `main.py:1781,1790` | trust-gated (404 when untrusted) |
