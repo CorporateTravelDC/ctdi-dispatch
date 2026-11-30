@@ -17,7 +17,17 @@ Two locks, either one enough on its own:
 
 Root runs the installed copy (/usr/local/libexec/ctdc-release-sshd/), never the checkout.
 
-  release_sshd.py add HOST KEYFILE            the public key line on stdin -> KEYFILE (replaces HOST's old line)
+  release_sshd.py add HOST KEYFILE            the public key line on stdin -> KEYFILE. A device holds at most ONE FILE
+                                              key (ssh-ed25519; a new one replaces it) and TWO FIDO keys
+                                              (sk-ssh-ed25519; two YubiKeys or other FIDO2 keys, told apart by the key's
+                                              comment: a new FIDO key with the same comment replaces that one, a third
+                                              is refused until one is removed). 2026-11-29, operator: plan for two FIDO
+                                              keys + a local file key per device; one FIDO key + the file key for now.
+  release_sshd.py remove HOST [file|fido|COMMENT] KEYFILE   drop HOST's keys: all, one kind, or the one comment
+  release_sshd.py known HOST                  exit 0 when HOST is a device on the tailnet (`tailscale status`); add
+                                              refuses any other name, because the gate identifies a key's device by
+                                              that name (an invented name such as <device>-sk is unpinned: a release
+                                              through it fails the tailnet pass and locks that name)
   release_sshd.py sync SRC KEYFILE            copy the gate lines (only) from SRC, e.g. the operator's authorized_keys
   release_sshd.py check KEYFILE               validate every line; print hosts and key types (never key material)
   release_sshd.py listen OUT PORT             write sshd ListenAddress lines for this box's tailnet addresses
@@ -45,6 +55,9 @@ def line_re(gate: str = GATE) -> re.Pattern:
                       + TYPE_RE + r") (" + B64_RE + r")(?: (" + COMMENT_RE + r"))?")
 
 
+MAX_FILE, MAX_FIDO = 1, 2
+
+
 class KeyError_(ValueError):
     pass
 
@@ -54,7 +67,8 @@ def parse_line(line: str, gate: str = GATE) -> dict | None:
     m = line_re(gate).fullmatch(line.strip())
     if not m:
         return None
-    return {"host": m.group(1), "type": m.group(2), "key": m.group(3),
+    return {"host": m.group(1), "type": m.group(2), "key": m.group(3), "comment": m.group(4) or "",
+            "kind": "fido" if m.group(2).startswith("sk-") else "file",
             "verify_required": line.strip().startswith("restrict,verify-required,")}
 
 
@@ -93,40 +107,89 @@ def read_lines(path: Path, gate: str = GATE) -> list[dict]:
 def write_lines(path: Path, entries: list[dict]) -> None:
     keys = [e["key"] for e in entries]
     if len(keys) != len(set(keys)):
-        raise KeyError_("the same key twice: one device, one release key")
+        raise KeyError_("the same key twice")
+    for host in {e["host"] for e in entries}:
+        mine = [e for e in entries if e["host"] == host]
+        if sum(e["kind"] == "file" for e in mine) > MAX_FILE or sum(e["kind"] == "fido" for e in mine) > MAX_FIDO:
+            raise KeyError_(f"{host}: too many keys (at most {MAX_FILE} file key and {MAX_FIDO} FIDO keys per device)")
     tmp = path.with_name(path.name + ".tmp")
     tmp.write_text("".join(e["line"] + "\n" for e in entries))
     os.chmod(tmp, 0o644)
     os.replace(tmp, path)
 
 
+def merge(entries: list[dict], new: dict) -> list[dict]:
+    """ENTRIES with NEW added under the per-device rules: one file key (a new one replaces it); up to two FIDO keys, a
+    new one with the same comment replacing that one; the same key again is refreshed in place; a key that belongs to
+    another device, or a third FIDO key, is refused."""
+    host = new["host"]
+    if any(e["key"] == new["key"] and e["host"] != host for e in entries):
+        raise KeyError_("this key is already another device's release key")
+    out = [e for e in entries if e["key"] != new["key"]]
+    if new["kind"] == "file":
+        out = [e for e in out if not (e["host"] == host and e["kind"] == "file")]
+    elif new["comment"]:
+        out = [e for e in out if not (e["host"] == host and e["kind"] == "fido" and e["comment"] == new["comment"])]
+    if new["kind"] == "fido" and sum(e["host"] == host and e["kind"] == "fido" for e in out) >= MAX_FIDO:
+        raise KeyError_(f"{host} already has {MAX_FIDO} FIDO keys: remove one first (apply.sh remove {host} <comment>)")
+    return out + [new]
+
+
 def add(host: str, pubkey: str, path: Path, gate: str = GATE) -> str:
     line = make_line(host, pubkey, gate)
     new = parse_line(line, gate)
     new["line"] = line
-    entries = [e for e in read_lines(path, gate) if e["host"] != host]
-    if any(e["key"] == new["key"] for e in entries):
-        raise KeyError_("this key is already another device's release key")
-    write_lines(path, entries + [new])
-    return host
+    write_lines(path, merge(read_lines(path, gate), new))
+    return f"{host} ({new['kind']} key{(' ' + new['comment']) if new['comment'] else ''})"
+
+
+def remove(host: str, which: str | None, path: Path, gate: str = GATE) -> int:
+    """Drop HOST's keys: all (None), one kind ('file' / 'fido'), or the key with that comment."""
+    if which is not None and not re.fullmatch(COMMENT_RE, which):
+        raise KeyError_("remove HOST [file|fido|COMMENT]")
+    entries = read_lines(path, gate)
+    def hit(e):
+        return e["host"] == host and (which is None or which in (e["kind"], e["comment"]))
+    keep = [e for e in entries if not hit(e)]
+    write_lines(path, keep)
+    return len(entries) - len(keep)
 
 
 def sync(src: Path, path: Path, gate: str = GATE) -> list[str]:
-    """Copy only the gate lines from SRC; every other line in SRC (ordinary login keys) is ignored, never copied."""
-    entries, seen = [], set()
+    """Copy only the gate lines from SRC, under the same rules as add; every other line in SRC (ordinary login keys) is
+    ignored, never copied, and a line the rules refuse is skipped."""
+    current = read_lines(path, gate)
     for raw in src.read_text().splitlines():
         p = parse_line(raw, gate)
         if p is None:
             continue
         p["line"] = raw.strip()
-        if p["host"] in seen:   # the last line for a host wins (a re-added key replaces the old one)
-            entries = [e for e in entries if e["host"] != p["host"]]
-        seen.add(p["host"])
-        entries.append(p)
-    current = {e["host"]: e for e in read_lines(path, gate)}
-    current.update({e["host"]: e for e in entries})
-    write_lines(path, list(current.values()))
-    return sorted(current)
+        try:
+            current = merge(current, p)
+        except KeyError_:
+            continue
+    write_lines(path, current)
+    return sorted({f"{e['host']} ({e['kind']})" for e in current})
+
+
+def tailnet_hosts(status_json: str) -> set[str]:
+    """Every peer's host name and the first label of its MagicDNS name, from `tailscale status --json`."""
+    import json
+    try:
+        st = json.loads(status_json or "{}")
+    except ValueError:
+        return set()
+    names = set()
+    for p in list((st.get("Peer") or {}).values()) + [st.get("Self") or {}]:
+        for n in (p.get("HostName") or "", (p.get("DNSName") or "").split(".")[0]):
+            if n:
+                names.add(n.lower())
+    return names
+
+
+def known(host: str, runner=None) -> bool:
+    run = runner or (lambda cmd: subprocess.run(cmd, capture_output=True, text=True, timeout=15).stdout)
+    return host.lower() in tailnet_hosts(run(["tailscale", "status", "--json"]))
 
 
 def tailnet_ips(runner=None) -> list[str]:
@@ -179,15 +242,22 @@ def main(argv: list[str] | None = None) -> int:
             print(f"release key set for {add(a[1], sys.stdin.readline(), Path(a[2]))}")
         elif a[:1] == ["sync"] and len(a) == 3:
             print("release keys: " + (", ".join(sync(Path(a[1]), Path(a[2]))) or "none"))
+        elif a[:1] == ["known"] and len(a) == 2:
+            return 0 if known(a[1]) else 1
+        elif a[:1] == ["remove"] and len(a) in (3, 4):
+            n = remove(a[1], a[2] if len(a) == 4 else None, Path(a[-1]))
+            print(f"removed {n} key(s) for {a[1]}")
         elif a[:1] == ["check"] and len(a) == 2:
             for e in read_lines(Path(a[1])):
-                print(f"{e['host']}: {e['type']}{' (PIN required)' if e['verify_required'] else ''}")
+                label = f" [{e['comment']}]" if e["comment"] else ""
+                print(f"{e['host']}: {e['kind']} key, {e['type']}{' (PIN required)' if e['verify_required'] else ''}{label}")
         elif a[:1] == ["listen"] and len(a) == 3:
             Path(a[1]).write_text(listen_conf(int(a[2]), tailnet_ips()))
         elif a[:1] == ["force"]:
             return force()
         else:
-            print("usage: release_sshd.py add HOST KEYFILE | sync SRC KEYFILE | check KEYFILE | listen OUT PORT | force",
+            print("usage: release_sshd.py add HOST KEYFILE | remove HOST [file|fido] KEYFILE | sync SRC KEYFILE | "
+                  "check KEYFILE | listen OUT PORT | force",
                   file=sys.stderr)
             return 2
     except KeyError_ as e:
