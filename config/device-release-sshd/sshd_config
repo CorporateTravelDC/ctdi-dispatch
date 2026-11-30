@@ -36,7 +36,8 @@ PermitUserRC no
 PermitUserEnvironment no
 
 LoginGraceTime 30
-MaxAuthTries 2
+# each plugged-in FIDO key can take two tries (without, then with its PIN) before the file key is offered
+MaxAuthTries 6
 MaxSessions 1
 MaxStartups 3:50:6
 # the gate waits up to 10 minutes for the passphrase line; keep the session alive that long, reap a dead peer

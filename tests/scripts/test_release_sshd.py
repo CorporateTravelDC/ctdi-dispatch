@@ -48,19 +48,77 @@ def test_sync_copies_only_gate_lines(tmp_path):
         f'restrict,command="{GATE} phone-a; id" ssh-ed25519 {K2}',            # injection: never copied
     ]) + "\n")
     dst = tmp_path / "keys"
-    assert rs.sync(src, dst, GATE) == ["phone-a"]
+    assert rs.sync(src, dst, GATE) == ["phone-a (file)"]
     body = dst.read_text()
     assert body.count("\n") == 1 and K1 in body and K2 not in body
     assert oct(dst.stat().st_mode & 0o777) == "0o644"
 
 
-def test_add_replaces_the_hosts_old_key_and_refuses_reuse(tmp_path):
+def test_add_replaces_the_same_kind_and_refuses_reuse(tmp_path):
     dst = tmp_path / "keys"
     rs.add("phone-a", f"ssh-ed25519 {K1}", dst, GATE)
     rs.add("phone-a", f"ssh-ed25519 {K2}", dst, GATE)
     assert [e["key"] for e in rs.read_lines(dst, GATE)] == [K2]
     with pytest.raises(rs.KeyError_):
         rs.add("tablet-a", f"ssh-ed25519 {K2}", dst, GATE)
+
+
+def test_a_laptop_holds_one_file_key_and_one_fido_key(tmp_path):
+    dst = tmp_path / "keys"
+    rs.add("laptop-a", f"ssh-ed25519 {K1} ctdc-release-laptop", dst, GATE)
+    rs.add("laptop-a", f"sk-ssh-ed25519@openssh.com {SK} ctdc-release-laptop-sk", dst, GATE)
+    rs.add("phone-a", f"ssh-ed25519 {K2}", dst, GATE)
+    got = {(e["host"], e["kind"], e["comment"]) for e in rs.read_lines(dst, GATE)}
+    assert got == {("laptop-a", "file", "ctdc-release-laptop"), ("laptop-a", "fido", "ctdc-release-laptop-sk"),
+                   ("phone-a", "file", "")}
+    assert rs.remove("laptop-a", "file", dst, GATE) == 1
+    assert {(e["host"], e["kind"]) for e in rs.read_lines(dst, GATE)} == {("laptop-a", "fido"), ("phone-a", "file")}
+    assert rs.remove("laptop-a", None, dst, GATE) == 1
+    assert rs.remove("phone-a", "no-such-comment", dst, GATE) == 0
+    with pytest.raises(rs.KeyError_):
+        rs.remove("phone-a", "bad;comment", dst, GATE)
+
+
+def test_two_keys_of_one_kind_for_one_device_are_refused(tmp_path):
+    dst = tmp_path / "keys"
+    dst.write_text(f'restrict,command="{GATE} laptop-a" ssh-ed25519 {K1}\n'
+                   f'restrict,command="{GATE} laptop-a" ssh-ed25519 {K2}\n')
+    with pytest.raises(rs.KeyError_):
+        rs.write_lines(dst, rs.read_lines(dst, GATE))
+
+
+SK2 = "AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIQZYXWVUTSRQPONMLKjihgf"
+SK3 = "AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIQabcdeABCDEfghijKLMNOP"
+
+
+def test_two_fido_keys_plus_a_file_key_per_device(tmp_path):
+    dst = tmp_path / "keys"
+    rs.add("laptop-a", f"ssh-ed25519 {K1} rel-laptop", dst, GATE)
+    rs.add("laptop-a", f"sk-ssh-ed25519@openssh.com {SK} rel-laptop-sk", dst, GATE)
+    rs.add("laptop-a", f"sk-ssh-ed25519@openssh.com {SK2} rel-laptop-sk2", dst, GATE)
+    with pytest.raises(rs.KeyError_):                       # a third FIDO key: remove one first
+        rs.add("laptop-a", f"sk-ssh-ed25519@openssh.com {SK3} rel-laptop-sk3", dst, GATE)
+    rs.add("laptop-a", f"sk-ssh-ed25519@openssh.com {SK3} rel-laptop-sk2", dst, GATE)   # same comment: replaces
+    fido = sorted((e["comment"], e["key"]) for e in rs.read_lines(dst, GATE) if e["kind"] == "fido")
+    assert fido == [("rel-laptop-sk", SK), ("rel-laptop-sk2", SK3)]
+    assert rs.remove("laptop-a", "rel-laptop-sk", dst, GATE) == 1
+    assert len(rs.read_lines(dst, GATE)) == 2
+
+
+def test_three_fido_lines_in_a_list_are_refused(tmp_path):
+    dst = tmp_path / "keys"
+    dst.write_text("".join(f'restrict,verify-required,command="{GATE} laptop-a" sk-ssh-ed25519@openssh.com {k}\n'
+                           for k in (SK, SK2, SK3)))
+    with pytest.raises(rs.KeyError_):
+        rs.write_lines(dst, rs.read_lines(dst, GATE))
+
+
+def test_force_maps_both_laptop_keys_to_the_laptop(tmp_path):
+    keys = (f'restrict,command="{GATE} laptop-a" ssh-ed25519 {K1}\n'
+            f'restrict,verify-required,command="{GATE} laptop-a" sk-ssh-ed25519@openssh.com {SK}\n')
+    for line in (f"publickey ssh-ed25519 {K1}", f"publickey sk-ssh-ed25519@openssh.com {SK}"):
+        rc, ran = _force(tmp_path, line, keys)
+        assert ran == [[GATE, "laptop-a"]], line
 
 
 def test_a_foreign_line_makes_the_whole_list_refused(tmp_path):
@@ -115,6 +173,17 @@ def test_force_refuses_odd_account_names(tmp_path):
     assert rc == 1 and ran == []
 
 
+def test_known_accepts_only_real_tailnet_devices():
+    import json
+    st = json.dumps({"Self": {"HostName": "box-a", "DNSName": "box-a.example.ts.net."},
+                     "Peer": {"k1": {"HostName": "Laptop-A", "DNSName": "laptop-a.example.ts.net."},
+                              "k2": {"HostName": "localhost", "DNSName": "phone-a.example.ts.net."}}})
+    run = lambda cmd: st
+    assert rs.known("laptop-a", run) and rs.known("phone-a", run)
+    assert not rs.known("laptop-a-sk", run)
+    assert rs.tailnet_hosts("not json") == set()
+
+
 def test_listen_tailnet_only_and_never_empty():
     fake = {("tailscale", "ip", "-4"): "100.64.0.11\n", ("tailscale", "ip", "-6"): "fd7a:115c:a1e0::11\n"}
     ips = rs.tailnet_ips(lambda cmd: fake[tuple(cmd)])
@@ -126,6 +195,7 @@ def test_listen_tailnet_only_and_never_empty():
 
 def test_sshd_config_and_unit_hold_the_locks():
     cfg = (ROOT / "config/device-release-sshd/sshd_config").read_text()
+    assert "MaxAuthTries 6" in cfg
     for need in ("ForceCommand /usr/bin/python3 /usr/local/libexec/ctdc-release-sshd/release_sshd.py force",
                  "ExposeAuthInfo yes", "AuthorizedKeysFile /etc/ctdc-release-sshd/keys/%u", "PermitTTY no",
                  "DisableForwarding yes", "PasswordAuthentication no", "PermitRootLogin no", "AllowUsers corporatetraveldc",
@@ -138,7 +208,8 @@ def test_sshd_config_and_unit_hold_the_locks():
 
 def test_device_script_and_firewall_use_the_gate_port():
     dev = (ROOT / "config/dns-leak-watch/devices/ctdc-release").read_text()
-    assert 'ssh -p "$PORT"' in dev and "PORT=2242" in dev
+    assert 'ssh -p "$PORT" "${KEYS[@]}"' in dev and "PORT=2242" in dev
+    assert "tr -cd 'A-Za-z0-9._/:@~,-'" in dev      # KEY may list two keys, comma-separated
     import importlib.util as u
     s = u.spec_from_file_location("da", ROOT / "config/device-access/device_access.py")
     da = u.module_from_spec(s)

@@ -46,7 +46,18 @@ narrowed to a port list, `tcp:2242` must be in it.
 
     sudo config/device-release-sshd/apply.sh install          # also copies existing gate lines from your authorized_keys
     sudo config/device-release-sshd/apply.sh add <tailnet-name>   # paste that device's .pub line when asked
+    sudo config/device-release-sshd/apply.sh remove <tailnet-name> [file|fido]
     sudo config/device-release-sshd/apply.sh status
+
+**One name per device, up to three keys (2026-11-29, operator: plan for two FIDO keys plus a local file key; one
+FIDO key plus the file key for now).** A device holds at most ONE file key (`ssh-ed25519`; a new one replaces it) and
+TWO FIDO keys (`sk-ssh-ed25519@openssh.com`, always `verify-required`: two YubiKeys or other FIDO2 keys). FIDO keys are
+told apart by their comment (for example `ctdc-release-asus-sk`, `ctdc-release-asus-sk2`): a new key with the same
+comment replaces that one, and a third is refused until one is removed (`remove HOST <comment>`). `add` refuses a name that is not a device on the tailnet. The gate
+identifies a key's device by its name and checks that name's pinned tailnet identity, so an invented name such as
+`<device>-sk` would fail that check and lock that name. On a device, `KEY=~/.ssh/<fido 1>,~/.ssh/<fido 2>,~/.ssh/<file key>`
+offers the FIDO keys first and falls back to the file key when no security key is plugged in (`MaxAuthTries 6`
+leaves room for two tries per FIDO key).
 
 On each device, `~/.config/ctdc-release.conf` may set `PORT=` (default 2242). The first connection records the host
 key for `[<box>]:2242`, which is separate from port 22's:

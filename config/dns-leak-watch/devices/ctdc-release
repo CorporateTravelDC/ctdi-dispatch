@@ -14,6 +14,8 @@
 #
 # Settings (read, never sourced) from ~/.config/ctdc-release.conf, key=value:
 #   BOX=<box tailnet name>   OP=corporatetraveldc   KEY=~/.ssh/id_ctdc_release   CHECK=/usr/local/bin/dns-lockdown-check.sh
+#   KEY=~/.ssh/a,~/.ssh/b,~/.ssh/c  (2026-11-29: up to three keys, tried in order -- the FIDO keys first, the file key
+#              last as the fallback when no security key is plugged in; a missing file is skipped)
 #   PORT=2242  (the gate's own sshd, 2026-11-29: Tailscale SSH owns port 22 and never applies a release key's
 #              forced command; docs/DEVICE_RELEASE_SSHD.md)
 #   SHOW=yes  (optional: a 2-word note when it finishes; by default nothing shows and the result is only logged)
@@ -45,15 +47,17 @@ say() {   # subtle by default: the result goes only to a private log (SHOW=yes i
   fi
 }
 CONF="${CTDC_RELEASE_CONF:-$HOME/.config/ctdc-release.conf}"
-get() { grep -m1 -E "^$1=" "$CONF" 2>/dev/null | cut -d= -f2- | tr -cd 'A-Za-z0-9._/:@~-'; }
+get() { grep -m1 -E "^$1=" "$CONF" 2>/dev/null | cut -d= -f2- | tr -cd 'A-Za-z0-9._/:@~,-'; }
 BOX="$(get BOX)"; OP="$(get OP)"; OP="${OP:-corporatetraveldc}"
-KEY="$(get KEY)"; KEY="${KEY:-$HOME/.ssh/id_ctdc_release}"; KEY="${KEY/#\~/$HOME}"
+KEY="$(get KEY)"; KEY="${KEY:-$HOME/.ssh/id_ctdc_release}"
+KEYS=(); IFS=, read -r -a _k <<< "$KEY"
+for _x in "${_k[@]:0:3}"; do _x="${_x/#\~/$HOME}"; [[ -f "$_x" ]] && KEYS+=(-i "$_x"); done
 CHECK="$(get CHECK)"; CHECK="${CHECK:-/usr/local/bin/dns-lockdown-check.sh}"
 PORT="$(get PORT)"; [[ "$PORT" =~ ^[0-9]{1,5}$ ]] || PORT=2242
-[[ -n "$BOX" && -f "$KEY" ]] || { say "not set up"; exit 2; }
+[[ -n "$BOX" && ${#KEYS[@]} -gt 0 ]] || { say "not set up"; exit 2; }
 # StrictHostKeyChecking=yes: a key-bound run has no terminal, so an unknown host key is refused, never asked about
 # (connect once by hand first so the box's host key is recorded)
-SSH=(ssh -p "$PORT" -i "$KEY" -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=8 -o ServerAliveInterval=15)
+SSH=(ssh -p "$PORT" "${KEYS[@]}" -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=8 -o ServerAliveInterval=15)
 reach() { tailscale ping -c 1 --timeout 5s "$BOX" >/dev/null 2>&1; }   # Linux; Android goes straight to the box
 
 if [[ $ANDROID == 0 ]]; then

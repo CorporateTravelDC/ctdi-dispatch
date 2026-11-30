@@ -4,7 +4,9 @@
 #
 #   install [--owner USER]   copy the helper, the sshd config and the unit; label PORT as ssh_port_t for SELinux; take
 #                            the gate lines (only) from USER's authorized_keys into the root key list; check; start
-#   add HOST                 paste HOST's public key line when asked: it becomes HOST's release key (replaces an old one)
+#   add HOST                 paste HOST's public key line when asked. Each device holds at most ONE file key (a new one
+#                            replaces it) and TWO FIDO keys (YubiKeys or other FIDO2 keys, told apart by their comment)
+#   remove HOST [file|fido|COMMENT]   drop that device's release keys: all, one kind, or the key with that comment
 #   sync [--owner USER]      copy the gate lines (only) from USER's authorized_keys again; ordinary keys never copy
 #   status                   the unit, the listen addresses, and which devices have a release key (no key material)
 #   remove                   stop and remove the unit and the config (the key list and the port label are kept)
@@ -59,6 +61,8 @@ install_all() {
 add_key() {
   local host="${1:-}" k
   [[ "$host" =~ ^[A-Za-z0-9][A-Za-z0-9-]{0,62}$ ]] || die "add needs the device's tailnet name"
+  helper known "$host" || die "$host is not a device on the tailnet. Use the device's own tailnet name; a laptop's FIDO
+              key and file key both go under that one name (a new key replaces only the same kind)"
   read -r -p "public key line for $host: " k </dev/tty
   printf '%s\n' "$k" | helper add "$host" "$KEYS"
   k=""
@@ -84,6 +88,12 @@ case "${1:-}" in
   add) shift; add_key "$@" ;;
   sync) shift; [[ "${1:-}" == --owner ]] && { OWNER="${2:?}"; KEYS="$ETC/keys/$OWNER"; }; do_sync ;;
   status) status ;;
-  remove) remove_all ;;
-  *) die "usage: apply.sh install [--owner USER] | add HOST | sync [--owner USER] | status | remove" ;;
+  remove)
+    if [[ -n "${2:-}" ]]; then
+      [[ "$2" =~ ^[A-Za-z0-9][A-Za-z0-9-]{0,62}$ ]] || die "remove HOST [file|fido|COMMENT], or remove alone for the whole service"
+      if [[ -n "${3:-}" ]]; then helper remove "$2" "$3" "$KEYS"; else helper remove "$2" "$KEYS"; fi
+    else
+      remove_all
+    fi ;;
+  *) die "usage: apply.sh install [--owner USER] | add HOST | remove HOST [file|fido|COMMENT] | sync [--owner USER] | status | remove" ;;
 esac
