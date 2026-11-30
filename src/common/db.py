@@ -247,7 +247,8 @@ CREATE TABLE IF NOT EXISTS chat_messages (
     id      INTEGER PRIMARY KEY AUTOINCREMENT,
     role    TEXT    NOT NULL CHECK(role IN ('user','assistant')),
     content TEXT    NOT NULL,
-    ts      REAL    NOT NULL
+    ts      REAL    NOT NULL,
+    session TEXT    NOT NULL DEFAULT ''   -- 2026-11-29 (Ask P1), pg_schema/0094_chat_session.sql
 );
 CREATE INDEX IF NOT EXISTS idx_chat_ts ON chat_messages(ts);
 """

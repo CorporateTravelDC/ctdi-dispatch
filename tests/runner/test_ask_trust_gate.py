@@ -20,7 +20,7 @@ from runner import main as rm  # noqa: E402
 def mocked(monkeypatch):
     calls = {"llm": 0, "saved": 0}
 
-    async def ctx():
+    async def ctx(topics=None):
         return {"tfr": {"tfrs": [{"tfr_id": "5/1", "is_vip": True}], "count": 1}}
 
     async def llm(system, messages, model=None):
@@ -31,9 +31,9 @@ def mocked(monkeypatch):
 
     monkeypatch.setattr(rm, "_build_context_rich", ctx)
     monkeypatch.setattr(rm, "_llm_stream", llm)
-    monkeypatch.setattr(rm, "_chat_load_history", lambda limit=40: [])
+    monkeypatch.setattr(rm, "_chat_load_history", lambda limit=40, session="": [])
     monkeypatch.setattr(rm, "_chat_save_exchange",
-                        lambda u, a: calls.__setitem__("saved", calls["saved"] + 1))
+                        lambda u, a, session="": calls.__setitem__("saved", calls["saved"] + 1))
     monkeypatch.setattr(rm, "_is_trusted", lambda request: request.headers.get("x-test-trusted") == "1")
     return calls
 
