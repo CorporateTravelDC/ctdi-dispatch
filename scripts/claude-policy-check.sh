@@ -56,6 +56,9 @@ check_root_file "$HOOK" scripts/ctdc-claude-no-agent-hook.py 755 "policy hook"
 # 2026-10-26: no aircraft registration in anything Claude writes or returns
 REG_HOOK=/usr/local/libexec/ctdc/ctdc-claude-no-registration-hook.py
 check_root_file "$REG_HOOK" scripts/ctdc-claude-no-registration-hook.py 755 "registration hook"
+# 2026-11-29: installed skills that changed since a session began are named on compact/resume
+FRESH_HOOK=/usr/local/libexec/ctdc/ctdc-skill-freshness-hook.py
+check_root_file "$FRESH_HOOK" scripts/ctdc-skill-freshness-hook.py 755 "skill freshness hook"
 if [[ -f "$REG_HOOK" ]]; then
     reg="N""12IO"   # FAA never issues I or O: never a real registration; built at runtime (public scrub rule)
     r1=$(printf '{"tool_input":{"file_path":"/tmp/x.md","content":"tail %s"}}' "$reg" | python3 "$REG_HOOK" >/dev/null 2>&1; echo $?)
