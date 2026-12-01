@@ -2,8 +2,9 @@
 # the unprivileged checker (User=unbound) reads it; no secrets belong here (NTFY_TOKEN_FILE is a path, root 0600).
 
 # Blocklist Project lists merged into ONE pair of Pi-hole lists (their own adlist rows are switched off by
-# `apply.sh switch` and back on by `apply.sh revert`).
-BLP_LISTS=abuse ads crypto fraud malware phishing ransomware porn gambling redirect drugs facebook tiktok piracy twitter whatsapp
+# `apply.sh switch` and back on by `apply.sh revert`). whatsapp is left out (operator 2026-11-30): WhatsApp is allowed
+# instead, by config/pihole/profiles/app-allow (whatsapp.allow), which also covers its names on the facebook list.
+BLP_LISTS=abuse ads crypto fraud malware phishing ransomware porn gambling redirect drugs facebook tiktok piracy twitter
 BLP_URL=https://blocklistproject.github.io/Lists/{}.txt
 
 # HaGeZi lists that are ENABLED as their own Pi-hole adlists (adblock format). The merge leaves out every BLP entry
