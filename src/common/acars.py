@@ -457,7 +457,9 @@ def get_recent_message_texts(
         out.sort(key=lambda x: -x["time"])
         return out[:limit]
 
-    if reg_norm and _JUMPSEAT_TOKEN:
+    # 2026-12-01: the same LADD gate as _query_jumpseat_phase (parity audit 2026-10-15 fixed that one only): a
+    # LADD-listed or unverifiable registration is never sent to ACARS Drama; airframes.io below sends no identifier.
+    if reg_norm and _JUMPSEAT_TOKEN and not _ladd_listed(reg_norm):
         try:
             resp = requests.get(
                 f"{JUMPSEAT_API_BASE}/messages/search",
