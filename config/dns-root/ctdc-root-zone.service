@@ -1,0 +1,19 @@
+[Unit]
+Description=Local DNS root zone for Unbound: pull, check, reload (config/dns-root, 2026-12-01)
+After=network-online.target unbound.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=unbound
+Group=unbound
+StateDirectory=ctdc-dnsroot
+ExecStart=/usr/bin/python3 /usr/local/libexec/ctdc-dnsroot/ctdc-root-zone.py pull
+Nice=10
+IOSchedulingClass=idle
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/unbound /var/lib/ctdc-dnsroot /run/unbound
+TimeoutStartSec=600

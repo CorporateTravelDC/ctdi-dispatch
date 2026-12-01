@@ -1,0 +1,11 @@
+[Unit]
+Description=Every-6-hour check for a new DNS root zone (config/dns-root; operator 2026-12-01)
+
+[Timer]
+OnBootSec=10min
+OnCalendar=*-*-* 00/6:20:00 UTC
+RandomizedDelaySec=30min
+Persistent=true
+
+[Install]
+WantedBy=timers.target
