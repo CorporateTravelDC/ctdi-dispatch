@@ -1,0 +1,27 @@
+# config/pihole/profiles/app-allow/whatsapp.allow -- 2026-11-30 (operator: move WhatsApp from the blocklist to an
+# allowlist). Read by apply.sh; never sourced. One rule per line: KIND VALUE.
+#   wild     DOMAIN   the domain and every subdomain (pihole --allow-wild)
+#   regex    PATTERN  an anchored POSIX ERE on the whole name (pihole --allow-regex)
+#   exact    NAME     that one name (pihole allow)
+#   allowed  NAME     check: must resolve through Pi-hole after the rules are in
+#   blocked  NAME     check: must still be blocked (proves nothing beyond WhatsApp opened)
+#
+# Measured 2026-11-30 against the Blocklist Project lists: these rules allow 1,005 of the 1,017 WhatsApp names on its
+# whatsapp (226) and facebook (791 more) lists and open no other name on the facebook list (21,413 stay blocked).
+# Left blocked on purpose (Messenger and Facebook properties, not WhatsApp): whatsapp-chatd-msgr-*.facebook.com,
+# whatsapp-chatd-edge-*.fbjs.facebook.com / *.lite.facebook.com, whatsapp.messenger.com, whatsapppolicy.fb.com.
+
+# WhatsApp's own registrable domains
+wild    whatsapp.com
+wild    whatsapp.net
+wild    wa.me
+# WhatsApp's named hosts on Facebook's domains: these names only, never the parent domains
+regex   ^(fna-)?whatsapp-[a-z0-9-]+\.fbcdn\.net$
+regex   ^whatsapp-chatd-edge-[a-z0-9-]+\.facebook\.com$
+exact   whatsapp.fbsbx.com
+
+allowed web.whatsapp.com
+allowed mmg.whatsapp.net
+allowed wa.me
+blocked facebook.com
+blocked graph.facebook.com

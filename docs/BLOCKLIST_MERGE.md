@@ -83,6 +83,30 @@ than 1,000 entries from them. `apply.sh revert` restores the recorded adlists. T
 when the lists changed and the load is at most `GRAVITY_LOAD_MAX`; otherwise Pi-hole's own next gravity run picks
 them up.
 
+## WhatsApp is allowed, not blocked (2026-11-30)
+
+The operator moved WhatsApp from the blocklist to an allowlist. Two changes do it:
+- `whatsapp` is out of `BLP_LISTS` (the example config and the default), so the merge no longer carries it.
+- `config/pihole/profiles/app-allow/whatsapp.allow` puts Pi-hole allow rules in with `apply.sh add whatsapp`. In
+  Pi-hole an allow always beats a block, whichever adlist carries the name.
+
+Dropping the list alone would not have been enough. The Blocklist Project's `facebook` list carries 170 of the
+`whatsapp` list's 226 names, plus 791 more WhatsApp names, including `wa.me`, the bare `whatsapp.net` and the media
+CDN. Measured 2026-11-30 against both lists:
+- the rules allow 1,005 of the 1,017 WhatsApp names;
+- they open no other name on the `facebook` list (21,413 stay blocked);
+- the 12 left blocked are Messenger and Facebook properties: `whatsapp-chatd-msgr-*`, the `fbjs`/`lite` edge
+  names, `whatsapp.messenger.com` and `whatsapppolicy.fb.com`.
+
+The rules:
+- WhatsApp's own domains, wildcard: `whatsapp.com`, `whatsapp.net`, `wa.me`;
+- its named hosts on Facebook's domains, those names only: `(fna-)whatsapp-*.fbcdn.net`,
+  `whatsapp-chatd-edge-*.facebook.com`, `whatsapp.fbsbx.com`.
+
+`apply.sh` refuses a regex that does not name the app, so a rules file cannot open an unrelated domain. After adding,
+it checks that WhatsApp names resolve and that `facebook.com` is still blocked. `apply.sh remove whatsapp` takes the
+rules out again.
+
 ## Credits
 
 The [Block List Project](https://github.com/blocklistproject/Lists) and [HaGeZi](https://github.com/hagezi)

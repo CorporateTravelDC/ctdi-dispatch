@@ -50,7 +50,8 @@ KEYS = {"BLP_LISTS", "BLP_URL", "HAGEZI_LISTS", "HAGEZI_URL", "PSL_URL", "OUT_DI
         "READ_GROUP", "PLATFORM_MIN", "PRUNE_CONFIRM", "PRUNE_MIN_DAYS", "DEAD_RECHECK_DAYS", "CHECK_PER_DAY",
         "CHECK_QPS", "LOAD_MAX", "METERED_IFACES", "GRAVITY_AFTER_BUILD", "GRAVITY_LOAD_MAX", "PIHOLE_LOG",
         "PIHOLE_DNS", "UNBOUND_DNS", "MIN_ENTRIES", "NTFY_URL", "NTFY_TOPIC", "NTFY_TOKEN_FILE"}
-DEFAULTS = {"BLP_LISTS": " ".join(BLP_ALL), "BLP_URL": "https://blocklistproject.github.io/Lists/{}.txt",
+DEFAULT_OFF = ("whatsapp",)                          # 2026-11-30: allowed instead (config/pihole/profiles/app-allow)
+DEFAULTS = {"BLP_LISTS": " ".join(n for n in BLP_ALL if n not in DEFAULT_OFF), "BLP_URL": "https://blocklistproject.github.io/Lists/{}.txt",
             "HAGEZI_LISTS": "pro tif doh",
             "HAGEZI_URL": "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/{}.txt",
             "PSL_URL": "https://publicsuffix.org/list/public_suffix_list.dat",
