@@ -4,7 +4,7 @@
   "state": "mapped",
   "status": "template, disabled until after the feature freeze (operator 2026-10-20)",
   "source": "operator decisions 2026-10-20 (CFO, EA and CoS as separate profiles; crossover demo), mapped per EXEC-OFFICE-CROSSOVER.md",
-  "core": {"path": "../profiles/executive-assistant.json", "sha256": "bd61c104f34dd6c1f59df4a042e6761feab466ab40b8a32b334eaa3b1bf5549a"},
+  "core": {"path": "../profiles/executive-assistant.json", "sha256": "4b1d8146f436fb4919cd3081558c688392725f95c931a1f83f4d3b7a1de133f7"},
   "overlays": [
     {"id": "cfo-finance", "enabled": false, "profile": "../profiles/cfo.json", "status": "template: Firefly III and Paperless-ngx installed disabled", "settings": {}},
     {"id": "cos-governance", "enabled": false, "profile": "../profiles/chief-of-staff.json", "status": "template: Nextcloud Deck, Collectives, Tables installed disabled; Vikunja optional", "settings": {}}

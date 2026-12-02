@@ -1,0 +1,50 @@
+# corporatetraveldc-freshrss -- FreshRSS, the feed reader shared by the content-creator and
+# independent-journalist verticals (docs/deployment-profiles/office-skeletons/VERTICAL-SKELETONS.md).
+# ENABLED (operator 2026-11-27): it runs, but it is still not a stack unit -- no [Install] section, not in
+# stack-boot-ctl.sh / the rollout / stack-refresh. It is started after boot, with the office database, by
+# corporatetraveldc-office-enabled.timer (scripts/office-skeleton-ctl.py start-enabled), which waits for low load
+# first: the same anti-boot-storm rule as every long-running unit here. Pinned, no AutoUpdate.
+#
+# Database: PostgreSQL ONLY. FreshRSS's first-run install takes its database settings from FRESHRSS_INSTALL,
+# which the image's entrypoint expands (`eval "echo ..."`, Docker/entrypoint.sh at 1.31.0), so the engine
+# (`--db-type pgsql`), host, database and user are tracked here and only the passwords come from the secrets file
+# as variables. Database `freshrss`, role `freshrss`, on corporatetraveldc-pgsql-office over office-db.network.
+#
+# Secrets ONLY in /etc/corporatetraveldc/freshrss-secrets.env (example: config/freshrss-secrets.env.example):
+# FRESHRSS_DB_PASSWORD, FRESHRSS_ADMIN_PASSWORD. Never dispatch.env / dispatch-secrets.env.
+#
+# Egress: office-web.network (not internal), because fetching feeds is the job. Publish: tailnet only, 8106.
+[Unit]
+Description=corporatetraveldc -- FreshRSS (content-creator / journalist vertical feeds; enabled, office stack)
+After=corporatetraveldc-pgsql-office.service
+Requires=corporatetraveldc-pgsql-office.service
+
+[Container]
+Image=docker.io/freshrss/freshrss:1.31.0@sha256:97d4bd1ac3a00eaa7ff9b759d98490e149e6d4fa9619c982c345268f1921a660
+ContainerName=corporatetraveldc-freshrss
+Network=office-db.network
+Network=office-web.network
+PublishPort=100.x.x.x:8106:80
+Environment=TZ=UTC
+Environment=CRON_MIN=*/20
+Environment=FRESHRSS_DB_TYPE=pgsql
+Environment=FRESHRSS_DB_HOST=corporatetraveldc-pgsql-office
+Environment=FRESHRSS_DB_BASE=freshrss
+Environment=FRESHRSS_DB_USER=freshrss
+Environment=FRESHRSS_INSTALL=--api-enabled --base-url http://100.x.x.x:8106 --default-user admin --language en --db-type pgsql --db-host corporatetraveldc-pgsql-office --db-base freshrss --db-user freshrss --db-password ${FRESHRSS_DB_PASSWORD}
+Environment=FRESHRSS_USER=--user admin --language en --password ${FRESHRSS_ADMIN_PASSWORD}
+EnvironmentFile=/etc/corporatetraveldc/freshrss-secrets.env
+Volume=corporatetraveldc-freshrss-data:/var/www/FreshRSS/data
+Volume=corporatetraveldc-freshrss-extensions:/var/www/FreshRSS/extensions
+Memory=192m
+PodmanArgs=--memory-swap=384m
+NoNewPrivileges=true
+
+[Service]
+Slice=production.slice
+Nice=5
+CPUWeight=30
+CPUQuota=50%
+Restart=on-failure
+RestartSec=15
+TimeoutStartSec=300

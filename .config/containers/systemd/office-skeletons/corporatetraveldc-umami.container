@@ -1,0 +1,36 @@
+# corporatetraveldc-umami -- Umami, first-party cookieless analytics and UTM attribution for the CMO and
+# content-creator verticals (VERTICAL-SKELETONS.md). TEMPLATE, DISABLED by default (operator 2026-11-27):
+# no [Install], not started by corporatetraveldc-office-enabled.timer, not in any stack script.
+#
+# Database: PostgreSQL ONLY (Umami v3 supports nothing else). Its one connection setting is DATABASE_URL, which
+# carries the password, so it lives in the secrets file -- but it is DERIVED by
+# `scripts/office-skeleton-ctl.py fill` (postgresql://umami:<pw>@corporatetraveldc-pgsql-office:5432/umami) and
+# `check` refuses any other scheme or host. Database `umami`, role `umami`.
+#
+# Secrets ONLY in /etc/corporatetraveldc/umami-secrets.env: APP_SECRET, UMAMI_DB_PASSWORD, DATABASE_URL.
+# Image pinned by its arm64 digest (resolved 2026-11-27). Publish: tailnet only, 8104.
+[Unit]
+Description=corporatetraveldc -- Umami (CMO / content-creator analytics; template, disabled)
+After=corporatetraveldc-pgsql-office.service
+Requires=corporatetraveldc-pgsql-office.service
+
+[Container]
+Image=ghcr.io/umami-software/umami:3.5.0@sha256:b4d5eb12d9ee8503ef9c70538c7fd2babd037ae660c5fbef39c728dc8f4ed398
+ContainerName=corporatetraveldc-umami
+Network=office-db.network
+Network=office-web.network
+PublishPort=100.x.x.x:8104:3000
+Environment=TZ=UTC
+Environment=DISABLE_TELEMETRY=1
+EnvironmentFile=/etc/corporatetraveldc/umami-secrets.env
+Memory=256m
+PodmanArgs=--memory-swap=512m
+NoNewPrivileges=true
+
+[Service]
+Slice=production.slice
+CPUWeight=30
+CPUQuota=50%
+Restart=on-failure
+RestartSec=15
+TimeoutStartSec=300

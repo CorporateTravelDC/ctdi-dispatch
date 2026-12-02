@@ -1,0 +1,15 @@
+# corporatetraveldc-office-enabled -- starts the office units the operator ENABLED on 2026-11-27 (the office
+# database, FreshRSS and whisper.cpp; the list is ENABLED_UNITS in scripts/office-skeleton-ctl.py), once the box is
+# quiet. They are not stack units: none has an [Install] section, none is in stack-boot-ctl.sh ORDER (which the
+# rollout also walks, and that would put their pinned images in the refresh path), and WantedBy=default.target
+# on a long-running unit is the boot-storm pattern the stagger exists to stop. Every other office unit stays a
+# template. docs/deployment-profiles/office-skeletons/VERTICAL-SKELETONS.md.
+[Unit]
+Description=Corporate Travel DC -- start the enabled office units (database, FreshRSS, whisper.cpp) after boot, once load is low
+OnFailure=corporatetraveldc-unit-failure-notify@%n.service
+
+[Service]
+Type=oneshot
+Nice=10
+TimeoutStartSec=4500
+ExecStart=/usr/bin/python3 /opt/corporatetraveldc/private/ctdi-dispatch-internal/scripts/office-skeleton-ctl.py start-enabled

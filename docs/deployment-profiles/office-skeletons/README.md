@@ -116,3 +116,38 @@ one office app that is enabled). The batch's relay notes hold the exact block.
 4. Create the first human logins: Firefly registration, `manage.py createsuperuser` for Paperless, and a Vikunja user created from the command line, since self-registration is off. Single sign-on through Nextcloud as OIDC provider is not deployed.
 5. `occ app:enable` for the Nextcloud apps the demo needs.
 6. Seed synthetic data only (the crossover story).
+
+## Vertical skeleton units and the first enabled office units (operator 2026-11-27)
+
+The design for the five other verticals is in `VERTICAL-SKELETONS.md`. Its units sit in the same live
+`office-skeletons/` directory and follow every rule above.
+
+| Unit | State | Port | Cap |
+|---|---|---|---|
+| `corporatetraveldc-pgsql-office` | **enabled** (FreshRSS's database) | none | 384m |
+| `corporatetraveldc-freshrss` | **enabled** | 8106 | 192m |
+| `corporatetraveldc-whisper` | **enabled** (no database, no secrets file, office-web only) | 8107 | 768m |
+| `corporatetraveldc-umami` | template, disabled | 8104 | 256m |
+| `corporatetraveldc-firefly-importer` | template, disabled (its token is made by hand in Firefly III) | 8105 | 192m |
+| `corporatetraveldc-twenty` + `-twenty-worker` | template, disabled | 8108 | 896m + 384m |
+
+**What "enabled" means here.** The enabled units still have **no `[Install]` section** and are in no stack script.
+They are started after boot by `corporatetraveldc-office-enabled.timer`:
+- the timer fires 20 minutes after boot, after the stack stagger;
+- it runs `scripts/office-skeleton-ctl.py start-enabled`;
+- that waits for a one-minute load under 24, the relay line;
+- then it starts the database, waits for it to report healthy, and starts FreshRSS and whisper.cpp;
+- `ENABLED_UNITS` in the script is the only list, and the tests hold it.
+
+**Why not the usual mechanisms:**
+- **`stack-boot-ctl.sh` ORDER:** the serialized rollout walks it too, which would pull these pinned images into the
+  refresh path.
+- **`WantedBy=default.target`:** on a long-running unit it is the boot-storm pattern that the stagger exists to
+  stop.
+
+**Database changes:**
+- The office instance gained the `freshrss`, `umami` and `twenty` roles and databases
+  (`0001_office_roles.sql`, still idempotent).
+- `max_connections` went from 40 to 64: the role limits sum to 52, plus 3 reserved.
+- Umami's `DATABASE_URL` and Twenty's `PG_DATABASE_URL` / `REDIS_URL` are derived by `fill`, and `check` refuses
+  any other scheme or host.

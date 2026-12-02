@@ -174,8 +174,8 @@
         "id": "pgsql-office",
         "kind": "database_instance",
         "unit": "corporatetraveldc-pgsql-office",
-        "state": "disabled",
-        "note": "office skeletons instance; one database and role per service"
+        "state": "enabled",
+        "note": "office instance; runs since 2026-11-27 (FreshRSS's database); one database and role per service"
       }
     ],
     "forbidden": [

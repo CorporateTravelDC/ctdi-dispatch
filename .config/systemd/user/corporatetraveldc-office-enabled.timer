@@ -1,0 +1,9 @@
+[Unit]
+Description=Start the enabled office units 20 minutes after boot (after the stack stagger; waits for low load)
+
+[Timer]
+OnBootSec=20min
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target

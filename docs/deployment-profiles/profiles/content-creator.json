@@ -141,8 +141,79 @@
     "runtime_image_identity_check": true
   },
   "integrations": {
-    "optional": [],
-    "forbidden": []
+    "optional": [
+      {
+        "id": "whisper-cpp",
+        "kind": "container",
+        "unit": "corporatetraveldc-whisper",
+        "state": "enabled",
+        "note": "local transcription; audio never leaves the box; enabled by default (operator 2026-11-27)",
+        "shared_with": [
+          "independent-journalist"
+        ]
+      },
+      {
+        "id": "freshrss",
+        "kind": "container",
+        "unit": "corporatetraveldc-freshrss",
+        "state": "enabled",
+        "note": "feed reader; enabled by default (operator 2026-11-27)",
+        "shared_with": [
+          "independent-journalist"
+        ]
+      },
+      {
+        "id": "umami",
+        "kind": "container",
+        "unit": "corporatetraveldc-umami",
+        "state": "disabled",
+        "note": "audience analytics, first-party; disabled by default (operator 2026-11-27)",
+        "shared_with": [
+          "cmo"
+        ]
+      },
+      {
+        "id": "firefly-iii",
+        "kind": "container",
+        "unit": "corporatetraveldc-firefly",
+        "state": "disabled",
+        "shared_with": [
+          "cfo"
+        ],
+        "note": "sponsor income"
+      },
+      {
+        "id": "nextcloud-deck",
+        "kind": "nextcloud_app",
+        "state": "installed_disabled",
+        "note": "editorial pipeline"
+      },
+      {
+        "id": "nextcloud-tables",
+        "kind": "nextcloud_app",
+        "state": "installed_disabled",
+        "note": "rights tracking"
+      },
+      {
+        "id": "executivestandard-publish",
+        "kind": "platform_module",
+        "state": "disabled",
+        "note": "existing static-site + Substack feed pipeline; publish stays human-signed"
+      },
+      {
+        "id": "pgsql-office",
+        "kind": "database_instance",
+        "unit": "corporatetraveldc-pgsql-office",
+        "state": "enabled",
+        "note": "office instance; runs since 2026-11-27 (FreshRSS's database); one database and role per service"
+      }
+    ],
+    "forbidden": [
+      "sqlite_backend",
+      "platform_env_files",
+      "production_database",
+      "mysql_only_cms"
+    ]
   },
   "deployment_gate": {
     "requires_operator_review": true,

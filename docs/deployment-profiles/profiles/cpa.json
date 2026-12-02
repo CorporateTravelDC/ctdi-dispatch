@@ -140,8 +140,71 @@
     "runtime_image_identity_check": true
   },
   "integrations": {
-    "optional": [],
-    "forbidden": []
+    "optional": [
+      {
+        "id": "paperless-ngx",
+        "kind": "container",
+        "unit": "corporatetraveldc-paperless",
+        "state": "disabled",
+        "shared_with": [
+          "cfo",
+          "executive-assistant"
+        ],
+        "note": "workpapers and evidence of record"
+      },
+      {
+        "id": "firefly-iii",
+        "kind": "container",
+        "unit": "corporatetraveldc-firefly",
+        "state": "disabled",
+        "shared_with": [
+          "cfo"
+        ],
+        "note": "reconciliation"
+      },
+      {
+        "id": "firefly-importer",
+        "kind": "container",
+        "unit": "corporatetraveldc-firefly-importer",
+        "state": "disabled",
+        "note": "bank statement import (CSV/CAMT); disabled by default (operator 2026-11-27)",
+        "shared_with": [
+          "cfo",
+          "gig-worker"
+        ]
+      },
+      {
+        "id": "nextcloud-calendar",
+        "kind": "nextcloud_app",
+        "state": "installed_disabled",
+        "note": "tax calendar"
+      },
+      {
+        "id": "nextcloud-deck",
+        "kind": "nextcloud_app",
+        "state": "installed_disabled",
+        "note": "engagements and review notes"
+      },
+      {
+        "id": "nextcloud-collectives",
+        "kind": "nextcloud_app",
+        "state": "installed_disabled",
+        "note": "workpaper notes"
+      },
+      {
+        "id": "pgsql-office",
+        "kind": "database_instance",
+        "unit": "corporatetraveldc-pgsql-office",
+        "state": "enabled",
+        "note": "office instance; runs since 2026-11-27 (FreshRSS's database); one database and role per service"
+      }
+    ],
+    "forbidden": [
+      "sqlite_backend",
+      "platform_env_files",
+      "production_database",
+      "tax_identifiers_in_logs"
+    ]
   },
   "deployment_gate": {
     "requires_operator_review": true,

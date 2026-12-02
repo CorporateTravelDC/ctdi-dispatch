@@ -1,0 +1,34 @@
+# corporatetraveldc-firefly-importer -- the Firefly III data importer (bank statements: CSV, CAMT) for the CPA and
+# gig-worker verticals, and the CFO's (VERTICAL-SKELETONS.md). TEMPLATE, DISABLED by default (operator
+# 2026-11-27): no [Install], not started by corporatetraveldc-office-enabled.timer, not in any stack script.
+#
+# Stateless: no database of its own. It talks only to Firefly III's API over office-web.network
+# (corporatetraveldc-firefly must be running, which is itself a template).
+# Secrets ONLY in /etc/corporatetraveldc/firefly-importer-secrets.env: FIREFLY_III_ACCESS_TOKEN, a personal
+# access token made by hand in Firefly III's UI when the operator enables this -- `fill` never generates it.
+# Publish: tailnet only, 8105.
+[Unit]
+Description=corporatetraveldc -- Firefly III data importer (CPA / gig-worker / CFO; template, disabled)
+After=corporatetraveldc-firefly.service
+Requires=corporatetraveldc-firefly.service
+
+[Container]
+Image=docker.io/fireflyiii/data-importer:version-2.3.5@sha256:382dc6d4e71e21ad4117406e043bf4a221820e9a67b9f0e43725881f345b61dc
+ContainerName=corporatetraveldc-firefly-importer
+Network=office-web.network
+PublishPort=100.x.x.x:8105:8080
+Environment=TZ=UTC
+Environment=FIREFLY_III_URL=http://corporatetraveldc-firefly:8080
+Environment=VANITY_URL=http://100.x.x.x:8101
+EnvironmentFile=/etc/corporatetraveldc/firefly-importer-secrets.env
+Memory=192m
+PodmanArgs=--memory-swap=384m
+NoNewPrivileges=true
+
+[Service]
+Slice=production.slice
+CPUWeight=30
+CPUQuota=50%
+Restart=on-failure
+RestartSec=15
+TimeoutStartSec=300

@@ -26,8 +26,14 @@ Subcommands (none prints a secret value; none puts one on a command line):
                  the plaintext never reaches the server, its logs or argv), then
                  the login is checked over the socket (PGPASSWORD passed through
                  podman's environment, `-e PGPASSWORD` without a value)
-  status         container state, and which of the three roles and databases
+  status         container state, and which of the roles and databases
                  exist (names only)
+  start-enabled  (2026-11-27) start the ENABLED office units -- the office
+                 database, FreshRSS, whisper.cpp -- in that order, once the
+                 one-minute load is under ENABLE_LOAD_MAX (24, the relay line);
+                 waits up to an hour, then exits 1 (OnFailure alerts). Run by
+                 corporatetraveldc-office-enabled.timer after boot. Every other
+                 office unit stays a template and is never started here.
 
 The files are rewritten IN PLACE (open r+, truncate): /etc/corporatetraveldc is
 root:corporatetraveldc 0750, so only `sudo install -m 600 -o corporatetraveldc
@@ -67,12 +73,36 @@ FILES: dict[str, dict[str, str]] = {
     "paperless-secrets.env": {"PAPERLESS_SECRET_KEY": "key64", "PAPERLESS_DBPASS": "password",
                               "PAPERLESS_REDIS": "broker_url"},
     "vikunja-secrets.env": {"VIKUNJA_DATABASE_PASSWORD": "password", "VIKUNJA_SERVICE_SECRET": "key64"},
+    # 2026-11-27: the vertical skeletons (docs/deployment-profiles/office-skeletons/VERTICAL-SKELETONS.md)
+    "freshrss-secrets.env": {"FRESHRSS_DB_PASSWORD": "password", "FRESHRSS_ADMIN_PASSWORD": "password"},
+    "umami-secrets.env": {"APP_SECRET": "key64", "UMAMI_DB_PASSWORD": "password", "DATABASE_URL": "pg_url"},
+    "twenty-secrets.env": {"APP_SECRET": "key64", "TWENTY_DB_PASSWORD": "password", "PG_DATABASE_URL": "pg_url",
+                           "REDIS_URL": "broker_url"},
+    "firefly-importer-secrets.env": {"FIREFLY_III_ACCESS_TOKEN": "manual"},
 }
+# Derived connection URLs: file -> (key, scheme, role, password key). The password is the role's own; the host
+# and database are fixed, so a secrets file can never point an app at another instance.
+PG_URLS: dict[str, tuple[str, str, str, str]] = {
+    "umami-secrets.env": ("DATABASE_URL", "postgresql", "umami", "UMAMI_DB_PASSWORD"),
+    "twenty-secrets.env": ("PG_DATABASE_URL", "postgres", "twenty", "TWENTY_DB_PASSWORD"),
+}
+# Broker URLs derived from VALKEY_PASSWORD: file -> (key, Valkey database number).
+BROKER_URLS: dict[str, tuple[str, int]] = {
+    "paperless-secrets.env": ("PAPERLESS_REDIS", 0),
+    "twenty-secrets.env": ("REDIS_URL", 1),
+}
+# The office units that RUN (operator 2026-11-27), in start order. Everything else is a template.
+ENABLED_UNITS = ("corporatetraveldc-pgsql-office", "corporatetraveldc-freshrss", "corporatetraveldc-whisper")
+ENABLE_LOAD_MAX = 24.0
+ENABLE_WAIT_S = 3600
 # role -> (secrets file, key holding its password)
 ROLES: dict[str, tuple[str, str]] = {
     "firefly": ("firefly-secrets.env", "DB_PASSWORD"),
     "paperless": ("paperless-secrets.env", "PAPERLESS_DBPASS"),
     "vikunja": ("vikunja-secrets.env", "VIKUNJA_DATABASE_PASSWORD"),
+    "freshrss": ("freshrss-secrets.env", "FRESHRSS_DB_PASSWORD"),
+    "umami": ("umami-secrets.env", "UMAMI_DB_PASSWORD"),
+    "twenty": ("twenty-secrets.env", "TWENTY_DB_PASSWORD"),
 }
 # Never in a secrets file: the engine and connection settings (they are tracked
 # Environment= lines in the quadlets; an override here could point an app at
@@ -80,7 +110,9 @@ ROLES: dict[str, tuple[str, str]] = {
 FORBIDDEN_KEYS = {"DB_CONNECTION", "DB_HOST", "DB_DATABASE", "DB_USERNAME", "DB_SOCKET",
                   "PAPERLESS_DBENGINE", "PAPERLESS_DBHOST", "PAPERLESS_DBNAME", "PAPERLESS_DBUSER",
                   "VIKUNJA_DATABASE_TYPE", "VIKUNJA_DATABASE_HOST", "VIKUNJA_DATABASE_PATH",
-                  "VIKUNJA_DATABASE_DATABASE", "VIKUNJA_DATABASE_USER", "POSTGRES_USER", "POSTGRES_DB"}
+                  "VIKUNJA_DATABASE_DATABASE", "VIKUNJA_DATABASE_USER", "POSTGRES_USER", "POSTGRES_DB",
+                  "FRESHRSS_INSTALL", "FRESHRSS_USER", "FRESHRSS_DB_TYPE", "FRESHRSS_DB_HOST", "FRESHRSS_DB_BASE",
+                  "FRESHRSS_DB_USER", "FIREFLY_III_URL", "PG_DATABASE_HOST", "DATABASE_TYPE"}
 FORBIDDEN_PREFIXES = ("DISPATCH_", "DEMO_", "PGSQL_", "SWIM_")
 VALUE_RE = re.compile(r"[A-Za-z0-9._~+/=:@-]{20,256}")
 
@@ -161,8 +193,25 @@ def is_placeholder(v: str | None) -> bool:
     return v is None or v.strip() in ("", PLACEHOLDER)
 
 
-def broker_url(password: str) -> str:
-    return f"redis://:{password}@{BROKER_HOST}:6379/0"
+def broker_url(password: str, db: int = 0) -> str:
+    return f"redis://:{password}@{BROKER_HOST}:6379/{db}"
+
+
+def pg_url(scheme: str, role: str, password: str) -> str:
+    return f"{scheme}://{role}:{password}@{CONTAINER}:5432/{role}"
+
+
+def derived(name: str, env: dict[str, str], valkey_pw: str | None) -> dict[str, str]:
+    """The URL values file `name` must hold, from the passwords already in it (and the broker's)."""
+    want: dict[str, str] = {}
+    if name in PG_URLS:
+        key, scheme, role, pwkey = PG_URLS[name]
+        if not is_placeholder(env.get(pwkey)):
+            want[key] = pg_url(scheme, role, env[pwkey])
+    if name in BROKER_URLS and not is_placeholder(valkey_pw):
+        key, db = BROKER_URLS[name]
+        want[key] = broker_url(valkey_pw, db)
+    return want
 
 
 def generate(kind: str) -> str:
@@ -183,9 +232,11 @@ def file_problems(name: str) -> list[str]:
         return [str(e)]
     env = read_env(path)
     probs: list[str] = []
-    for k in FILES[name]:
+    for k, kind in FILES[name].items():
         if k not in env:
             probs.append(f"{name}: {k} missing")
+        elif kind == "manual" and is_placeholder(env[k]):
+            print(f"{TAG} note: {name}: {k} is set by hand when that unit is enabled (template)", file=sys.stderr)
         elif is_placeholder(env[k]):
             probs.append(f"{name}: {k} still a placeholder (run: office-skeleton-ctl.py fill)")
     for k, v in env.items():
@@ -202,11 +253,17 @@ def check() -> list[str]:
         probs += file_problems(name)
     try:
         v = read_env(path_of("valkey-office-secrets.env")).get("VALKEY_PASSWORD")
-        r = read_env(path_of("paperless-secrets.env")).get("PAPERLESS_REDIS")
-        if not is_placeholder(v) and not is_placeholder(r) and r != broker_url(v):
-            probs.append("paperless-secrets.env: PAPERLESS_REDIS does not match VALKEY_PASSWORD (run: fill)")
     except FileNotFoundError:
-        pass
+        return probs
+    for name in sorted(set(PG_URLS) | set(BROKER_URLS)):
+        try:
+            env = read_env(path_of(name))
+        except FileNotFoundError:
+            continue
+        for k, want in derived(name, env, v).items():
+            if not is_placeholder(env.get(k)) and env[k] != want:
+                src = "VALKEY_PASSWORD" if name in BROKER_URLS and k == BROKER_URLS[name][0] else "its password"
+                probs.append(f"{name}: {k} does not match {src} (run: fill)")
     return probs
 
 
@@ -218,14 +275,15 @@ def fill() -> list[str]:
     for name, keys in FILES.items():
         env = read_env(path_of(name))
         updates = {k: generate(kind) for k, kind in keys.items()
-                   if kind != "broker_url" and is_placeholder(env.get(k))}
+                   if kind not in ("broker_url", "pg_url", "manual") and is_placeholder(env.get(k))}
         if updates:
             changed += [f"{name}:{k}" for k in write_keys(path_of(name), updates)]
     valkey_pw = read_env(path_of("valkey-office-secrets.env"))["VALKEY_PASSWORD"]
-    want = broker_url(valkey_pw)
-    if read_env(path_of("paperless-secrets.env")).get("PAPERLESS_REDIS") != want:
-        changed += [f"paperless-secrets.env:{k}" for k in write_keys(path_of("paperless-secrets.env"),
-                                                                      {"PAPERLESS_REDIS": want})]
+    for name in sorted(set(PG_URLS) | set(BROKER_URLS)):
+        env = read_env(path_of(name))
+        want = {k: v for k, v in derived(name, env, valkey_pw).items() if env.get(k) != v}
+        if want:
+            changed += [f"{name}:{k}" for k in write_keys(path_of(name), want)]
     return changed
 
 
@@ -308,6 +366,39 @@ def set_passwords() -> int:
     return rc
 
 
+def _load1() -> float:
+    return os.getloadavg()[0]
+
+
+def start_enabled(sleep=None, load=None, clock=None) -> int:
+    """Start ENABLED_UNITS in order once the box is quiet; the database must report healthy first."""
+    import time
+    sleep, load, clock = sleep or time.sleep, load or _load1, clock or time.monotonic
+    t0 = clock()
+    while load() >= ENABLE_LOAD_MAX:
+        if clock() - t0 >= ENABLE_WAIT_S:
+            print(f"{TAG} start-enabled: load stayed at or above {ENABLE_LOAD_MAX} for an hour -- not starting",
+                  file=sys.stderr)
+            return 1
+        sleep(60)
+    for unit in ENABLED_UNITS:
+        r = _run(["systemctl", "--user", "start", f"{unit}.service"])
+        if r.returncode != 0:
+            print(f"{TAG} start-enabled: {unit} did not start (rc={r.returncode})", file=sys.stderr)
+            return 1
+        if unit == CONTAINER:
+            for _ in range(30):
+                if _run(["podman", "healthcheck", "run", CONTAINER]).returncode == 0:
+                    break
+                sleep(5)
+            else:
+                print(f"{TAG} start-enabled: {CONTAINER} never reported healthy -- the apps are not started",
+                      file=sys.stderr)
+                return 1
+        print(f"{TAG} start-enabled: {unit} started")
+    return 0
+
+
 def status() -> list[str]:
     if not container_running():
         return [f"{CONTAINER}: not running"]
@@ -341,6 +432,8 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if cmd == "set-passwords":
             return set_passwords()
+        if cmd == "start-enabled":
+            return start_enabled()
         if cmd == "status":
             for line in status():
                 print(f"{TAG} {line}")
@@ -348,7 +441,7 @@ def main(argv: list[str] | None = None) -> int:
     except OfficeError as e:
         print(f"{TAG} {e}", file=sys.stderr)
         return 2
-    print(f"{TAG} usage: check | fill | init-db | set-passwords | status", file=sys.stderr)
+    print(f"{TAG} usage: check | fill | init-db | set-passwords | status | start-enabled", file=sys.stderr)
     return 2
 
 
