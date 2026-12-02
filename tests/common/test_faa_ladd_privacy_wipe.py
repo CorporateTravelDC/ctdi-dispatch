@@ -36,10 +36,11 @@ def test_faa_upsert_ladd_refuses_to_wipe_on_empty_input():
         )
         assert db.faa_ladd_count() == 3
 
-        # A genuine, non-empty replacement still works normally.
-        replaced = db.faa_upsert_ladd(["Q1T45"])
-        assert replaced == 1
-        assert db.faa_ladd_count() == 1
+        # 2026-12-01 (operator: never a replace, only add / remove / validate): a later list ADDS; nothing that is
+        # absent from it is dropped. Only a removal file takes an entry off (scripts/import-ladd-filter.py --remove).
+        after = db.faa_upsert_ladd(["Q1T45"])
+        assert after == 4
+        assert db.faa_ladd_count() == 4
     finally:
         db._db_path = orig_db_path
         Path(tmp.name).unlink(missing_ok=True)
@@ -54,11 +55,29 @@ def test_faa_upsert_ladd_ignores_blank_strings_without_treating_as_empty():
         db.init_db_all()
 
         db.faa_upsert_ladd(["Q43CH"])
-        # A real (non-blank) replacement list still replaces normally even
-        # if it also contains blank/whitespace noise mixed in.
+        # blank/whitespace noise is ignored; the real entry is ADDED beside the existing one (never a replace)
         stored = db.faa_upsert_ladd(["", "  ", "Q8M5S"])
-        assert stored == 1
-        assert db.faa_ladd_count() == 1
+        assert stored == 2
+        assert db.faa_ladd_count() == 2
+    finally:
+        db._db_path = orig_db_path
+        Path(tmp.name).unlink(missing_ok=True)
+
+
+def test_the_list_is_never_replaced_only_added_to():
+    """2026-12-01: 100 listed entries absent from that day's file were dropped by the old DELETE + re-insert."""
+    tmp = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+    tmp.close()
+    orig_db_path = db._db_path
+    try:
+        db._db_path = lambda: Path(tmp.name)
+        db.init_db_all()
+        db.faa_upsert_ladd(["Q43CH", "Q8M5S"])
+        db.faa_upsert_ladd(["Q8M5S", "Q5T5C"])            # a later file without Q43CH
+        assert db.faa_is_ladd("Q43CH") and db.faa_is_ladd("Q8M5S") and db.faa_is_ladd("Q5T5C")
+        assert db.faa_ladd_count() == 3
+        db.faa_upsert_ladd(["Q8M5S"])                       # the same entry again adds nothing
+        assert db.faa_ladd_count() == 3
     finally:
         db._db_path = orig_db_path
         Path(tmp.name).unlink(missing_ok=True)

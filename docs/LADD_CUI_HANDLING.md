@@ -20,7 +20,7 @@ list. All are marked CUI SP-PRVCY.
 
 ## Handling rules
 
-**Procedure since 2026-11-04 (operator): `scripts/ladd-import.sh`, crypto-erase intake.** The steps
+**Procedure since 2026-11-04 (operator): `scripts/import-ladd.sh` (named `scripts/ladd-import.sh` until 2026-12-01), crypto-erase intake.** Since 2026-12-01 it is the one LADD import: files may also be left in `~/` as `LADD_*`, and it moves them into the RAM intake, shreds the disk copies, ledgers them and runs fstrim (on the box: `bash /srv/ctdc-ea/rl`). The steps
 below it are the earlier procedure, kept for the record.
 - Copy the FAA files straight into `/run/user/<uid>/ladd-intake/` (tmpfs, RAM), never into the home
   folder. The script encrypts them at once with a fresh per-run AES-256 key that exists only in its
@@ -28,9 +28,17 @@ below it are the earlier procedure, kept for the record.
 - The decrypted files are streamed into the poller container's `/dev/shm` (tmpfs). ~~Copies in the
   container's /tmp sit on tmpfs~~ (corrected 2026-11-04: the poller quadlet mounts no tmpfs on /tmp; the
   container's /tmp is overlay storage on the NVMe, so earlier runs wrote their copies to disk).
-- Exhaustive check, not a sample: the table must equal every filter identifier minus every recorded or
-  supplied removal (set equality), every entry is queried through `db.faa_is_ladd()`, and every removal
-  must report not LADD. Counts only.
+- ~~Exhaustive check, not a sample: the table must equal every filter identifier minus every recorded or
+  supplied removal (set equality)~~ (corrected 2026-12-01: that equality made the import a replace and
+  dropped 100 listed entries no removal named). One master list, never rebuilt; each import is checked
+  against its own look-aside version, kept as keyed hashes only (`scripts/ladd_lookaside.py`, table
+  `faa_ladd_lookaside`, pg_schema/0095, HMAC-SHA-256 under the operator's `~/.config/ctdc/ladd-lookaside.key`):
+  (1) everything on the master before the import still shows protected through `db.faa_is_ladd()` (the
+  public search path), every addition shows protected, every removal no longer does (PIA-form call signs
+  are withheld by shape and counted apart); (2) the master after equals before + additions - removals by
+  hash, and every entry on it shows protected. `scripts/import-ladd.sh --validate [SEQ]` reruns the check
+  any time with no files. Baseline: the 2026-11-04 backup (valid before the replace imports) plus the
+  2026-12-01 nightly, each verified by its sha256 in the backup ledger. Counts only.
 - Crypto-erase (NIST SP 800-88 Rev.1 cryptographic erase): the key is destroyed and the ciphertext and
   container copies removed; ledger kind `ladd-source-deleted` records each file's name, size, sha256,
   the method and the import seq. Multi-pass overwriting is not used: on flash behind btrfs copy-on-write

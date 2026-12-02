@@ -4066,44 +4066,27 @@ def faa_upsert_aircraft(records: list[dict]) -> int:
 
 
 def faa_upsert_ladd(n_numbers: list[str]) -> int:
-    """Replace LADD list entirely. Returns final count.
+    """ADD these identifiers to the LADD list; never delete one. Returns the final count.
 
-    2026-08-25 fix (Opus blind review C-31/C-14): this used to
-    unconditionally DELETE + re-insert, so any upstream hiccup that made
-    the caller's parse come back empty (a redirect swallowed as a valid-
-    but-wrong zip, a format change, a transient FAA outage) silently wiped
-    the entire privacy opt-out list to zero with no exception raised --
-    confirmed live, `faa_ladd_aircraft` held 0 rows. LADD (Limiting
-    Aircraft Data Displayed) is an FAA PRIVACY program; wiping it means
-    every previously-protected tail number reports `ladd: false` and
-    loses that protection, which is the opposite of fail-safe for a
-    platform built around VIP/executive tracking. An intentional full
-    clear was never a real use case for this function (`n_numbers` always
-    comes from a fresh FAA download) -- so an empty input now means
-    "the fetch didn't produce anything usable," not "clear the list,"
-    and is refused rather than acted on. The caller must still log this
-    loudly (see faa_registry.py) so a persistently-empty source doesn't
-    go unnoticed.
+    2026-12-01 (operator): "There should NEVER be a replace, only add / remove / check (validate)." Until today this
+    was DELETE + re-insert (647d4369, 2026-06-15, written for the old automated full-file weekly fetch), and the
+    manual import inherited it on 2026-08-31 (dced5986), so every import since dropped any listed entry that was
+    absent from that day's file even when no removal file named it (2026-12-01: 100 of them). Now: an entry leaves
+    the list ONLY through a removal file (scripts/import-ladd-filter.py --remove, faa_ladd_removals). An empty input
+    adds nothing and is logged (the 2026-08-25 C-31 lesson: an empty parse is a failed fetch).
     """
-    n_numbers = [n for n in n_numbers if n.strip()]
+    n_numbers = sorted({n.strip().upper() for n in n_numbers if n and n.strip()})
     if not n_numbers:
-        log.error(
-            "faa_upsert_ladd: refusing to replace the LADD privacy list "
-            "with an empty result -- leaving the existing %d entries in "
-            "place. An empty parse means the fetch failed to produce a "
-            "usable list, not that the list should be cleared.",
-            faa_ladd_count(),
-        )
+        log.error("faa_upsert_ladd: empty input -- nothing added; the existing %d entries stay", faa_ladd_count())
         return faa_ladd_count()
     import time as _time
     now = _time.time()
     with conn() as c:
-        c.execute("DELETE FROM faa_ladd_aircraft")
         c.executemany(
-            "INSERT OR REPLACE INTO faa_ladd_aircraft (n_number, updated_at) VALUES (?, ?)",
-            [(n.strip().upper(), now) for n in n_numbers],
+            "INSERT OR IGNORE INTO faa_ladd_aircraft (n_number, updated_at) VALUES (?, ?)",
+            [(n, now) for n in n_numbers],
         )
-    return len(n_numbers)
+    return faa_ladd_count()
 
 
 def faa_ladd_count() -> int:
