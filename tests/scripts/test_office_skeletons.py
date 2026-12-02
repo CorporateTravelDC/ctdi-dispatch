@@ -19,6 +19,10 @@ disabled until after the feature freeze. What these tests hold:
   * scripts/office-skeleton-ctl.py: fill generates and is rerun-safe, check
     finds the bad states, nothing secret is printed or put on argv;
   * the split profiles, their glossary slices and the crossover composition.
+(operator 2026-11-27) The vertical skeletons (VERTICAL-SKELETONS.md): FreshRSS and whisper.cpp
+ENABLED -- started after boot, with the office database, by corporatetraveldc-office-enabled.timer
+(office-skeleton-ctl.py start-enabled), still with no [Install] and outside every stack script --
+and Umami, the Firefly III data importer and Twenty (server + worker) as disabled templates.
 Offline; never touches /etc, podman or the network.
 """
 from __future__ import annotations
@@ -41,7 +45,16 @@ UNITS = {
     "corporatetraveldc-firefly": "firefly",
     "corporatetraveldc-paperless": "paperless",
     "corporatetraveldc-vikunja": "vikunja",
+    "corporatetraveldc-umami": "umami",
+    "corporatetraveldc-firefly-importer": "firefly-importer",
+    "corporatetraveldc-freshrss": "freshrss",
+    "corporatetraveldc-whisper": "whisper",
+    "corporatetraveldc-twenty": "twenty",
+    "corporatetraveldc-twenty-worker": "twenty",
 }
+ENABLED = ("corporatetraveldc-pgsql-office", "corporatetraveldc-freshrss", "corporatetraveldc-whisper")
+NO_SECRETS = {"corporatetraveldc-whisper"}          # stateless, no credential, tailnet-only
+STARTER = ("corporatetraveldc-office-enabled.service", "corporatetraveldc-office-enabled.timer")
 BACKEND = {"corporatetraveldc-pgsql-office", "corporatetraveldc-valkey-office"}
 TAILNET = "100.x.x.x"
 
@@ -85,7 +98,9 @@ def test_no_install_section_and_no_boot_hooks(unit):
 def test_image_is_pinned_and_never_auto_updates(unit):
     q = SKEL / f"{unit}.container"
     (image,) = keys(q, "Image")
-    assert image.startswith("docker.io/") and not image.startswith("localhost/")
+    assert image.startswith(("docker.io/", "ghcr.io/")) and not image.startswith("localhost/")
+    image, _, digest = image.partition("@")
+    assert not digest or re.fullmatch(r"sha256:[0-9a-f]{64}", digest), digest
     repo_part, _, tag = image.rpartition(":")
     assert repo_part and tag and "/" not in tag, image
     assert tag != "latest" and not tag.startswith(("latest", "develop", "dev", "unstable", "nightly")), image
@@ -100,12 +115,28 @@ def test_pins_are_the_verified_tags():
         "corporatetraveldc-firefly": "docker.io/fireflyiii/core:version-6.7.9",
         "corporatetraveldc-paperless": "docker.io/paperlessngx/paperless-ngx:3.3.3",
         "corporatetraveldc-vikunja": "docker.io/vikunja/vikunja:2.7.0",
+        # 2026-11-27, arm64 manifest digests resolved read-only that day (skopeo inspect --raw)
+        "corporatetraveldc-umami": "ghcr.io/umami-software/umami:3.5.0@sha256:b4d5eb12d9ee8503ef9c70538c7fd2babd037ae660c5fbef39c728dc8f4ed398",
+        "corporatetraveldc-firefly-importer": "docker.io/fireflyiii/data-importer:version-2.3.5@sha256:382dc6d4e71e21ad4117406e043bf4a221820e9a67b9f0e43725881f345b61dc",
+        "corporatetraveldc-freshrss": "docker.io/freshrss/freshrss:1.31.0@sha256:97d4bd1ac3a00eaa7ff9b759d98490e149e6d4fa9619c982c345268f1921a660",
+        "corporatetraveldc-whisper": "ghcr.io/ggml-org/whisper.cpp:main-arm64@sha256:55c836c9e23a7f8d1cf5c89f7f495b2e9d97ded0479d0091238becb88e787ef6",
+        "corporatetraveldc-twenty": "docker.io/twentycrm/twenty:v2.64.1@sha256:8e4ed75db13d96d1e378e1ee508a66ba22fe2ba11a6d5777a74b377b52ede29c",
+        "corporatetraveldc-twenty-worker": "docker.io/twentycrm/twenty:v2.64.1@sha256:8e4ed75db13d96d1e378e1ee508a66ba22fe2ba11a6d5777a74b377b52ede29c",
     }
+
+
+def test_moving_tags_are_pinned_by_digest():
+    for unit in ("corporatetraveldc-whisper", "corporatetraveldc-umami", "corporatetraveldc-twenty",
+                 "corporatetraveldc-twenty-worker", "corporatetraveldc-freshrss", "corporatetraveldc-firefly-importer"):
+        assert "@sha256:" in keys(SKEL / f"{unit}.container", "Image")[0], unit
 
 
 @pytest.mark.parametrize("unit,svc", sorted(UNITS.items()))
 def test_own_secrets_file_only(unit, svc):
     files = keys(SKEL / f"{unit}.container", "EnvironmentFile")
+    if unit in NO_SECRETS:
+        assert files == [], f"{unit} holds no credential"
+        return
     assert files == [f"/etc/corporatetraveldc/{svc}-secrets.env"]
     assert (REPO / f"config/{svc}-secrets.env.example").is_file()
     text = (SKEL / f"{unit}.container").read_text()
@@ -133,14 +164,18 @@ def test_networks_backend_internal_and_publishes_tailnet_only():
         q = SKEL / f"{unit}.container"
         nets = keys(q, "Network")
         ports = keys(q, "PublishPort")
-        if unit in BACKEND:
+        if unit in BACKEND or unit == "corporatetraveldc-twenty-worker":
             assert nets == ["office-db.network"], unit
             assert ports == [], f"{unit} is never published"
+        elif unit in ("corporatetraveldc-whisper", "corporatetraveldc-firefly-importer"):
+            assert nets == ["office-web.network"], f"{unit} has no database: never on office-db"
+            assert len(ports) == 1 and ports[0].startswith(TAILNET + ":"), unit
         else:
             assert nets == ["office-db.network", "office-web.network"], unit
             assert len(ports) == 1 and ports[0].startswith(TAILNET + ":"), unit
-    published = [keys(SKEL / f"{u}.container", "PublishPort")[0].split(":")[1] for u in UNITS if u not in BACKEND]
-    assert sorted(published) == ["8101", "8102", "8103"]
+    published = [keys(SKEL / f"{u}.container", "PublishPort")[0].split(":")[1] for u in UNITS
+                 if keys(SKEL / f"{u}.container", "PublishPort")]
+    assert sorted(published) == ["8101", "8102", "8103", "8104", "8105", "8106", "8107", "8108"]
 
 
 def test_no_live_quadlet_joins_or_names_the_office_stack():
@@ -157,8 +192,26 @@ def test_every_app_pins_postgresql_in_the_tracked_quadlet():
     assert env_of(SKEL / "corporatetraveldc-vikunja.container")["VIKUNJA_DATABASE_TYPE"] == "postgres"
     assert env_of(SKEL / "corporatetraveldc-firefly.container")["DB_CONNECTION"] == "pgsql"
     for unit, k in (("corporatetraveldc-paperless", "PAPERLESS_DBHOST"), ("corporatetraveldc-vikunja", "VIKUNJA_DATABASE_HOST"),
-                    ("corporatetraveldc-firefly", "DB_HOST")):
+                    ("corporatetraveldc-firefly", "DB_HOST"), ("corporatetraveldc-freshrss", "FRESHRSS_DB_HOST")):
         assert env_of(SKEL / f"{unit}.container")[k] == "corporatetraveldc-pgsql-office"
+    fr = env_of(SKEL / "corporatetraveldc-freshrss.container")
+    assert fr["FRESHRSS_DB_TYPE"] == "pgsql"
+    assert "--db-type pgsql --db-host corporatetraveldc-pgsql-office --db-base freshrss --db-user freshrss" in fr["FRESHRSS_INSTALL"]
+    assert "--db-password ${FRESHRSS_DB_PASSWORD}" in fr["FRESHRSS_INSTALL"], "the password only as a variable"
+
+
+def test_umami_and_twenty_database_urls_are_derived_to_the_office_instance(ctl, tmp_path):
+    ctl.fill()
+    u = ctl.read_env(tmp_path / "umami-secrets.env")
+    assert u["DATABASE_URL"] == f"postgresql://umami:{u['UMAMI_DB_PASSWORD']}@corporatetraveldc-pgsql-office:5432/umami"
+    tw = ctl.read_env(tmp_path / "twenty-secrets.env")
+    assert tw["PG_DATABASE_URL"] == f"postgres://twenty:{tw['TWENTY_DB_PASSWORD']}@corporatetraveldc-pgsql-office:5432/twenty"
+    vp = ctl.read_env(tmp_path / "valkey-office-secrets.env")["VALKEY_PASSWORD"]
+    assert tw["REDIS_URL"] == f"redis://:{vp}@corporatetraveldc-valkey-office:6379/1", "database 1; Paperless has 0"
+    ctl.write_keys(tmp_path / "umami-secrets.env", {"DATABASE_URL": "mysql://umami:" + "x" * 30 + "@elsewhere/umami"})
+    assert "umami-secrets.env: DATABASE_URL does not match" in " ".join(ctl.check())
+    assert ctl.read_env(tmp_path / "firefly-importer-secrets.env")["FIREFLY_III_ACCESS_TOKEN"] == "CHANGE_ME", \
+        "the importer's token is made by hand in Firefly's UI; fill never generates it"
 
 
 @pytest.mark.parametrize("unit", sorted(UNITS))
@@ -181,9 +234,10 @@ def test_secrets_examples_cannot_override_engine_or_platform():
             assert k not in ctl.FORBIDDEN_KEYS and not k.startswith(ctl.FORBIDDEN_PREFIXES), (name, k)
             assert "SQLITE" not in k.upper()
     # every engine/connection Environment= key in a quadlet is on the forbidden list
-    for unit in ("corporatetraveldc-paperless", "corporatetraveldc-vikunja", "corporatetraveldc-firefly"):
+    for unit in ("corporatetraveldc-paperless", "corporatetraveldc-vikunja", "corporatetraveldc-firefly",
+                 "corporatetraveldc-freshrss"):
         for k in env_of(SKEL / f"{unit}.container"):
-            if re.search(r"DBENGINE|DATABASE_TYPE|DB_CONNECTION|DBHOST|DATABASE_HOST|^DB_HOST$", k):
+            if re.search(r"DBENGINE|DATABASE_TYPE|DB_CONNECTION|DBHOST|DATABASE_HOST|^DB_HOST$|DB_TYPE|_DB_HOST$|_INSTALL$", k):
                 assert k in ctl.FORBIDDEN_KEYS, k
 
 
@@ -192,7 +246,8 @@ STACK_SCRIPTS = ("scripts/stack-boot-ctl.sh", "scripts/serialized-rollout.sh", "
                  "scripts/restart-stack.sh", "scripts/lockdown.sh", "scripts/watchdog.sh", "scripts/session-restore.sh",
                  "scripts/ingest-feed-ctl.sh", "scripts/backup/ctdi-backup.sh", "scripts/thermal-ingest-guard.py",
                  "scripts/lib/serial-bringup.sh")
-NEEDLES = tuple(UNITS) + ("pgsql-office", "valkey-office", "office-skeletons", "[firefly]", "[paperless]", "[vikunja]")
+NEEDLES = tuple(UNITS) + ("pgsql-office", "valkey-office", "office-skeletons", "[firefly]", "[paperless]", "[vikunja]",
+                         "freshrss", "whisper", "umami", "twenty", "firefly-importer")
 
 
 @pytest.mark.parametrize("rel", STACK_SCRIPTS)
@@ -211,11 +266,53 @@ def test_no_timer_or_user_unit_names_an_office_unit():
         if not d.is_dir():
             continue
         for p in d.rglob("*"):
+            if p.name in STARTER:
+                continue                      # the one starter, held by test_the_starter_starts_only_the_enabled_units
             if p.is_file() and p.suffix in (".timer", ".service", ".path", ".target", ".socket"):
                 checked += 1
                 text = p.read_text(errors="replace")
                 assert not any(n in text for n in NEEDLES), p.relative_to(REPO)
     assert checked > 50, "the unit scan found too few files: broken"
+
+
+def test_the_starter_starts_only_the_enabled_units():
+    ctl = _load("office_skeleton_ctl_s", "scripts/office-skeleton-ctl.py")
+    assert ctl.ENABLED_UNITS == ENABLED, "database first, then the two apps"
+    svc = (REPO / ".config/systemd/user" / STARTER[0]).read_text()
+    (exec_line,) = [l for l in active(REPO / ".config/systemd/user" / STARTER[0]) if l.startswith("ExecStart=")]
+    assert exec_line.endswith("scripts/office-skeleton-ctl.py start-enabled")
+    assert "OnFailure=corporatetraveldc-unit-failure-notify@%n.service" in svc
+    timer = active(REPO / ".config/systemd/user" / STARTER[1])
+    m = [l for l in timer if l.startswith("OnBootSec=")]
+    assert m and int(re.match(r"OnBootSec=(\d+)min", m[0]).group(1)) >= 15, "after the stack stagger"
+    for u in set(UNITS) - set(ENABLED):
+        assert u not in svc, f"{u} is a template; the starter never names it"
+
+
+@pytest.mark.parametrize("unit", ENABLED)
+def test_enabled_units_still_have_no_install_section(unit):
+    assert "[Install]" not in active(SKEL / f"{unit}.container")
+
+
+def test_start_enabled_waits_for_load_then_starts_in_order(monkeypatch):
+    ctl = _load("office_skeleton_ctl_l", "scripts/office-skeleton-ctl.py")
+    calls, loads = [], iter([30.0, 26.0, 10.0])
+
+    class R:
+        returncode, stdout, stderr = 0, "", ""
+
+    monkeypatch.setattr(ctl, "_run", lambda argv, **k: (calls.append(argv), R())[1])
+    slept = []
+    assert ctl.start_enabled(sleep=slept.append, load=lambda: next(loads), clock=lambda: 0.0) == 0
+    starts = [a[3] for a in calls if a[:3] == ["systemctl", "--user", "start"]]
+    assert starts == [f"{u}.service" for u in ENABLED] and slept[:2] == [60, 60]
+
+
+def test_start_enabled_gives_up_after_an_hour_of_high_load(monkeypatch):
+    ctl = _load("office_skeleton_ctl_h", "scripts/office-skeleton-ctl.py")
+    monkeypatch.setattr(ctl, "_run", lambda argv, **k: pytest.fail("nothing may start under high load"))
+    t = iter(range(0, 10**6, 600))
+    assert ctl.start_enabled(sleep=lambda s: None, load=lambda: 35.0, clock=lambda: float(next(t))) == 1
 
 
 # ------------------------------------------------------------------ the office instance
@@ -231,7 +328,7 @@ def test_office_hba_rows():
         if user == "office_owner":
             assert r[0] == "local" and db in ("office", "postgres"), "the owner never over TCP"
         else:
-            assert user in ("firefly", "paperless", "vikunja") and db == user, r
+            assert user in ("firefly", "paperless", "vikunja", "freshrss", "umami", "twenty") and db == user, r
             if r[0] == "host":
                 assert r[3] == "samenet", r
     assert not any(r[1] == "all" and r[-1] != "reject" for r in rows)
@@ -255,7 +352,7 @@ def test_office_config():
     r = int(re.search(r"^superuser_reserved_connections = (\d+)", conf, re.M).group(1))
     sql = (REPO / "src/common/pg_schema_office/0001_office_roles.sql").read_text()
     limits = [int(x) for x in re.findall(r"CONNECTION LIMIT (\d+)", sql)]
-    assert len(limits) == 3 and sum(limits) + r <= m
+    assert len(limits) == 6 and sum(limits) + r <= m
     q = SKEL / "corporatetraveldc-pgsql-office.container"
     assert "config/postgresql-office.conf:/etc/postgresql/postgresql.conf:ro,Z" in q.read_text()
     assert "config/pg_hba-office.conf:/etc/postgresql/pg_hba.conf:ro,Z" in q.read_text()
@@ -267,7 +364,7 @@ def test_init_sql_one_database_per_role_no_password_idempotent():
     body = "\n".join(l for l in sql.splitlines() if not l.lstrip().startswith("--"))
     assert "PASSWORD" not in body.upper(), "no password in the init SQL"
     flat = re.sub(r" +", " ", body)
-    for role in ("firefly", "paperless", "vikunja"):
+    for role in ("firefly", "paperless", "vikunja", "freshrss", "umami", "twenty"):
         assert f"WHERE rolname = '{role}'" in body and f"CREATE ROLE {role} LOGIN;" in body
         assert re.search(rf"ALTER ROLE {role}\s+LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS", body)
         assert f"CREATE DATABASE {role} OWNER {role}" in body
@@ -367,7 +464,7 @@ def test_set_passwords_uses_stdin_and_never_argv(ctl, tmp_path, monkeypatch, cap
         if stdin:
             assert not any(v in stdin for v in secrets_vals), "only verifiers on stdin, never the plaintext"
     alters = [s for _, s, _ in calls if s and "ALTER ROLE" in s]
-    assert len(alters) == 3 and all("SCRAM-SHA-256$" in s and "log_statement = 'none'" in s for s in alters)
+    assert len(alters) == len(ctl.ROLES) == 6 and all("SCRAM-SHA-256$" in s and "log_statement = 'none'" in s for s in alters)
     logins = [a for a, _, e in calls if "PGPASSWORD" in a]
     assert logins and all(a[a.index("-e") + 1] == "PGPASSWORD" for a in logins), "passthrough, no value"
     out = capsys.readouterr()
@@ -422,12 +519,33 @@ def test_ea_and_cos_are_separate_profiles_and_the_combined_one_is_gone():
 def test_profile_integrations_are_disabled_and_forbid_sqlite(name):
     d = json.loads((PROFILES / f"{name}.json").read_text())
     opt = d["integrations"]["optional"]
-    assert opt and all(o["state"] in ("disabled", "installed_disabled") for o in opt)
+    assert opt and all(o["state"] in ("disabled", "installed_disabled") or o.get("unit") in ENABLED for o in opt)
     assert "sqlite_backend" in d["integrations"]["forbidden"] and "platform_env_files" in d["integrations"]["forbidden"]
     for o in opt:
         if o["kind"] in ("container", "database_instance"):
             assert o["unit"] in UNITS, o
     assert d["security"]["default_deny"] is True and d["security"]["network_exposure"] == "private_overlay"
+
+
+VERTICALS = ["cmo", "cpa", "gig-worker", "content-creator", "independent-journalist"]
+
+
+@pytest.mark.parametrize("name", VERTICALS)
+def test_vertical_integrations_match_the_operator_decisions(name):
+    d = json.loads((PROFILES / f"{name}.json").read_text())
+    opt = d["integrations"]["optional"]
+    assert opt and "sqlite_backend" in d["integrations"]["forbidden"]
+    for o in opt:
+        if o["kind"] in ("container", "database_instance"):
+            assert o["unit"] in UNITS, o
+            assert (o["state"] == "enabled") == (o["unit"] in ENABLED), o
+        else:
+            assert o["state"] in ("disabled", "installed_disabled"), o
+    units = {o.get("unit") for o in opt}
+    if name in ("content-creator", "independent-journalist"):
+        assert {"corporatetraveldc-freshrss", "corporatetraveldc-whisper"} <= units
+    if name == "cmo":
+        assert {"corporatetraveldc-twenty", "corporatetraveldc-umami"} <= units
 
 
 def test_each_profile_gets_a_real_slice():

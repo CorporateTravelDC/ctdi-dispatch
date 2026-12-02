@@ -1,0 +1,45 @@
+# corporatetraveldc-twenty -- Twenty CRM, the optional full CRM for the CMO vertical (VERTICAL-SKELETONS.md).
+# TEMPLATE, DISABLED by default (operator 2026-11-27): no [Install], not started by
+# corporatetraveldc-office-enabled.timer, not in any stack script. The heaviest service in the pack: with its
+# worker (corporatetraveldc-twenty-worker) it is capped at 1280 MB together, which fits the 1.5 GB vertical
+# ceiling only with Paperless left off.
+#
+# Database: PostgreSQL ONLY (Twenty 2.x needs 15+; the office instance runs 16). PG_DATABASE_URL carries the
+# password, so it lives in the secrets file, DERIVED by `office-skeleton-ctl.py fill`
+# (postgres://twenty:<pw>@corporatetraveldc-pgsql-office:5432/twenty); `check` refuses another scheme or host.
+# Cache/queue: corporatetraveldc-valkey-office (REDIS_URL, derived from VALKEY_PASSWORD, database 1 -- Paperless
+# uses 0). Database `twenty`, role `twenty`.
+#
+# Secrets ONLY in /etc/corporatetraveldc/twenty-secrets.env: APP_SECRET, TWENTY_DB_PASSWORD, PG_DATABASE_URL,
+# REDIS_URL. Image pinned by its arm64 digest (v2.64.1, resolved 2026-11-27). Publish: tailnet only, 8108.
+[Unit]
+Description=corporatetraveldc -- Twenty CRM server (CMO optional CRM; template, disabled)
+After=corporatetraveldc-pgsql-office.service corporatetraveldc-valkey-office.service
+Requires=corporatetraveldc-pgsql-office.service corporatetraveldc-valkey-office.service
+
+[Container]
+Image=docker.io/twentycrm/twenty:v2.64.1@sha256:8e4ed75db13d96d1e378e1ee508a66ba22fe2ba11a6d5777a74b377b52ede29c
+ContainerName=corporatetraveldc-twenty
+Network=office-db.network
+Network=office-web.network
+PublishPort=100.x.x.x:8108:3000
+Environment=TZ=UTC
+Environment=NODE_PORT=3000
+Environment=SERVER_URL=http://100.x.x.x:8108
+Environment=STORAGE_TYPE=local
+Environment=DISABLE_DB_MIGRATIONS=false
+Environment=IS_TELEMETRY_ENABLED=false
+EnvironmentFile=/etc/corporatetraveldc/twenty-secrets.env
+Volume=corporatetraveldc-twenty-storage:/app/packages/twenty-server/.local-storage
+Memory=896m
+PodmanArgs=--memory-swap=1280m
+NoNewPrivileges=true
+
+[Service]
+Slice=production.slice
+Nice=5
+CPUWeight=30
+CPUQuota=100%
+Restart=on-failure
+RestartSec=20
+TimeoutStartSec=600

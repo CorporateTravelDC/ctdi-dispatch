@@ -1,0 +1,37 @@
+# corporatetraveldc-whisper -- whisper.cpp server: local speech-to-text for the content-creator and
+# independent-journalist verticals (VERTICAL-SKELETONS.md). Audio never leaves the box.
+# ENABLED (operator 2026-11-27), started after boot by corporatetraveldc-office-enabled.timer like FreshRSS;
+# no [Install], not a stack unit, pinned, no AutoUpdate.
+#
+# Image: ggml-org publishes only moving tags (`main-arm64` is the arm64 build), so it is pinned by digest
+# (resolved read-only 2026-11-27; the image was built 2026-11-27T04:23Z). Re-resolve on purpose, never by refresh.
+# Model: ggml-base.en.bin (147,964,211 bytes, sha256 a03779c8...c6d002, from huggingface.co/ggerganov/whisper.cpp),
+# downloaded once by the relay into the model volume and checked; mounted read-only here.
+#
+# No secrets file: the server holds no credential and no database. It has no authentication of its own, so it
+# publishes on the tailnet address only (8107). Stateless. office-web.network only; never the database network.
+# Load: CPUQuota 200% (two of four cores), Nice 10, two threads; it only uses CPU while transcribing.
+[Unit]
+Description=corporatetraveldc -- whisper.cpp server (local transcription; enabled, office stack)
+
+[Container]
+Image=ghcr.io/ggml-org/whisper.cpp:main-arm64@sha256:55c836c9e23a7f8d1cf5c89f7f495b2e9d97ded0479d0091238becb88e787ef6
+ContainerName=corporatetraveldc-whisper
+Network=office-web.network
+PublishPort=100.x.x.x:8107:8080
+Environment=TZ=UTC
+Volume=corporatetraveldc-whisper-models:/models:ro
+Entrypoint=/app/build/bin/whisper-server
+Exec=--model /models/ggml-base.en.bin --host 0.0.0.0 --port 8080 --threads 2
+Memory=768m
+PodmanArgs=--memory-swap=1024m
+NoNewPrivileges=true
+
+[Service]
+Slice=production.slice
+Nice=10
+CPUWeight=20
+CPUQuota=200%
+Restart=on-failure
+RestartSec=15
+TimeoutStartSec=300

@@ -141,8 +141,73 @@
     "runtime_image_identity_check": true
   },
   "integrations": {
-    "optional": [],
-    "forbidden": []
+    "optional": [
+      {
+        "id": "paperless-ngx",
+        "kind": "container",
+        "unit": "corporatetraveldc-paperless",
+        "state": "disabled",
+        "shared_with": [
+          "cfo",
+          "cpa",
+          "executive-assistant",
+          "gig-worker"
+        ],
+        "note": "evidence and public records of record"
+      },
+      {
+        "id": "freshrss",
+        "kind": "container",
+        "unit": "corporatetraveldc-freshrss",
+        "state": "enabled",
+        "note": "feed monitoring; enabled by default (operator 2026-11-27)",
+        "shared_with": [
+          "content-creator"
+        ]
+      },
+      {
+        "id": "whisper-cpp",
+        "kind": "container",
+        "unit": "corporatetraveldc-whisper",
+        "state": "enabled",
+        "note": "interview audio never leaves the box; enabled by default (operator 2026-11-27)",
+        "shared_with": [
+          "content-creator"
+        ]
+      },
+      {
+        "id": "nextcloud-tables",
+        "kind": "nextcloud_app",
+        "state": "installed_disabled",
+        "note": "claims and fact checks"
+      },
+      {
+        "id": "nextcloud-collectives",
+        "kind": "nextcloud_app",
+        "state": "installed_disabled",
+        "note": "corrections log"
+      },
+      {
+        "id": "executivestandard-publish",
+        "kind": "platform_module",
+        "state": "disabled",
+        "note": "publish stays human-signed"
+      },
+      {
+        "id": "pgsql-office",
+        "kind": "database_instance",
+        "unit": "corporatetraveldc-pgsql-office",
+        "state": "enabled",
+        "note": "office instance; runs since 2026-11-27 (FreshRSS's database); one database and role per service"
+      }
+    ],
+    "forbidden": [
+      "sqlite_backend",
+      "platform_env_files",
+      "production_database",
+      "source_identity_in_vault",
+      "cloud_transcription"
+    ]
   },
   "deployment_gate": {
     "requires_operator_review": true,
