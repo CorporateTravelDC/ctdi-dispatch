@@ -48,10 +48,12 @@ def test_own_table_reloads_idempotently_and_never_flushes_others():
 
 
 def test_verdict_is_rendered_and_checked_before_install():
-    assert 's/@VERDICT@/${verdict}/' in APPLY
+    # 2026-11-29: rendered by a small Python step (verdict, DoH sets, probe exception), then nft -c before install
+    assert '.replace("@VERDICT@", verdict)' in APPLY
     i_check, i_install = APPLY.index('"$NFT" -c -f "$tmp"'), APPLY.index('install -m 0644 -o root -g root "$tmp" "$NFT_FILE"')
     assert i_check < i_install
-    assert "--audit)   install_table accept" in APPLY and "--enforce) install_table reject" in APPLY
+    assert "--audit)   e=" in APPLY and 'install_table accept "${e:-accept}"' in APPLY
+    assert 'install_table reject "${e:-accept}"' in APPLY      # encrypted-DNS mode kept as installed
 
 
 def test_unbound_forwards_only_this_tailnet_and_no_suffix_is_tracked():
