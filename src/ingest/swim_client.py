@@ -720,11 +720,15 @@ class _NmsFeedSession:
                         try:
                             payload = msg.get_payload_as_bytes() or b""
                             raw_bytes = len(payload)
-                            if census_dest:
+                            # One destination read per message, shared by the census and the
+                            # handler headers (2026-11-24, NAS tripwire Phase 1, spec 11.0).
+                            dest = None
+                            if census_dest or wants_headers:
                                 try:
                                     dest = msg.get_destination_name()
                                 except Exception:
                                     dest = None
+                            if census_dest:
                                 _census.record_destination(feed_name, dest, raw_bytes)
 
                             process_this = True
@@ -775,7 +779,8 @@ class _NmsFeedSession:
 
                             if process_this:
                                 if wants_headers:
-                                    accepted = handler_fn(payload, _message_headers(msg))
+                                    accepted = handler_fn(payload, _message_headers(
+                                        msg, dest=dest, ttp=feed_name in _TTP_HEADER_FEEDS))
                                 else:
                                     accepted = handler_fn(payload)  # True/1 = passed filter
                                 if backlog_cutoff_ts_ms is not None:
@@ -840,10 +845,24 @@ class _NmsFeedSession:
 # each in its own guard: a missing property or an SDK quirk yields no header,
 # never an exception into the receive loop.
 _TTP_HEADER_NAMES = ("DATA_GROUP", "MESSAGE_TYPE", "SYNC", "AERODROME", "SCHEMA_VERSION")
+# Feeds whose publisher sets the TTP properties above. The others (fdps, tbfm, stdds) get the JMS
+# destination only: five extra SDK property reads per message on the FDPS stream would buy nothing.
+_TTP_HEADER_FEEDS: frozenset[str] = frozenset({"tfdm"})
+# 2026-11-24 (NAS tripwire Phase 1, spec 11.0): feeds whose handler receives (payload, headers).
+# The destination decoders key on the JMS destination (SFDPS ERGMP, TBFM kind + PER/RTM, ISMC codes).
+_HEADER_FEEDS: frozenset[str] = frozenset({"tfdm", "fdps", "tbfm", "stdds"})
+# Key under which the JMS destination name is passed (absent when the SDK gives none).
+DEST_HEADER = "destination"
 
 
-def _message_headers(msg) -> dict:
+def _message_headers(msg, dest: str | None = None, ttp: bool = True) -> dict:
+    """Headers for a wants_headers handler: the JMS destination (when known) under DEST_HEADER, plus
+    the TTP properties when `ttp`. Never raises; a missing value is simply absent."""
     out: dict = {}
+    if dest is not None and str(dest).strip():
+        out[DEST_HEADER] = str(dest).strip()
+    if not ttp:
+        return out
     getter = getattr(msg, "get_property", None)
     if getter is None:
         return out
@@ -888,7 +907,7 @@ def _census_wrap(feed: str, fn):
     return wrapper
 
 
-def _handle_fdps_message(payload: bytes) -> bool:
+def _handle_fdps_message(payload: bytes, headers: dict | None = None) -> bool:
     # 2026-08-30 (SWIM audit): switched from parse_fdps_message() (first
     # message only) to the batch-aware parse_fdps_messages() -- real FIXM
     # 3.0 MessageCollection documents batch up to 100 flights per document
@@ -899,8 +918,11 @@ def _handle_fdps_message(payload: bytes) -> bool:
         parse_fdps_messages, write_flight_event,
         check_marine_one, check_fdps_watchlist,
     )
+    # headers (JMS destination, spec 11.0) are received for the ERAM host-status decoder (step 4); unused today.
     accepted = False
+    n_parsed = 0
     for parsed in parse_fdps_messages(payload):
+        n_parsed += 1
         source = parsed.get("source", "")
         written = source in _FDPS_WRITE_SOURCES
         _census.record("fdps", source, written)
@@ -911,10 +933,15 @@ def _handle_fdps_message(payload: bytes) -> bool:
                 accepted = True
         check_marine_one(parsed)
         check_fdps_watchlist(parsed)
+    if not n_parsed:
+        # A document that yielded no flight (STATUS heartbeat family, anything new) was invisible to the
+        # census; count it by root so the next census shows it. handled=True: counts only, no alert.
+        _census.record("fdps", "noparse:" + _census.doc_type(payload), True)
     return accepted
 
 
-def _handle_stdds_message(payload: bytes) -> bool:
+def _handle_stdds_message(payload: bytes, headers: dict | None = None) -> bool:
+    # headers (JMS destination, spec 11.0) are received for the coming ISMC decoder; unused today.
     from ingest.parsers.smes_parser import (
         parse_smes_message, write_surface_tracks,
         parse_tais_message, write_terminal_tracks,
@@ -993,7 +1020,8 @@ def _handle_aim_message(payload: bytes) -> bool:
     return False
 
 
-def _handle_tbfm_message(payload: bytes) -> bool:
+def _handle_tbfm_message(payload: bytes, headers: dict | None = None) -> bool:
+    # headers (JMS destination, spec 11.0) are received for the coming oth/int + con/scc decoders; unused today.
     from ingest.parsers.tbfm_parser import parse_tbfm_message, write_tbfm_sequences
     sequences = parse_tbfm_message(payload)
     if sequences:
@@ -1103,7 +1131,7 @@ async def run(cfg: NmsConfig, stop: asyncio.Event) -> None:
 
         _db.init_feed_usage(feed_name)
         session = _NmsFeedSession(feed_name, feed_cfg, handler,
-                                  wants_headers=(feed_name == "tfdm"))
+                                  wants_headers=(feed_name in _HEADER_FEEDS))
         session.start(thread_stop)
         feed_sessions.append((feed_name, session))
         log.info("swim_client: started feed session for %s", feed_name)

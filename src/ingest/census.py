@@ -44,6 +44,10 @@ DEST_FEEDS = frozenset(f.strip() for f in os.environ.get("SWIM_CENSUS_DEST_FEEDS
                        if f.strip())
 DEST_KEYS_PER_FEED_HOUR = int(os.environ.get("SWIM_CENSUS_DEST_KEYS", "300"))
 DEST_MAX_CHARS = 160
+# 2026-11-24 (NAS tripwire Phase 1): destinations always counted under their own key, never folded into
+# "~other" by the cap. ERGMP (ERAM host status, ~15/day nationally) sat under "~other" on 11-22/23, so its
+# arrival could not be confirmed; a bare upper-case substring test, cheap enough per message.
+DEST_ALWAYS_KEYED = ("ERGMP",)
 
 _lock = threading.Lock()
 _counts: dict[tuple[int, str, str, bool], int] = {}      # (hour, feed, type, handled) -> n
@@ -125,7 +129,7 @@ def record_destination(feed: str, dest: str | None, nbytes: int, now: float | No
         with _lock:
             seen = _dest_seen.setdefault((h, feed), set())
             if k not in seen:
-                if len(seen) >= DEST_KEYS_PER_FEED_HOUR:
+                if len(seen) >= DEST_KEYS_PER_FEED_HOUR and not any(a in k.upper() for a in DEST_ALWAYS_KEYED):
                     k = "~other"
                 seen.add(k)
             ck = (h, f"{feed}@dest", k, True)
