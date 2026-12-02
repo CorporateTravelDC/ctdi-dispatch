@@ -91,6 +91,7 @@ This is the first **composition**: one core profile plus overlays. The ~~eight~~
 3. Activation records plus the signed state machine.
 4. NHC and USGS adapters: separate proposals.
 5. EMCOMM/CERT roles, after the operator defines them, along with MCOM.
+6. Radio containers (APRS receive-only iGate, Dire Wolf, Pat/Winlink, ardopcf, rigctld, FLDigi): spec in [`EMCOMM-RADIO-CONTAINERS.md`](EMCOMM-RADIO-CONTAINERS.md) (2026-11-27), six slices of its own.
 
 ## 5. Open for the operator
 
