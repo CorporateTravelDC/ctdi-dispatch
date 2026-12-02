@@ -36,3 +36,20 @@
 - **EA and CoS split** (operator 2026-10-20: the Executive Assistant and the Chief of Staff are distinct executive-suite positions): ~~`profiles/executive-assistant-chief-of-staff.json`~~ is replaced by `profiles/executive-assistant.json` and `profiles/chief-of-staff.json`; the zip's combined file is no longer in the tree (the zip sha256 above still identifies it). `validate_profiles.py`: "Checked 12 profiles / PASS".
 - **Office skeletons** (template, disabled until after the feature freeze): `cfo`, `executive-assistant` and `chief-of-staff` name their services in `integrations.optional` (all `disabled` or `installed_disabled`) and forbid a SQLite backend, the platform env files and the production database. Services, database instance, rules and relay steps: [`office-skeletons/README.md`](office-skeletons/README.md). Demo story: [`compositions/EXEC-OFFICE-CROSSOVER.md`](compositions/EXEC-OFFICE-CROSSOVER.md) and `compositions/exec-office-crossover.json` (core = EA, overlays CFO and CoS, both disabled).
 - **Glossary slices:** new scopes `finance`, `scheduling`, `governance` and `office` in `docs/glossary.yaml`, mapped from every module and source of the three profiles (and the CPA, gig-worker and chauffeur ledger modules), so each profile renders a real slice.
+
+## Status, 2026-11-27
+
+- **The five remaining verticals** (`cmo`, `cpa`, `gig-worker`, `content-creator`, `independent-journalist`) have a
+  service design in [`office-skeletons/VERTICAL-SKELETONS.md`](office-skeletons/VERTICAL-SKELETONS.md):
+  - every module mapped to the platform, a shared office service, a Nextcloud app, or a workflow;
+  - four new containers plus one optional (Umami, the Firefly III data importer, FreshRSS, whisper.cpp; Twenty
+    optional);
+  - a 1.5 GB-per-vertical RAM ceiling, with one vertical enabled at a time.
+
+  Design only: the profile JSONs and the quadlets are unchanged.
+- **The EMCOMM radio containers** (APRS receive-only iGate, Dire Wolf, Pat/Winlink, ardopcf, rigctld, FLDigi) are
+  specified in [`compositions/EMCOMM-RADIO-CONTAINERS.md`](compositions/EMCOMM-RADIO-CONTAINERS.md), as six
+  slices.
+  - No transmit path until a new `radio-tx` approval kind exists.
+  - VARA stays out (Windows-only).
+- **Tailnet port plan:** 8101-8103 office skeletons, 8104-8108 vertical skeletons, 8110 onward EMCOMM radio.

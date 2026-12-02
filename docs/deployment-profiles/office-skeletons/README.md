@@ -8,6 +8,9 @@
 > enabled live, see Services below).
 > Turning any of it on is a separate operator decision after the freeze.
 
+The five other verticals (CMO, CPA, gig worker, content creator, independent journalist) are designed in
+[`VERTICAL-SKELETONS.md`](VERTICAL-SKELETONS.md) (2026-11-27), on the same rules.
+
 ## What the three profiles are
 
 The operator split the old combined `executive-assistant-chief-of-staff` profile on 2026-10-20: an Executive
