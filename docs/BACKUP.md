@@ -4,7 +4,7 @@
 
 **Current state, 2026-11-02 (pre-pentest docs parity):** the nightly `corporatetraveldc-backup.service` run **failed** at 03:42Z (status snapshot; the cause is in the operator's journal and was not visible to the audit). A backlog relay moves the Borg repository to the USB backup volume (`/srv/ctdc-backup-usb/borg`, `BACKUP_REPO`); re-check after it and after the next nightly run. The 2026-10-15 description below is kept for the record.
 
-## Direct backup (2026-11-19, operator): the USB is an offload, not storage
+## Direct backup (2026-11-19, operator): the USB is temporary only, not storage
 
 **Why.** On 2026-11-19 the USB backup stick dropped off the bus. btrfs counted 9,430 read errors, the
 kernel set the device `offline`, and the Borg repository on it became unreadable. That left no current
@@ -47,18 +47,32 @@ Streaming a 10–20 GB dump at the 2.5 MB/s upload cap would hold that snapshot 
 blocks vacuum and bloats busy tables. Dumping to a local file takes minutes; the slow upload then reads
 the finished file.
 
-**Where it stages:**
-1. The USB (`BACKUP_DIRECT_STAGE`, default `/srv/ctdc-backup-usb/stage-direct`), but only when all of
-   these hold:
-   - its block device's sysfs state is `running`;
-   - it is mounted read-write;
-   - a 1 MiB write-and-read probe passes.
-
-   `findmnt` alone is not enough: on 2026-11-19 it still showed the dead stick as mounted.
-2. Otherwise the NVMe (`BACKUP_DIRECT_NVME_STAGE`), if `stage_guard` says the estimate fits above the
-   10 GB reserve.
+**Where it stages (operator, 2026-11-21: the stick is temporary only, never the stage or storage):**
+1. The NVMe (`BACKUP_DIRECT_NVME_STAGE`), if `stage_guard` says the estimate fits above the 10 GB reserve.
+2. Otherwise, only with `BACKUP_DIRECT_USB_OVERFLOW=1` (default 0), the USB (`BACKUP_DIRECT_STAGE`), as an
+   overflow stage deleted at the end of the run like the NVMe one.
 3. Otherwise objects stream straight to the remote, but only those under `BACKUP_DIRECT_STREAM_MAX_GB`
    (2). A dispatch dump that cannot be staged is **skipped with an alert**, never streamed for hours.
+
+The stick counts as present only when its block device's sysfs state is `running`, it is mounted
+read-write and a 1 MiB write-and-read probe passes. `findmnt` alone is not enough: on 2026-11-19 it still
+showed the dead stick as mounted.
+
+**The stick's two temporary roles:**
+- **Offline outbox** (`BACKUP_DIRECT_OUTBOX`, default `/srv/ctdc-backup-usb/outbox-direct`). When an upload
+  fails, or the uplink is the metered hotspot, the already-encrypted, re-read object is copied to the
+  stick, verified against its write-time hash and removed from the NVMe; the rest of that run goes
+  straight to the outbox without trying to upload. The run still fails (PARTIAL), so OnFailure alerts.
+  Each later run first delivers what is waiting (upload, remote check, then delete from the stick) under
+  the original run's folder, and records each object in the ledger with `staged: outbox`. At most
+  `BACKUP_DIRECT_OUTBOX_KEEP` (2) runs wait; older ones are dropped, since newer runs supersede them. A
+  streamed object cannot be held. To let the outbox fill while the box is on the hotspot, name the direct
+  backup in `HEAVY_METERED_ALLOW`; nothing is ever uploaded over the metered link.
+- **Second channel** (`BACKUP_DIRECT_CARRY`, default `/srv/ctdc-backup-usb/carry-direct`). Put a file named
+  `CARRY-NEXT-RUN` on the stick, and that night's run also copies all four encrypted objects there,
+  verified, for carrying off the box. The flag clears itself once all four are copied. Carry copies are
+  deleted after `BACKUP_DIRECT_CARRY_KEEP_DAYS` (14) days. They are encrypted to the operator's key like
+  the Proton copies; LADD data is excluded the same way.
 
 The old Borg repository on the stick is left untouched, read-only, until the operator decides what to do
 with it.

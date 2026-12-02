@@ -102,6 +102,7 @@ def rclone(args):
     cmd, rest = args[0], args[1:]
     pos = [x for x in rest if not x.startswith("-")]
     if cmd == "copy":
+        if os.environ.get("COPY_EXIT"): sys.exit(int(os.environ["COPY_EXIT"]))   # Proton unreachable
         src, dst = pos[0], rpath(pos[1]); dst.mkdir(parents=True, exist_ok=True); shutil.copy(src, dst / Path(src).name)
         if os.environ.get("FAIL_UPLOAD"): (dst / Path(src).name).write_bytes(b"corrupt")
     elif cmd == "rcat":
@@ -215,17 +216,89 @@ def test_ladd_data_never_enters_the_off_box_dump(env):
     assert obj.read_bytes().startswith(b"GPG[")                                  # encrypted object
 
 
-def test_usb_used_only_when_device_running_rw_and_probe_passes(env):
+def test_nvme_stages_even_with_the_stick_present_and_nothing_lands_on_the_stick(env):
+    # 2026-11-21 (operator): the stick is temporary only (offline outbox, second channel), never the stage
     e, tmp = env
     e = dict(e, FAKE_USB_MOUNTED="1")
-    r = run(e); assert r.returncode == 0, r.stderr
-    assert "stage: usb" in r.stdout
+    r = run(e); assert r.returncode == 0, r.stdout + r.stderr
+    assert "stage: nvme" in r.stdout
+    assert not any((tmp / "usb").rglob("*.gpg"))
+
+
+def test_usb_overflow_only_when_enabled_nvme_cannot_hold_and_device_healthy(env):
+    e, tmp = env
+    e = dict(e, FAKE_USB_MOUNTED="1", BACKUP_DIRECT_NVME_STAGE="/proc/no-such-stage")
+    r = run(e); assert "stage: stream" in r.stdout                            # overflow is off by default
+    r = run(dict(e, BACKUP_DIRECT_USB_OVERFLOW="1")); assert r.returncode == 0, r.stdout + r.stderr
+    assert "stage: usb" in r.stdout and not any((tmp / "usb").rglob("*.gpg"))  # deleted at the end of the run
     (tmp / "sys/block/sdz/device/state").write_text("offline\n")                # the 2026-11-19 failure
-    r = run(e); assert r.returncode == 0, r.stderr
-    assert "stage: nvme" in r.stdout
+    r = run(dict(e, BACKUP_DIRECT_USB_OVERFLOW="1")); assert "stage: stream" in r.stdout
     (tmp / "sys/block/sdz/device/state").write_text("running\n")
-    r = run(dict(e, FAKE_USB_OPTS="ro,noatime")); assert r.returncode == 0
-    assert "stage: nvme" in r.stdout
+    r = run(dict(e, BACKUP_DIRECT_USB_OVERFLOW="1", FAKE_USB_OPTS="ro,noatime")); assert "stage: stream" in r.stdout
+
+
+def _held(tmp):
+    return sorted(p.relative_to(tmp / "usb/outbox-direct").as_posix() for p in (tmp / "usb/outbox-direct").rglob("*.gpg"))
+
+
+def test_offline_outbox_holds_encrypted_objects_then_the_next_run_delivers_and_clears_them(env):
+    e, tmp = env
+    e = dict(e, FAKE_USB_MOUNTED="1")
+    r = run(dict(e, COPY_EXIT="1"))                                            # Proton unreachable
+    assert r.returncode == 1 and "outbox: dispatch.pgdump.zst.gpg held" in r.stdout
+    held = _held(tmp)
+    assert len(held) == 4 and all(h.endswith(".gpg") for h in held)
+    body = (tmp / "usb/outbox-direct" / held[0]).read_bytes()
+    assert body.startswith(b"GPG[")                                            # encrypted before it touched the stick
+    assert not any((tmp / "nvme-stage").rglob("*.gpg"))
+    held_run = held[0].split("/")[0]
+    r = run(e)                                                                 # back online
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert f"outbox: {held_run} fully delivered" in r.stdout
+    assert not any((tmp / "usb").rglob("*.gpg"))                               # nothing left on the stick
+    # delivered under its own run folder; same-day retention may then supersede it with this run's full set
+    hd = tmp / "remote/direct" / held_run
+    assert (hd.exists() and sorted(p.name for p in hd.iterdir()) == [
+        "dispatch.pgdump.zst.gpg", "nextcloud.pgdump.zst.gpg", "state.tar.zst.gpg", "volumes.tar.zst.gpg"]) \
+        or f"retention: removed {held_run}" in r.stdout
+    assert f"outbox: {held_run}/dispatch.pgdump.zst.gpg delivered and verified" in r.stdout
+    late = [x for x in ledger(e) if x["kind"] == "direct-object" and x["data"]["staged"] == "outbox"]
+    assert len(late) == 4 and {x["data"]["run"] for x in late} == {held_run}
+
+
+def test_metered_uplink_fills_the_outbox_instead_of_uploading(env):
+    e, tmp = env
+    r = run(dict(e, FAKE_USB_MOUNTED="1", FAKE_IFACE="enu1"))
+    assert r.returncode == 1
+    assert len(_held(tmp)) == 4
+    assert not any(c[0] == "podman" and c[1:3] == ["unshare", "rclone"] and "copy" in c for c in calls(tmp))
+
+
+def test_outbox_keeps_only_the_newest_runs(env):
+    e, tmp = env
+    e = dict(e, FAKE_USB_MOUNTED="1", COPY_EXIT="1", BACKUP_DIRECT_OUTBOX_KEEP="2")
+    for _ in range(3):
+        run(e); time.sleep(1.1)                                                 # run folders are per second
+    r = run(e)
+    assert "outbox: dropped" in r.stdout
+    assert len({h.split("/")[0] for h in _held(tmp)}) <= 3                     # 2 kept + this run's
+
+
+def test_second_channel_copy_only_on_request_and_temporary(env):
+    e, tmp = env
+    e = dict(e, FAKE_USB_MOUNTED="1")
+    r = run(e); assert r.returncode == 0
+    assert not (tmp / "usb/carry-direct").exists()                             # no flag, no copy
+    (tmp / "usb/CARRY-NEXT-RUN").touch()
+    r = run(e); assert r.returncode == 0, r.stdout + r.stderr
+    carried = list((tmp / "usb/carry-direct").rglob("*.gpg"))
+    assert len(carried) == 4 and all(p.read_bytes().startswith(b"GPG[") for p in carried)
+    assert not (tmp / "usb/CARRY-NEXT-RUN").exists()                           # one-shot
+    d = carried[0].parent
+    old = time.time() - 15 * 86400
+    os.utime(d, (old, old))
+    r = run(e); assert r.returncode == 0
+    assert not d.exists() and "carry: removed" in r.stdout                     # gone after 14 days
 
 
 def test_dispatch_skipped_with_alert_when_nothing_can_stage_and_too_big_to_stream(env):

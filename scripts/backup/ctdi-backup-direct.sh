@@ -69,6 +69,15 @@ PUBKEY="$(setting BACKUP_DIRECT_GPG_PUBKEY /etc/corporatetraveldc/backup/direct-
 STAGE_USB="$(setting BACKUP_DIRECT_STAGE /srv/ctdc-backup-usb/stage-direct)"
 STAGE_USB_LADD-REMOVED="$(setting BACKUP_DIRECT_STAGE_LADD-REMOVED /srv/ctdc-backup-usb)"
 STAGE_NVME="$(setting BACKUP_DIRECT_NVME_STAGE "${STATE}/stage-direct")"
+# 2026-11-21 (operator): the USB stick is temporary only -- an OFFLINE outbox and an optional SECOND CHANNEL,
+# never the normal stage and never storage. Staging is NVMe first; the stick stages only when
+# BACKUP_DIRECT_USB_OVERFLOW=1 and the NVMe cannot hold the run.
+USB_OVERFLOW="$(setting BACKUP_DIRECT_USB_OVERFLOW 0)"
+OUTBOX="$(setting BACKUP_DIRECT_OUTBOX "${STAGE_USB_LADD-REMOVED}/outbox-direct")"
+OUTBOX_KEEP="$(setting BACKUP_DIRECT_OUTBOX_KEEP 2)"
+CARRY="$(setting BACKUP_DIRECT_CARRY "${STAGE_USB_LADD-REMOVED}/carry-direct")"
+CARRY_KEEP_DAYS="$(setting BACKUP_DIRECT_CARRY_KEEP_DAYS 14)"
+CARRY_FLAG="${STAGE_USB_LADD-REMOVED}/CARRY-NEXT-RUN"
 MIN_FREE=$(( $(setting BACKUP_MIN_FREE_GB 10) * 1073741824 ))
 STREAM_MAX=$(( $(setting BACKUP_DIRECT_STREAM_MAX_GB 2) * 1073741824 ))
 FACTOR="$(setting BACKUP_DIRECT_STAGE_FACTOR 0.6)"
@@ -156,12 +165,16 @@ write_probe() {    # 1 MiB written, synced, read back and compared
 }
 fits() { python3 "$STAGE_GUARD" preflight "$1" "$2" "$MIN_FREE" >/dev/null 2>&1; }
 need=$(( EST_DISPATCH + EST_NC ))
+usb_ok() {          # the stick is really there: mounted, device running, rw, and a write probe passes
+  mountpoint -q "$STAGE_USB_LADD-REMOVED" 2>/dev/null && dev_state_ok "$STAGE_USB_LADD-REMOVED" && mounted_rw "$STAGE_USB_LADD-REMOVED" \
+    && write_probe "$STAGE_USB_LADD-REMOVED"
+}
+USB_OK=0; usb_ok && USB_OK=1
 STAGE_MODE=stream; STAGE_DIR=""
-if mountpoint -q "$STAGE_USB_LADD-REMOVED" 2>/dev/null && dev_state_ok "$STAGE_USB_LADD-REMOVED" && mounted_rw "$STAGE_USB_LADD-REMOVED" \
-   && mkdir -p -m 0700 "$STAGE_USB" 2>/dev/null && write_probe "$STAGE_USB" && fits "$STAGE_USB" "$need"; then
-  STAGE_MODE=usb; STAGE_DIR="$STAGE_USB"
-elif mkdir -p -m 0700 "$STAGE_NVME" && fits "$STAGE_NVME" "$need"; then
+if mkdir -p -m 0700 "$STAGE_NVME" && fits "$STAGE_NVME" "$need"; then
   STAGE_MODE=nvme; STAGE_DIR="$STAGE_NVME"
+elif [[ "$USB_OVERFLOW" == 1 ]] && (( USB_OK )) && mkdir -p -m 0700 "$STAGE_USB" 2>/dev/null && fits "$STAGE_USB" "$need"; then
+  STAGE_MODE=usb; STAGE_DIR="$STAGE_USB"      # overflow only: deleted at the end of the run like the NVMe stage
 fi
 log "stage: ${STAGE_MODE}${STAGE_DIR:+ (${STAGE_DIR})}; estimated dispatch $(( EST_DISPATCH / 1048576 )) MiB, nextcloud $(( EST_NC / 1048576 )) MiB"
 if [[ -n "$STAGE_DIR" ]]; then
@@ -171,6 +184,13 @@ fi
 
 run="$(date -u +%Y%m%dT%H%M%SZ)"
 if [[ -n "$STAGE_DIR" ]]; then RUN_STAGE="${STAGE_DIR}/${run}"; mkdir -m 0700 "$RUN_STAGE"; fi
+OFFLINE=0          # set when an upload fails and the outbox holds the run's objects instead
+CARRY_RUN=0; CARRY_N=0
+if (( USB_OK )) && [[ -e "$CARRY_FLAG" ]]; then CARRY_RUN=1; fi
+if (( USB_OK )) && [[ -d "$CARRY" ]]; then   # second-channel copies are temporary too
+  find "$CARRY" -mindepth 1 -maxdepth 1 -type d -name '20*Z' -mtime +"$CARRY_KEEP_DAYS" -print0 2>/dev/null \
+    | while IFS= read -r -d '' d; do rm -rf "$d"; log "carry: removed $(basename "$d") (older than ${CARRY_KEEP_DAYS} days)"; done
+fi
 META_DIR="$(mktemp -d "${STATE}/meta.XXXX")"; chmod 700 "$META_DIR"
 trap 'cleanup; rm -rf "$META_DIR"' EXIT
 PARTIAL=0; OBJECTS="[]"
@@ -185,11 +205,12 @@ PY
 )"
 }
 
-remote_check() {   # name, meta-json: the remote object must have the recorded size (and sha1 when the backend gives one)
+remote_check() {   # name, meta-json [, run]: the remote object must have the recorded size (and sha1 when the backend gives one)
+  local rrun="${3:-$run}"
   python3 - "$2" <<PY
 import json, subprocess, sys
 meta = json.loads(sys.argv[1])
-out = subprocess.run(["podman", "unshare", "rclone", "--config", "${RCLONE_CONFIG}", "lsjson", "--hash", "${TARGET}/${run}/$1"],
+out = subprocess.run(["podman", "unshare", "rclone", "--config", "${RCLONE_CONFIG}", "lsjson", "--hash", "${TARGET}/${rrun}/$1"],
                      capture_output=True, text=True, stdin=subprocess.DEVNULL)
 if out.returncode != 0:
     print("remote listing failed"); sys.exit(1)
@@ -203,8 +224,8 @@ print("remote ok" + (" (size + sha1)" if h else " (size)"))
 PY
 }
 
-upload_file() {    # local file -> TARGET/run/ with the rate guard; one retry on a stall
-  local f="$1" attempt src grc guard_json rpid rcdir soft_k
+upload_file() {    # local file [, run] -> TARGET/run/ with the rate guard; one retry on a stall
+  local f="$1" urun="${2:-$run}" attempt src grc guard_json rpid rcdir soft_k
   for attempt in 1 2; do
     uplink_is_metered && { log "metered uplink is now the default route; not uploading"; return 3; }
     soft_k="$(python3 - "$BW_SOFT" <<'PY'
@@ -213,7 +234,7 @@ print(f"{int(float(sys.argv[1]) * 1000000 / 1024)}k")
 PY
 )"
     rcdir="$(mktemp -d "${STATE}/rc.XXXX")"; chmod 700 "$rcdir"
-    podman unshare rclone --config "$RCLONE_CONFIG" copy "$f" "${TARGET}/${run}/" --stats-one-line --stats 0 \
+    podman unshare rclone --config "$RCLONE_CONFIG" copy "$f" "${TARGET}/${urun}/" --stats-one-line --stats 0 \
       --bwlimit "$soft_k" --rc --rc-addr "unix://${rcdir}/rc.sock" --rc-no-auth \
       --transfers "$RCLONE_TRANSFERS" --checkers 2 --protondrive-replace-existing-draft </dev/null &
     rpid=$!
@@ -238,6 +259,58 @@ stream_object() {  # name, producer...: straight to the remote (small objects on
   return 0
 }
 
+to_outbox() {      # name, staged file, meta: hold the encrypted object on the stick until a later run delivers it
+  local name="$1" f="$2" meta="$3" d="${OUTBOX}/${run}" size
+  (( USB_OK )) || return 1
+  size="$(python3 "$TAP" --get "$meta" bytes)"
+  mkdir -p -m 0700 "$d" 2>/dev/null && fits "$OUTBOX" "$size" || { log "outbox: no room for ${name}"; return 1; }
+  cp "$f" "${d}/${name}.part" && python3 "$TAP" --same "$meta" "$(python3 "$TAP" --file "${d}/${name}.part")" \
+    || { rm -f "${d}/${name}.part"; log "outbox: copy of ${name} did not verify"; return 1; }
+  mv "${d}/${name}.part" "${d}/${name}"; printf '%s\n' "$meta" > "${d}/${name}.json"; rm -f "$f"
+  OFFLINE=1
+  log "outbox: ${name} held on the stick (encrypted) for the next run to upload"
+  ledger note "{\"mode\": \"direct\", \"run\": \"${run}\", \"held\": \"${name}\", \"where\": \"outbox\"}"
+}
+
+to_carry() {       # name, staged file, meta: the second-channel copy (only when CARRY-NEXT-RUN is on the stick)
+  local name="$1" f="$2" meta="$3" d="${CARRY}/${run}" size
+  (( CARRY_RUN )) || return 0
+  size="$(python3 "$TAP" --get "$meta" bytes)"
+  mkdir -p -m 0700 "$d" 2>/dev/null && fits "$CARRY" "$size" || { log "carry: no room for ${name}"; return 0; }
+  if cp "$f" "${d}/${name}" && python3 "$TAP" --same "$meta" "$(python3 "$TAP" --file "${d}/${name}")"; then
+    printf '%s\n' "$meta" > "${d}/${name}.json"; CARRY_N=$(( CARRY_N + 1 )); log "carry: ${name} copied (encrypted)"
+  else
+    rm -f "${d}/${name}"; log "carry: copy of ${name} did not verify; not kept"
+  fi
+}
+
+drain_outbox() {   # deliver what earlier runs left on the stick; newest OUTBOX_KEEP runs kept, older dropped
+  (( USB_OK )) && [[ -d "$OUTBOX" ]] || return 0
+  local runs=() r f name meta n
+  mapfile -t runs < <(find "$OUTBOX" -mindepth 1 -maxdepth 1 -type d -name '20*Z' -printf '%f\n' | sort)
+  (( ${#runs[@]} )) || return 0
+  n=$(( ${#runs[@]} - OUTBOX_KEEP ))
+  for r in "${runs[@]:0:$(( n > 0 ? n : 0 ))}"; do
+    rm -rf "${OUTBOX:?}/${r}"; log "outbox: dropped ${r} (more than ${OUTBOX_KEEP} runs waiting; newer runs supersede it)"
+    ledger note "{\"mode\": \"direct\", \"outbox_dropped\": \"${r}\"}"
+  done
+  for r in "${runs[@]:$(( n > 0 ? n : 0 ))}"; do
+    for f in "${OUTBOX}/${r}"/*.gpg; do
+      [[ -f "$f" && -f "${f}.json" ]] || continue
+      uplink_is_metered && { log "outbox: metered uplink; delivery waits"; return 0; }
+      name="$(basename "$f")"; meta="$(cat "${f}.json")"
+      if upload_file "$f" "$r" && remote_check "$name" "$meta" "$r"; then
+        rm -f "$f" "${f}.json"
+        ledger direct-object "{\"run\": \"${r}\", \"name\": \"${name}\", \"target\": \"${TARGET}\", \"staged\": \"outbox\", \"meta\": ${meta}}"
+        log "outbox: ${r}/${name} delivered and verified"
+      else
+        log "outbox: ${r}/${name} not delivered; kept for the next run"; PARTIAL=1; return 0
+      fi
+    done
+    rmdir "${OUTBOX}/${r}" 2>/dev/null && log "outbox: ${r} fully delivered; nothing left on the stick for it"
+  done
+}
+
 stage_object() {   # name, producer...: stage (bounded), re-read, upload, verify remote, delete
   local name="$1"; shift
   local out="${RUN_STAGE}/${name}" room meta check rc
@@ -253,8 +326,10 @@ stage_object() {   # name, producer...: stage (bounded), re-read, upload, verify
   check="$(python3 "$TAP" --file "$out")"
   python3 "$TAP" --same "$meta" "$check" \
     || { rm -f "$out"; log "re-read of staged ${name} does not match its write-time hash"; return 1; }
-  upload_file "$out" || { local u=$?; rm -f "$out"; return "$u"; }
+  if (( OFFLINE )); then to_outbox "$name" "$out" "$meta" && return 4; rm -f "$out"; return 3; fi
+  upload_file "$out" || { local u=$?; to_carry "$name" "$out" "$meta"; to_outbox "$name" "$out" "$meta" && return 4; rm -f "$out"; return "$u"; }
   remote_check "$name" "$meta" || { rm -f "$out"; log "remote check of ${name} failed"; return 1; }
+  to_carry "$name" "$out" "$meta"
   rm -f "$out"
   return 0
 }
@@ -268,10 +343,16 @@ do_object() {      # name, estimated bytes, producer...
       ledger note "{\"mode\": \"direct\", \"run\": \"${run}\", \"skipped\": \"${name}\", \"reason\": \"no stage; too large to stream\"}"
       PARTIAL=1; return 0
     fi
+    if (( OFFLINE )); then
+      log "object ${name} not backed up: uploads are off for this run and a streamed object cannot be held"; PARTIAL=1; return 0
+    fi
     stream_object "$name" "$@" || rc=$?
     if (( rc == 0 )); then remote_check "$name" "$(cat "${META_DIR}/${name}.json")" || rc=1; fi
   else
     stage_object "$name" "$@" || rc=$?
+  fi
+  if (( rc == 4 )); then
+    PARTIAL=1; return 0              # held in the outbox: encrypted, verified, delivered by a later run
   fi
   if (( rc != 0 )); then
     log "object ${name} not backed up (rc ${rc})"
@@ -313,6 +394,7 @@ tar_volumes() {
 }
 
 # ---- the run ---------------------------------------------------------------------------------------------
+drain_outbox
 log "run ${run}: dispatch (LADD data excluded), nextcloud, state, volumes -> ${TARGET}/${run}/"
 STOP=0
 for spec in "dispatch.pgdump.zst.gpg:${EST_DISPATCH}:dump_dispatch" "nextcloud.pgdump.zst.gpg:${EST_NC}:dump_nextcloud" \
@@ -321,6 +403,17 @@ for spec in "dispatch.pgdump.zst.gpg:${EST_DISPATCH}:dump_dispatch" "nextcloud.p
   if (( STOP )); then ledger note "{\"mode\": \"direct\", \"run\": \"${run}\", \"failed\": \"${name}\", \"rc\": 3}"; PARTIAL=1; continue; fi
   do_object "$name" "$estb" "$fn" || STOP=1   # rc 3: the uplink turned metered -- no further uploads this run
 done
+
+if (( CARRY_RUN )); then
+  if (( CARRY_N == 4 )); then
+    printf '%s\n' "$OBJECTS" > "${CARRY}/${run}/OBJECTS.json" 2>/dev/null || true
+    rm -f "$CARRY_FLAG"
+    log "carry: all 4 objects on the stick in ${CARRY}/${run} (encrypted; removed after ${CARRY_KEEP_DAYS} days); CARRY-NEXT-RUN cleared"
+    ledger note "{\"mode\": \"direct\", \"run\": \"${run}\", \"carry\": 4}"
+  else
+    log "carry: only ${CARRY_N} of 4 objects copied; CARRY-NEXT-RUN left in place for the next run"
+  fi
+fi
 
 # CUI "#" stamp: LADD stays on the box; record its row count and the import-ledger head
 count_sql=$(printf "SELECT json_build_object(%s)" "$(printf "'%s', (SELECT count(*) FROM %s)," $(for t in "${LADD_TABLES[@]}"; do echo "$t $t"; done) | sed 's/,$//')")
