@@ -118,3 +118,11 @@ def test_nothing_identifying_is_stored(la):
         la.record(1, "master_after", sets["master_after"], conn=c)
         rows = [r["h"] for r in c.execute("SELECT h FROM faa_ladd_lookaside")]
     assert rows and all(len(x) == 64 and A not in x and A[1:] not in x for x in rows)
+
+
+def test_every_ledger_kind_the_script_stamps_is_a_real_kind():
+    """2026-12-02: the restore test stubbed import_ledger.stamp, so 'ladd-restore' was never checked against
+    import_ledger.KINDS and the live restore stopped at its ledger entry. Read the kinds from the script itself."""
+    import re
+    kinds = set(re.findall(r'import_ledger\.stamp\(\s*"([a-z-]+)"', SCRIPT.read_text()))
+    assert kinds and kinds <= set(import_ledger.KINDS), kinds - set(import_ledger.KINDS)
