@@ -19,6 +19,7 @@ FAMILIES = {
     r'f"oooi_\{current_phase\}"': ["oooi_out", "oooi_off", "oooi_on", "oooi_in"],
     r'f"\{source\}_tail_change"': ["tdes_tail_change", "fdps_tail_change", "tbfm_tail_change", "tfms_tail_change"],
     r'f"\{source\}_tail_change_rejected"': ["tdes_tail_change_rejected", "fdps_tail_change_rejected"],
+    r'f"fdps_\{phase\}"': ["fdps_off", "fdps_on"],   # 2026-11-27: FDPS actual OFF/ON merge records
     r'f"acars_\{msg_type\.lower\(\)\}"': ["acars_out", "acars_off", "acars_on", "acars_in", "acars_free_text"],
     r'"inbound_" \+ a\.status': ["inbound_late_beyond_turn", "inbound_diverted", "inbound_cancelled",
                                  "inbound_on_time", "inbound_at_origin"],

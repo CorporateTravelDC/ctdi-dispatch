@@ -100,6 +100,9 @@ KINDS: dict[tuple[str, str], Rule] = {
     ("aviation", "tdes_departure"): _M(),
     ("aviation", "tfms_departure"): _M(downgrade_if=("estimated",)),
     ("aviation", "tfms_arrival"): _M(downgrade_if=("estimated",)),
+    # 2026-11-27: FDPS actual OFF/ON (DH, HV, NU, IH merge records), only after the OOOI authority gate accepts them
+    ("aviation", "fdps_off"): _M(),
+    ("aviation", "fdps_on"): _M(),
     ("aviation", "acars_out"): _M(),
     ("aviation", "acars_off"): _M(),
     ("aviation", "acars_on"): _M(),
@@ -161,6 +164,11 @@ KINDS: dict[tuple[str, str], Rule] = {
     ("aviation", "tfms_reroute"): _SG(),
     ("aviation", "tfms_amendment"): _SG(),
     ("aviation", "tfms_flight_route"): _SG(),
+    # 2026-11-27 (SWIM parser spec): flightPlanInformation fires only when the filed SID/STAR/transitions or
+    # arrival fix change for the leg; the ETA goes to flight_ooooi_times, not to a push.
+    ("aviation", "tfms_flight_plan_info"): _S(identity=("gufi", "sid_name", "dp_transition_fix", "star_name",
+                                                        "star_transition_fix", "arrival_fix"),
+                                              note="filed route change; diversions page via tfms_flight_route"),
     ("aviation", "tfms_flight_create"): _SG(),
     ("aviation", "tfms_flight_schedule_activate"): _SG(),
     ("aviation", "tfms_oceanic_report"): _SG(),

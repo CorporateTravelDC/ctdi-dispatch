@@ -886,6 +886,12 @@ def _handle_tfdm_message(payload: bytes, headers: dict | None = None) -> bool:
 # here; an amended or re-filed plan whose FH we missed never became a row. Every other parsed type is
 # counted by the census (ingest/census.py), so nothing is dropped silently.
 _FDPS_WRITE_SOURCES = frozenset({"FH", "AH", "HU", "TH", "CL", "HP", "OH"})
+# 2026-11-27 (docs/SWIM_PARSER_SPEC.md FDPS section): the rest of the record codes now have a handling
+# mode (fdps_parser.FDPS_HANDLING): full-plan-if-newer, field merge, watched-only merge, heartbeat, or
+# handled-no-write. The census counts a code as handled once it has a mode other than 'unwritten'.
+# These had no real samples when their mapping was written, so the census keeps sampling them
+# (capped per type per day) until the operator confirms the structure.
+FDPS_SAMPLE_SOURCES = frozenset({"AH", "HU", "HX", "HZ", "LH", "HF", "RH", "BA"})
 
 
 def _census_wrap(feed: str, fn):
@@ -915,7 +921,8 @@ def _handle_fdps_message(payload: bytes, headers: dict | None = None) -> bool:
     # filter, Marine One check, or watchlist check ran. See
     # parse_fdps_messages' docstring for the full evidence trail.
     from ingest.parsers.fdps_parser import (
-        parse_fdps_messages, write_flight_event,
+        parse_fdps_messages, write_flight_event, write_flight_event_merge,
+        write_flight_event_if_newer, fdps_handling,
         check_marine_one, check_fdps_watchlist,
     )
     # headers (JMS destination, spec 11.0) are received for the ERAM host-status decoder (step 4); unused today.
@@ -924,13 +931,21 @@ def _handle_fdps_message(payload: bytes, headers: dict | None = None) -> bool:
     for parsed in parse_fdps_messages(payload):
         n_parsed += 1
         source = parsed.get("source", "")
-        written = source in _FDPS_WRITE_SOURCES
-        _census.record("fdps", source, written)
-        if source in ("AH", "HU"):
-            _census.sample("fdps", source, payload)   # new mapping: keep real examples for review
-        if written:
+        mode = "full" if source in _FDPS_WRITE_SOURCES else fdps_handling(source)
+        _census.record("fdps", source, mode != "unwritten")
+        if source in FDPS_SAMPLE_SOURCES:
+            _census.sample("fdps", source, payload)   # mapping not yet confirmed on real traffic
+        if mode == "full":
             if write_flight_event(parsed):
                 accepted = True
+        elif mode == "full_if_newer":
+            if write_flight_event_if_newer(parsed):
+                accepted = True
+        elif mode in ("merge", "heartbeat"):
+            if write_flight_event_merge(parsed):
+                accepted = True
+        # merge_watched: check_fdps_watchlist merges it for a watched flight only.
+        # no_write / unwritten: counted above, nothing stored.
         check_marine_one(parsed)
         check_fdps_watchlist(parsed)
     if not n_parsed:
@@ -1039,7 +1054,9 @@ def _handle_itws_message(payload: bytes) -> bool:
     if alerts:
         n = write_itws_alerts(alerts)
         check_itws_alerts(alerts)
-        log.info("itws: processed %d alert(s)", len(alerts))
+        # 2026-11-27: debug, not info. One line per message (~1,100/h) reached the journal at error priority
+        # through stderr and dominated journal_errors_60m without being an error.
+        log.debug("itws: processed %d alert(s)", len(alerts))
         return n > 0
     return False
 

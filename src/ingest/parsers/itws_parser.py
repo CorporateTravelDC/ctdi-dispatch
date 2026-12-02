@@ -188,12 +188,12 @@ def _maybe_capture_product_sample(xml_bytes: bytes, product_name: str) -> None:
     global _product_sample_count
     if product_name in _seen_product_names or _product_sample_count >= _PRODUCT_SAMPLE_TOTAL_MAX:
         return
+    # 2026-11-27 (SWIM_PARSER_SPEC step 0, item 4): 0700 directory, 0600 file, census redaction.
     try:
-        os.makedirs(_PRODUCT_SAMPLE_DIR, exist_ok=True)
         safe_name = "".join(c if c.isalnum() else "_" for c in product_name)[:60]
-        path = f"{_PRODUCT_SAMPLE_DIR}/{safe_name}.xml"
-        with open(path, "wb") as f:
-            f.write(xml_bytes)
+        path = _census.write_private_capture(_PRODUCT_SAMPLE_DIR, f"{safe_name}.xml", xml_bytes)
+        if path is None:
+            return
         _seen_product_names.add(product_name)
         _product_sample_count += 1
         log.info("itws: wrote first-seen sample for product %r -> %s", product_name, path)
@@ -422,6 +422,202 @@ def _handle_tornado_alert(body: ET.Element) -> tuple[int, str] | None:
 # Exact product_msg_name -> (body_container_tag, handler). body_container_tag
 # is informational only (handlers find their own container); kept for
 # readability of what's implemented vs stubbed.
+# ── Recorded products, 2026-11-27 (docs/SWIM_PARSER_SPEC.md, "ITWS") ────────
+# Forecast Accuracy, Configured Alerts, Precipitation 5nm and Wind Profile were in
+# _KNOWN_UNHANDLED_PRODUCTS and dropped on every arrival (census, 7 days to 11-26: 5,841 / 23,318 / 8,448 /
+# 5,877 DC-airport messages). Structure confirmed against the census's redacted samples of 11-25..11-27.
+# Each one keeps a current-state summary row in itws_alerts like the other products (severity 0 or 3 here:
+# none of them pushes on its own; the ATIS and alert products stay the push path) AND writes its own table:
+#   Forecast Accuracy  -> itws_forecast_accuracy, one row per (airport, generation time), insert-once
+#   Configured Alerts  -> itws_runway_alerts, latest state per (airport, alert region), write on change
+#   Precipitation 5nm  -> itws_wx_hourly, hourly maxima per airport; the grid is decoded in memory and
+#                         NEVER stored (only its level histogram)
+#   Wind Profile       -> itws_wind_profiles, latest profile per (airport, location), write on change
+# All times are the product's own epoch fields as UTC ISO; repeat checks key on the generation time and the
+# alert region, never on arrival time (glossary logic rules).
+
+def _epoch_iso(text: str | None) -> str | None:
+    """ITWS *_seconds fields are Unix epoch seconds (unit="epoch_time"); returned as UTC ISO-8601."""
+    try:
+        return datetime.fromtimestamp(int(float(text)), timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    except (TypeError, ValueError, OverflowError, OSError):
+        return None
+
+
+def _num(elem: ET.Element | None, tag: str) -> float | None:
+    t = _child_text(elem, tag)
+    try:
+        return float(t) if t is not None else None
+    except ValueError:
+        return None
+
+
+def _int(elem: ET.Element | None, tag: str) -> int | None:
+    v = _num(elem, tag)
+    return int(v) if v is not None else None
+
+
+def _generation_time(root: ET.Element) -> str | None:
+    return _epoch_iso(_child_text(_find30(root, "product_header"), "product_header_generation_time_seconds"))
+
+
+_FCA_FIELDS = ("fca_sa30", "fca_sa60", "fca_sr30", "fca_sr60", "fca_wa30", "fca_wa60", "fca_wr30", "fca_wr60")
+
+
+def _record_forecast_accuracy(root: ET.Element, airport: str):
+    """forecast_accuracy > fca_{sa,sr,wa,wr}{30,60}: the eight 30/60-minute forecast scores per generation."""
+    fca = _find30(root, "forecast_accuracy")
+    gen = _generation_time(root)
+    if fca is None or gen is None:
+        return None
+    scores = {f[4:]: _num(fca, f) for f in _FCA_FIELDS}
+    row = {"airport": airport, "generation_time": gen, **scores}
+    shown = " ".join(f"{k}={v:g}" for k, v in scores.items() if v is not None)
+    return 0, f"Forecast accuracy: {shown or 'no scores'}", {"forecast_accuracy": [row]}
+
+
+def _record_configured_alerts(root: ET.Element, airport: str):
+    """configured_alert: airport wind, radar/LLWAS impairment, and per runway region a ca_rwy_alert (type,
+    value, first/last location, LLWAS wind). ca_ra_type is empty when the region has no alert (every quiet
+    sample); the alert codes themselves have not been seen live yet, so they are stored as sent."""
+    ca = _find30(root, "configured_alert")
+    if ca is None:
+        return None
+    common = {
+        "airport": airport,
+        "rwy_config": _child_text(ca, "ca_rwy_name"),
+        "alert_time": _epoch_iso(_child_text(ca, "ca_seconds")),
+        "valid_until": _epoch_iso(_child_text(ca, "ca_rwy_valid_seconds")),
+        "radar_impaired": _int(ca, "ca_radar_impaired"),
+        "llwas_impaired": _int(ca, "ca_llwas_impaired"),
+        "wind_dir": _num(ca, "ca_aw_wind_dir"),
+        "wind_kt": _num(ca, "ca_aw_wind_speed"),
+        "gust_kt": _num(ca, "ca_aw_gust_speed"),
+    }
+    rows, active = [], []
+    for ra in ca.findall("ca_rwy_alert"):
+        region = _child_text(ra, "ca_ra_region_id")
+        if not region:
+            continue
+        a_type = _child_text(ra, "ca_ra_type")
+        rows.append({**common, "region_id": region, "alert_type": a_type,
+                     "value_kt": _num(ra, "ca_ra_value"),
+                     "first_loc": _child_text(ra, "ca_ra_first_loc"), "last_loc": _child_text(ra, "ca_ra_last_loc"),
+                     "llwas_dir": _num(ra, "ca_ra_llwas_wind_dir"), "llwas_kt": _num(ra, "ca_ra_llwas_wind_speed")})
+        if a_type:
+            active.append(f"{region} {a_type}")
+    flags = [n for n, k in (("radar impaired", "radar_impaired"), ("LLWAS impaired", "llwas_impaired")) if common[k]]
+    suffix = f" ({', '.join(flags)})" if flags else ""
+    if active:
+        return 3, f"{len(active)} runway alert(s): {', '.join(active)}{suffix}", {"runway_alerts": rows}
+    return 0, f"No runway alerts in {len(rows)} region(s){suffix}", {"runway_alerts": rows}
+
+
+_NEAR_FIELD_M = 2.5 * 1852.0          # the inner half of the 5 nm product grid
+
+
+def _decode_rle_counts(encoded: str, nrows: int, ncols: int, dx: float, dy: float) -> dict | None:
+    """prcp_grid_compressed with prcp_grid_compression_encoding_scheme "Simple Run-Length Encoding":
+    space-separated "level,count" pairs that must cover exactly nrows x ncols cells (checked; a mismatch
+    returns None). Cells are counted in row-major order to find the near field around the grid centre.
+    Returns level -> cell count for the whole grid and for the near field. Nothing else is kept."""
+    whole: dict[int, int] = {}
+    near: dict[int, int] = {}
+    cx, cy = (ncols - 1) / 2.0, (nrows - 1) / 2.0
+    idx, total = 0, nrows * ncols
+    for tok in encoded.split():
+        try:
+            lv_s, n_s = tok.split(",")
+            lv, n = int(lv_s), int(n_s)
+        except ValueError:
+            return None
+        if n < 0 or idx + n > total:
+            return None
+        whole[lv] = whole.get(lv, 0) + n
+        for k in range(idx, idx + n):
+            r, c = divmod(k, ncols)
+            if ((c - cx) * dx) ** 2 + ((r - cy) * dy) ** 2 <= _NEAR_FIELD_M ** 2:
+                near[lv] = near.get(lv, 0) + 1
+        idx += n
+    return {"whole": whole, "near": near} if idx == total else None
+
+
+def _record_precipitation(root: ET.Element, airport: str):
+    """precip > prcp_nws_levels > prcp_grid_compressed: decoded in memory to NWS-level counts (1-6); the
+    bad-value and no-coverage codes the product declares are counted separately, never as precipitation.
+    Every packet of a 2-packet message carries the full 75x75 grid (census samples, 11-25..11-27), so each
+    packet decodes on its own; the hourly writer keys on the generation time, so a repeat counts once."""
+    p = _find30(root, "precip")
+    lv = _find30(p, "prcp_nws_levels")
+    gen = _generation_time(root)
+    if p is None or lv is None or gen is None:
+        return None
+    scheme = _child_text(lv, "prcp_grid_compression_encoding_scheme") or ""
+    nrows, ncols = _int(p, "prcp_nrows"), _int(p, "prcp_ncols")
+    dx, dy = _num(p, "prcp_dx"), _num(p, "prcp_dy")
+    nlevels = _int(p, "prcp_nlevels") or 1
+    if scheme.lower() != "simple run-length encoding" or not nrows or not ncols or not dx or not dy or nlevels != 1:
+        log.debug("itws: precipitation grid not decoded (scheme=%r rows=%s cols=%s levels=%s)",
+                  scheme, nrows, ncols, nlevels)
+        return 0, "Precipitation grid in an unsupported encoding (not decoded)", {}
+    counts = _decode_rle_counts(_child_text(lv, "prcp_grid_compressed") or "", nrows, ncols, dx, dy)
+    if counts is None:
+        log.debug("itws: precipitation grid does not cover %dx%d cells; skipped", nrows, ncols)
+        return 0, "Precipitation grid malformed (not decoded)", {}
+    bad, nocov = _int(p, "prcp_bad_value"), _int(p, "prcp_no_coverage")
+
+    def wx(d: dict[int, int]) -> dict[int, int]:
+        return {k: v for k, v in d.items() if 1 <= k <= 6 and k not in (bad, nocov)}
+
+    w, n = wx(counts["whole"]), wx(counts["near"])
+    max_level = max(w, default=0)
+    near_max = max(n, default=0)
+    heavy = sum(v for k, v in w.items() if k >= 3)
+    unusable = sum(v for k, v in counts["whole"].items() if k in (bad, nocov))
+    row = {"airport": airport, "generation_time": gen, "max_level": max_level, "near_max_level": near_max,
+           "heavy_cells": heavy, "unusable_cells": unusable, "cells": nrows * ncols}
+    sev = 3 if near_max >= 5 else 0
+    hist = " ".join(f"L{k}={w[k]}" for k in sorted(w)) or "none"
+    return sev, (f"Precipitation within 5 nm: max NWS level {max_level} (within 2.5 nm: {near_max}); "
+                 f"cells {hist}; {unusable} without usable data"), {"wx_hourly": [row]}
+
+
+def _record_wind_profile(root: ET.Element, airport: str):
+    """wind_profile > tw_profile* (twpro_loc_name, grid row/col) > tw_profile_line* (twln_altitude ft,
+    twln_direction deg, twln_speed kt, twln_quality). Latest profile per location, written on change."""
+    wp = _find30(root, "wind_profile")
+    gen = _generation_time(root)
+    if wp is None or gen is None:
+        return None
+    rows, strongest = [], None
+    for prof in wp.findall("tw_profile"):
+        loc = _child_text(prof, "twpro_loc_name")
+        if not loc:
+            continue
+        lines = []
+        for ln in prof.findall("tw_profile_line"):
+            alt, spd = _num(ln, "twln_altitude"), _num(ln, "twln_speed")
+            lines.append({"alt_ft": alt, "dir_deg": _num(ln, "twln_direction"), "kt": spd,
+                          "quality": _child_text(ln, "twln_quality")})
+            if spd is not None and (strongest is None or spd > strongest[0]):
+                strongest = (spd, alt, loc)
+        rows.append({"airport": airport, "location": loc, "generation_time": gen,
+                     "grid_row": _int(prof, "twpro_sd_row"), "grid_col": _int(prof, "twpro_sd_col"),
+                     "levels_json": json.dumps(lines, sort_keys=True)})
+    if not rows:
+        return None
+    top = f"; strongest {strongest[0]:g} kt at {strongest[1]:g} ft ({strongest[2]})" if strongest and strongest[1] is not None else ""
+    return 0, f"Wind profiles at {len(rows)} location(s){top}", {"wind_profiles": rows}
+
+
+_RECORDING_HANDLERS: dict[str, callable] = {
+    "Forecast Accuracy Product": _record_forecast_accuracy,
+    "Configured Alerts Product": _record_configured_alerts,
+    "Precipitation 5nm Product": _record_precipitation,
+    "Wind Profile Product": _record_wind_profile,
+}
+
+
 _PRODUCT_HANDLERS: dict[str, callable] = {
     "Microburst ATIS Product": _handle_microburst_atis,
     "Wind Shear ATIS Product": _handle_wind_shear_atis,
@@ -458,13 +654,14 @@ _PRODUCT_HANDLERS: dict[str, callable] = {
 # Tornado Alert Product and Hazard Text 5nm Product moved OUT of this set
 # 2026-07-21 -- both turned out to be simple confirmed-real payloads, now
 # in _PRODUCT_HANDLERS (see _handle_tornado_alert, _handle_hazard_text).
+# 2026-11-27: Precipitation 5nm, Forecast Accuracy, Wind Profile and Configured Alerts moved OUT of this
+# set into _RECORDING_HANDLERS (see "Recorded products" above).
 _KNOWN_UNHANDLED_PRODUCTS = frozenset({
     "Precipitation TRACON Product", "Precipitation Long Range Product",
-    "Precipitation 5nm Product", "AP Indicated Precipitation Product",
+    "AP Indicated Precipitation Product",
     "Forecast Image Product", "Forecast Contour Product",
-    "Forecast Accuracy Product", "Gust Front TRACON Map Product",
-    "Wind Profile Product", "Tornado Detections Product",
-    "Configured Alerts Product",
+    "Gust Front TRACON Map Product",
+    "Tornado Detections Product",
     # "Terminal Weather Text Normal Product" moved OUT of this set
     # 2026-08-30 -- real captures landed for both the Normal and Special
     # text variants (tiny DC-local free-text payloads, nothing like the
@@ -578,18 +775,27 @@ def parse_itws_message(xml_bytes: bytes) -> list[dict]:
         return []
 
     handler = _PRODUCT_HANDLERS.get(product_name)
-    _census.record("itws", product_name, handler is not None,
-                   sample=xml_bytes if handler is None else None)
-    if handler is None:
+    recorder = _RECORDING_HANDLERS.get(product_name)
+    handled = handler is not None or recorder is not None
+    _census.record("itws", product_name, handled,
+                   sample=xml_bytes if not handled else None)
+    if not handled:
         if product_name not in _KNOWN_UNHANDLED_PRODUCTS:
             log.info("itws: unrecognized product_msg_name %r at %s", product_name, airport)
         _maybe_capture_product_sample(xml_bytes, product_name)
         return []
 
-    result = handler(root)
-    if result is None:
-        return []
-    severity, detail = result
+    records: dict = {}
+    if recorder is not None:
+        result = recorder(root, airport)
+        if result is None:
+            return []
+        severity, detail, records = result
+    else:
+        result = handler(root)
+        if result is None:
+            return []
+        severity, detail = result
 
     now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     payload = {
@@ -601,7 +807,10 @@ def parse_itws_message(xml_bytes: bytes) -> list[dict]:
         "expires_time": None,
         "source": "swim_itws",
     }
-    return [{**payload, "raw_json": json.dumps(payload)}]
+    out = {**payload, "raw_json": json.dumps(payload)}
+    if records:
+        out["records"] = records          # product tables; not part of raw_json or the itws_alerts row
+    return [out]
 
 
 def _parse_itws_message_legacy_guess(xml_bytes: bytes) -> list[dict]:
@@ -711,7 +920,29 @@ def write_itws_alerts(alerts: list[dict]) -> int:
         except Exception as e:
             log.error("itws: db write error for %s/%s: %s",
                       a.get("airport"), a.get("product_type"), e)
+        if a.get("records"):
+            _write_product_records(a["records"])
     return written
+
+
+_RECORD_WRITERS = {
+    "forecast_accuracy": "add_itws_forecast_accuracy",
+    "runway_alerts": "upsert_itws_runway_alerts",
+    "wx_hourly": "add_itws_wx_hourly",
+    "wind_profiles": "upsert_itws_wind_profiles",
+}
+
+
+def _write_product_records(records: dict) -> None:
+    """2026-11-27: the recorded products' own tables (see "Recorded products"). One call per table per
+    message; a failure is logged and never blocks the itws_alerts row."""
+    for kind, rows in records.items():
+        if not rows:
+            continue
+        try:
+            getattr(db, _RECORD_WRITERS[kind])(rows)
+        except Exception as e:
+            log.error("itws: db write error for %s (%d row(s)): %s", kind, len(rows), e)
 
 
 # 2026-07-28: ITWS re-broadcasts its current product state on essentially
