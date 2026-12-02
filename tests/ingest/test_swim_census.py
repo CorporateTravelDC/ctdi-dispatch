@@ -124,24 +124,47 @@ def test_fdps_handler_writes_ah_and_hu(monkeypatch):
     written = []
     monkeypatch.setattr(fp, "parse_fdps_messages",
                         lambda payload: [{"source": s} for s in ("FH", "AH", "HU", "HZ", "RH")])
+    merged = []
     monkeypatch.setattr(fp, "write_flight_event", lambda parsed: written.append(parsed["source"]) or True)
+    monkeypatch.setattr(fp, "write_flight_event_merge", lambda parsed: merged.append(parsed["source"]) or True)
     monkeypatch.setattr(fp, "check_marine_one", lambda parsed: None)
     monkeypatch.setattr(fp, "check_fdps_watchlist", lambda parsed: None)
     assert swim_client._handle_fdps_message(b"<x/>") is True
     assert written == ["FH", "AH", "HU"]
+    # 2026-11-27: HZ (heartbeat) and RH (status merge) now have a handling mode, so they are handled.
+    assert merged == ["HZ", "RH"]
     db = _FakeDB()
     census.flush(db=db)
     got = {(r[2], r[3]) for r in db.rows}
-    assert ("HZ", 0) in got and ("AH", 1) in got and ("FH", 1) in got
+    assert ("HZ", 1) in got and ("AH", 1) in got and ("FH", 1) in got and ("RH", 1) in got
+
+
+def test_fdps_unwritten_codes_stay_unhandled_in_the_census(monkeypatch):
+    # LH/HF have no confirmed structure yet: counted as NOT handled, nothing written.
+    from ingest import swim_client
+    import ingest.parsers.fdps_parser as fp
+    calls = []
+    monkeypatch.setattr(fp, "parse_fdps_messages", lambda payload: [{"source": "LH"}, {"source": "NL"}])
+    for name in ("write_flight_event", "write_flight_event_merge", "write_flight_event_if_newer"):
+        monkeypatch.setattr(fp, name, lambda parsed, n=name: calls.append(n) or True)
+    monkeypatch.setattr(fp, "check_marine_one", lambda parsed: None)
+    monkeypatch.setattr(fp, "check_fdps_watchlist", lambda parsed: None)
+    assert swim_client._handle_fdps_message(b"<x/>") is False
+    assert calls == []
+    db = _FakeDB()
+    census.flush(db=db)
+    got = {(r[2], r[3]) for r in db.rows}
+    assert ("LH", 0) in got and ("NL", 1) in got
 
 
 def test_unknown_fdps_source_is_counted_not_silent():
     import xml.etree.ElementTree as ET
     import ingest.parsers.fdps_parser as fp
-    assert fp._parse_fixm30_flight_element(ET.fromstring('<flight source="NP" centre="ZNY"/>'), "") is None
+    # 2026-11-27: NP is a known code now; QZ stands in for any code FDPS adds later.
+    assert fp._parse_fixm30_flight_element(ET.fromstring('<flight source="QZ" centre="ZNY"/>'), "") is None
     db = _FakeDB()
     census.flush(db=db)
-    assert any(r[1] == "fdps" and r[2] == "NP" and r[3] == 0 for r in db.rows)
+    assert any(r[1] == "fdps" and r[2] == "QZ" and r[3] == 0 for r in db.rows)
 
 
 def test_bytearray_payload_is_stored_as_xml_not_its_repr():
@@ -200,3 +223,86 @@ def test_destination_numbers_fold_and_keys_are_capped(monkeypatch):
 
 def test_destination_census_never_raises():
     census.record_destination("tbfm", object(), "not-a-number", now=HOUR)   # garbage in: logged, not raised
+
+
+# --- 2026-11-27, docs/SWIM_PARSER_SPEC.md step 0 (hygiene) -----------------------------------------------------
+
+_TFMS = ('<fltdMessage msgType="trackInformation"><qualifiedAircraftId><aircraftId>QZZ901</aircraftId>'
+         '<computerId><facilityIdentifier>KZXX</facilityIdentifier><idNumber>Q7Z</idNumber></computerId>'
+         '<igtd>2026-11-27T10:00:00Z</igtd><departurePoint><airport>KQQQ</airport></departurePoint>'
+         '</qualifiedAircraftId><nxcm:gufi codeSpace="urn:test">QGUFI-0001</nxcm:gufi><keep>1</keep></fltdMessage>')
+_FDPS = ('<fx:flight gufi="QGUFI-0002"><fx:gufi codeSpace="urn:uuid">QGUFI-0003</fx:gufi>'
+         '<aircraftIdentification>QQQ456</aircraftIdentification><centre>ZQQ</centre></fx:flight>')
+
+
+def test_redact_covers_tfms_aircraftid_computerid_igtd_and_gufi():
+    out = census.redact(_TFMS)
+    for secret in ("QZZ901", "Q7Z", "2026-11-27T10:00:00Z", "QGUFI-0001"):
+        assert secret not in out
+    assert "<facilityIdentifier>KZXX</facilityIdentifier>" in out and "<airport>KQQQ</airport>" in out
+    assert '<nxcm:gufi codeSpace="urn:test">REDACTED</nxcm:gufi>' in out and "<keep>1</keep>" in out
+
+
+def test_redact_covers_fdps_gufi_attribute_and_element():
+    out = census.redact(_FDPS)
+    assert "QGUFI-0002" not in out and "QGUFI-0003" not in out and "QQQ456" not in out
+    assert 'gufi="REDACTED"' in out and "<centre>ZQQ</centre>" in out
+
+
+def test_redact_keeps_longer_names_that_share_a_prefix():
+    # aircraftId must not eat aircraftIdentification's tag, nor touch an unrelated attribute
+    out = census.redact('<a aircraftIdentification="QQ1" aircraftIdType="ICAO"/><aircraftIdentification>QQ2</aircraftIdentification>')
+    assert 'aircraftIdType="ICAO"' in out and "QQ1" not in out and "QQ2" not in out
+
+
+def test_large_rapt_samples_are_kept_whole_but_rationed():
+    body = "<x>" + ("a" * (200 * 1024)) + "</x>"
+    xml = f'<fiMessage msgType="RAPT">{body}</fiMessage>'
+    for i in range(5):
+        census.record("tfms", "fi/RAPT", False, sample=xml, now=HOUR + i)
+    d = os.path.join(census.SAMPLE_DIR, "tfms", "2026-11-19")
+    files = sorted(os.listdir(d))
+    assert len(files) == census.LARGE_SAMPLES_PER_TYPE_PER_DAY
+    text = open(os.path.join(d, files[0])).read()
+    assert text == xml and "truncated" not in text
+
+
+def test_a_cut_sample_says_so():
+    xml = "<y>" + ("b" * (census.SAMPLE_MAX_BYTES + 10)) + "</y>"
+    census.record("tfms", "fi/OTHER", False, sample=xml, now=HOUR)
+    d = os.path.join(census.SAMPLE_DIR, "tfms", "2026-11-19")
+    text = open(os.path.join(d, os.listdir(d)[0])).read()
+    assert f"truncated at {census.SAMPLE_MAX_BYTES} of {len(xml)} characters" in text
+
+
+def test_private_capture_is_0700_0600_redacted_and_tightens_an_old_dir(tmp_path):
+    d = tmp_path / "tfms_debug_unknown_msgtype"
+    d.mkdir(mode=0o755); os.chmod(d, 0o755)
+    path = census.write_private_capture(str(d), "fltd/../x 1.xml", _TFMS.encode())
+    assert path is not None and os.path.dirname(path) == str(d)
+    assert oct(os.stat(d).st_mode & 0o777) == "0o700"
+    assert oct(os.stat(path).st_mode & 0o777) == "0o600"
+    assert "QZZ901" not in open(path).read()
+
+
+def test_private_capture_never_raises(tmp_path):
+    f = tmp_path / "afile"; f.write_text("x")
+    assert census.write_private_capture(str(f / "sub"), "a.xml", b"<a/>") is None
+
+
+def test_tfms_and_itws_debug_writers_go_through_the_private_capture(tmp_path, monkeypatch):
+    from ingest.parsers import itws_parser, tfms_parser
+    monkeypatch.setattr(tfms_parser, "_UNKNOWN_MSGTYPE_DIR", str(tmp_path / "t"))
+    monkeypatch.setattr(tfms_parser, "_unknown_msgtype_count", 0)
+    tfms_parser._capture_unknown_msgtype_sample(_TFMS.encode(), "FADT")
+    monkeypatch.setattr(itws_parser, "_PRODUCT_SAMPLE_DIR", str(tmp_path / "i"))
+    monkeypatch.setattr(itws_parser, "_seen_product_names", set())
+    monkeypatch.setattr(itws_parser, "_product_sample_count", 0)
+    itws_parser._maybe_capture_product_sample(_FDPS.encode(), "Configured Alerts")
+    for sub in ("t", "i"):
+        dd = tmp_path / sub
+        assert oct(os.stat(dd).st_mode & 0o777) == "0o700"
+        (f,) = list(dd.iterdir())
+        assert oct(os.stat(f).st_mode & 0o777) == "0o600"
+        body = f.read_text()
+        assert "QZZ901" not in body and "QGUFI-0002" not in body and "QQQ456" not in body

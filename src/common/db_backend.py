@@ -145,6 +145,12 @@ PG_TABLES: frozenset[str] = frozenset({
     "fdps_route_versions", "feed_data_usage", "feed_state", "flight_events",
     "flight_ooooi_times", "hot_alerts", "international_aviation_feed",
     "itws_alerts", "local_aircraft", "local_airspace_alerts",
+    # 2026-11-27: ITWS recorded products (pg_schema/0090_itws_products)
+    "itws_forecast_accuracy", "itws_runway_alerts", "itws_wx_hourly", "itws_wind_profiles",
+    # 2026-11-27: TFMS de-icing and RAPT (pg_schema/0091)
+    "tfms_deicing_status", "tfms_rapt_route_status",
+    # 2026-11-27: FDPS holds (pg_schema/0092)
+    "fdps_holds",
     "metar_history", "metar_snapshot", "nas_programs", "notams",
     "nws_alerts", "nws_forecast", "ops_plan",
     "opensky_aircraft_registry", "opensky_registry_meta",

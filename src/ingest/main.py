@@ -164,6 +164,8 @@ async def main() -> None:
         # distinct route versions + genuine-reroute classification, written
         # inline by fdps_parser). Same fresh-DB reasoning as above.
         db_swim.init_db_swim_v46()
+        # 2026-11-27: FDPS field-merge columns + fdps_holds (docs/SWIM_PARSER_SPEC.md).
+        db_swim.init_db_swim_fdps_merge()
 
     stop = asyncio.Event()
     loop = asyncio.get_event_loop()

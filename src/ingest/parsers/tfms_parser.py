@@ -95,6 +95,10 @@ _KNOWN_UNHANDLED_FLTD_TYPES) -- left unhandled to avoid redundant work.
 RAPT (Route Availability Planning Tool convective-blockage timelines) only
 observed for NYC metroplex in the small sample seen; DC has no RAPT product
 today, so left unhandled as low-value for this platform's geo scope.
+(Superseded 2026-11-27, docs/SWIM_PARSER_SPEC.md: the census samples carry
+Metroplex PCT, the DC metroplex, and flightPlanInformation, FlightSectors,
+boundaryCrossingUpdate, RAPT and DICE now have handlers; see the block above
+_FLTD_MSG_TYPE_HANDLERS.)
 
 Per-session decision (2026-07-20): stash the non-functional tag-guess
 logic below as _parse_tfms_message_legacy_guess (kept for reference/in
@@ -124,6 +128,7 @@ import json
 import logging
 import os
 import re
+import time
 import xml.etree.ElementTree as ET
 
 from ingest import census as _census
@@ -212,6 +217,11 @@ _KNOWN_MSG_TYPES = frozenset({
     # that same directory: FXASF (FCA show-filter metadata), CMPR (single
     # sample, compression event).
     "FADT", "PARAM", "REROUTE",
+    # 2026-11-27 (docs/SWIM_PARSER_SPEC.md, TFMS step 2): RAPT, DICE and FXASF arrive as fiMessages
+    # (RAPT was wrongly listed in _KNOWN_UNHANDLED_FLTD_TYPES, so every RAPT message took the unknown
+    # path: a log line and a debug capture). RAPT and DICE now have handlers; FXASF stays known and
+    # unhandled (no sample in the census window): counted, sampled by the census, not captured or logged.
+    "RAPT", "DICE", "FXASF",
 })
 
 # Real namespace prefix used by RSTR/APTC/GADV-style messages (distinct
@@ -358,7 +368,7 @@ def _route_endpoints(route: str | None) -> tuple[str | None, str | None]:
 
 def _match_watchlist_flight(identifier: str | None, origin: str | None = None,
                             destination: str | None = None, sched_dep: str | None = None,
-                            hex_id: str | None = None) -> dict | None:
+                            hex_id: str | None = None, cached: bool = False) -> dict | None:
     """Find the active flight watchlist entry this message is about.
 
     2026-10-13 (flight-instance resolver, docs/FLIGHT_INSTANCE_RESOLVER.md):
@@ -374,7 +384,10 @@ def _match_watchlist_flight(identifier: str | None, origin: str | None = None,
         return None
     try:
         from shared.watchlist import get_active_entries
-        entries = get_active_entries(entry_type="flight")
+        # cached=True (2026-11-27): the per-message paths added for the parser spec (flightPlanInformation,
+        # boundaryCrossingUpdate, FlightSectors -- 4.5M messages a week together) read the 3 s per-process
+        # watchlist cache, like FDPS FH/TH/CL; the older handlers keep the direct read.
+        entries = get_active_entries(entry_type="flight", cached=cached)
     except Exception as e:
         log.error("tfms: watchlist lookup failed: %s", e)
         return None
@@ -403,14 +416,16 @@ def _capture_unknown_msgtype_sample(xml_bytes: bytes, msg_type: str) -> None:
     global _unknown_msgtype_count
     if _unknown_msgtype_count >= _UNKNOWN_MSGTYPE_MAX:
         return
+    # 2026-11-27 (SWIM_PARSER_SPEC step 0, item 4): written through census.write_private_capture -- 0700
+    # directory, 0600 file, identifiers redacted -- instead of raw 0644 copies of whole TFMS documents.
     try:
-        os.makedirs(_UNKNOWN_MSGTYPE_DIR, exist_ok=True)
         safe_type = "".join(c if c.isalnum() else "_" for c in msg_type) or "empty"
-        path = f"{_UNKNOWN_MSGTYPE_DIR}/{safe_type}_{_unknown_msgtype_count}.xml"
-        with open(path, "wb") as f:
-            f.write(xml_bytes)
+        path = _census.write_private_capture(_UNKNOWN_MSGTYPE_DIR, f"{safe_type}_{_unknown_msgtype_count}.xml",
+                                            xml_bytes)
+        if path is None:
+            return
         _unknown_msgtype_count += 1
-        log.info("tfms: wrote UNKNOWN msgType=%r sample %s (%d bytes)",
+        log.info("tfms: wrote UNKNOWN msgType=%r sample %s (%d bytes, redacted)",
                   msg_type, path, len(xml_bytes))
     except Exception as e:
         log.warning("tfms: unknown-msgType sample capture failed: %s", e)
@@ -722,8 +737,13 @@ def parse_tfms_message(xml_bytes: bytes) -> list[dict]:
                     log.debug("tfms: removal-activity check failed "
                               "(non-fatal): %s", e)
             handler = _FLTD_MSG_TYPE_HANDLERS.get(msg_type)
+            # 2026-11-27 (parser spec step 0.1): the census keeps a few samples per type a day, but this
+            # used to re-serialise EVERY unhandled fltdMessage to offer it one (~600,000 a day thrown away
+            # at FlightSectors volume). _want_fltd_sample answers the census's daily quota first, so the
+            # bytes are built only when a sample can actually be kept.
             _census.record("tfms", f"fltd/{msg_type}", handler is not None,
-                           sample=ET.tostring(fltd_message) if handler is None else None)
+                           sample=(ET.tostring(fltd_message)
+                                   if handler is None and _want_fltd_sample(msg_type) else None))
             if handler is None:
                 if msg_type not in _KNOWN_UNHANDLED_FLTD_TYPES:
                     _capture_unknown_msgtype_sample(xml_bytes, msg_type)
@@ -1395,13 +1415,8 @@ def _handle_flight_route(fltd_message: ET.Element) -> None:
     _fire_tfms_watchlist_hit(entry, summary, detail, priority=priority)
 
 
-def _handle_flight_plan_information(fi_message: ET.Element) -> list[dict]:
-    """STUB -- flightPlanInformation. Only one real sample seen (batched
-    alongside trackInformation in the same document), body content not yet
-    isolated/confirmed in detail. Left as a no-op pending a clearer sample;
-    _capture_unknown_msgtype_sample doesn't apply here since the msgType
-    itself is already known (in _KNOWN_MSG_TYPES), just not yet field-mapped."""
-    return []
+# (2026-11-27: the fiMessage-shaped flightPlanInformation stub that sat here was never registered and is
+# gone; flightPlanInformation is an fltdMessage, handled by _handle_flight_plan_info below.)
 
 
 def _handle_restriction(fi_message: ET.Element) -> list[dict]:
@@ -3214,6 +3229,343 @@ def _handle_oceanic_report(fltd_message: ET.Element) -> None:
     _fire_tfms_watchlist_hit(entry, summary, detail, priority=3)
 
 
+# ── 2026-11-27: the TFMS types the census showed arriving with no handler (docs/SWIM_PARSER_SPEC.md) ─────
+#
+# Volumes over 7 days (census, 2026-11-26): FlightSectors 4.29M, flightPlanInformation 129k,
+# boundaryCrossingUpdate 79k, RAPT 3.7k, DICE 244, FXASF 15. The three fltd types are watched-only: the
+# fltdMessage attributes (acid, depArpt, arrArpt) decide "watched?" with one cached probe before the body is
+# walked, and FlightSectors is never parsed further for an unwatched flight. None of them asserts an OOOI
+# phase: an ETA, a fix time, a boundary crossing or a sector entry is a prediction or a position, and the
+# arrival-fix time stays a fix time (it is never shown as an arrival time; glossary "watch ETA").
+
+_SAMPLE_GATE: dict[tuple[str, str], int] = {}
+
+
+def _want_fltd_sample(msg_type: str) -> bool:
+    """True while the census can still keep a sample of fltd/<msg_type> today (its per-type daily quota),
+    so the caller builds the bytes only then. Mirrors census._maybe_sample's counter; the census keeps
+    its own count, so an over-offer costs one serialisation, never an extra sample."""
+    quota = getattr(_census, "SAMPLES_PER_TYPE_PER_DAY", 5)
+    k = (time.strftime("%Y-%m-%d", time.gmtime()), msg_type)
+    n = _SAMPLE_GATE.get(k, 0)
+    if n >= quota:
+        return False
+    if len(_SAMPLE_GATE) > 4096:          # a new UTC day: drop yesterday's keys
+        _SAMPLE_GATE.clear()
+    _SAMPLE_GATE[k] = n + 1
+    return True
+
+
+def _watched_fltd(fltd_message: ET.Element, body_tag: str) -> tuple[dict | None, ET.Element | None, tuple]:
+    """The cheap watched-only probe shared by the three high-volume fltd handlers.
+
+    First the fltdMessage attributes alone (acid, depArpt, arrArpt) against the cached watchlist; only on a
+    match is the body found and the qualifiedAircraftId read, and the match repeated with igtd (the leg's
+    scheduled gate departure) so another day's leg of the same number cannot bind (flight-instance rule).
+    Returns (entry, body, (callsign, gufi, origin, destination)), entry None when not watched."""
+    acid = fltd_message.get("acid")
+    if not acid:
+        return None, None, (None, None, None, None)
+    if _match_watchlist_flight(acid, origin=fltd_message.get("depArpt"),
+                               destination=fltd_message.get("arrArpt"), cached=True) is None:
+        return None, None, (None, None, None, None)
+    body = _find_child(fltd_message, body_tag)
+    ids = _qualified_aircraft_id(fltd_message)
+    callsign, gufi, origin, destination = ids
+    entry = _match_watchlist_flight(callsign or acid, cached=True,
+                                    **_leg_context(fltd_message, origin, destination))
+    return entry, body, ids
+
+
+_FPI_DEDUP = PushDedup("tfms_fpi_route", dedup_secs=21600)
+
+
+def _handle_flight_plan_info(fltd_message: ET.Element) -> None:
+    """flightPlanInformation (129k a week). Structure from the redacted census samples:
+        flightPlanInformation > qualifiedAircraftId[aircraftId, computerId, gufi, igtd, endpoints]
+          > flightAircraftSpecs, speed/filedTrueAirSpeed|mach, coordinationPoint, coordinationTime,
+            altitude/requestedAltitude|assignedAltitude, routeOfFlight
+          > ncsmRouteData > etd[etdType,timeValue], eta[etaType,timeValue], diversionIndicator, rvsmData,
+                            dp[routeName,routeType], dpTransitionFix, star[routeName,routeType],
+                            starTransitionFix, arrivalFixAndTime[arrTime,fixName], departureFixAndTime,
+                            nextPosition, flightTraversalData2, routeOfFlight
+    Watched only. TFMS's ETA (and its type) goes to flight_ooooi_times.tfms_eta through the COALESCE
+    upsert (the watch ETA's TFMS tier). A watchlist hit fires when the SID, STAR, transitions or the
+    arrival fix CHANGE for the leg, not on every message. The arrival-fix time is reported as a fix time."""
+    entry, body, (callsign, gufi, origin, destination) = _watched_fltd(fltd_message, "flightPlanInformation")
+    if entry is None or body is None:
+        return
+    rd = _find_child(body, "ncsmRouteData")
+    if rd is None:
+        return
+    eta_el, etd_el = _find_child(rd, "eta"), _find_child(rd, "etd")
+    eta = eta_el.get("timeValue") if eta_el is not None else None
+    eta_type = eta_el.get("etaType") if eta_el is not None else None
+    if gufi and eta:
+        try:
+            db.upsert_flight_ooooi(gufi=gufi, callsign=callsign, origin=origin, destination=destination,
+                                   tfms_eta=eta, tfms_eta_type=eta_type)
+        except Exception as e:
+            log.error("tfms: flightPlanInformation ETA persist failed for %s: %s", callsign, e)
+
+    dp_el, star_el = _find_child(rd, "dp"), _find_child(rd, "star")
+    afix = _find_child(rd, "arrivalFixAndTime")
+    route = {
+        "sid_name": dp_el.get("routeName") if dp_el is not None else None,
+        "dp_transition_fix": _text(_find_child(rd, "dpTransitionFix")),
+        "star_name": star_el.get("routeName") if star_el is not None else None,
+        "star_transition_fix": _text(_find_child(rd, "starTransitionFix")),
+        "arrival_fix": afix.get("fixName") if afix is not None else None,
+    }
+    if not any(route.values()):
+        return
+    diversion_indicator = _text(_find_child(rd, "diversionIndicator"))
+    flagged, kind = _classify_diversion_indicator(diversion_indicator)
+    dedup_key = content_hash(f"tfms:fpi:{entry['id']}")
+    content_key = content_hash(json.dumps([gufi, route, flagged], sort_keys=True))
+    if not _FPI_DEDUP.should_push(dedup_key, content_key):
+        return
+    parts = []
+    if route["sid_name"]:
+        parts.append(f"SID {route['sid_name']}" + (f"/{route['dp_transition_fix']}" if route["dp_transition_fix"] else ""))
+    if route["star_name"]:
+        parts.append(f"STAR {route['star_name']}" + (f"/{route['star_transition_fix']}" if route["star_transition_fix"] else ""))
+    if route["arrival_fix"]:
+        parts.append(f"arrival fix {route['arrival_fix']}")
+    summary = "Filed route: " + " -> ".join(parts)
+    if flagged:
+        summary = f"DIVERSION INDICATOR ({diversion_indicator}) -- {summary}"
+    detail = dict(route, watchlist_trigger="tfms_flight_plan_info", gufi=gufi, origin=origin,
+                  destination=destination, tfms_eta=eta, tfms_eta_type=eta_type,
+                  etd=etd_el.get("timeValue") if etd_el is not None else None,
+                  etd_type=etd_el.get("etdType") if etd_el is not None else None,
+                  # a fix time, never an arrival time (glossary "watch ETA")
+                  arrival_fix_time=afix.get("arrTime") if afix is not None else None,
+                  diversion_indicator=diversion_indicator, diversion_kind=kind)
+    # Diversion pages stay with FlightRoute (_handle_flight_route), which already alerts on them; this
+    # hit only records a changed filed route (push_policy kind tfms_flight_plan_info, status class).
+    _fire_tfms_watchlist_hit(entry, summary, detail, priority=3)
+    _FPI_DEDUP.record(dedup_key, content_key)
+
+
+_TIMELINE_TTL_S = 6 * 3600.0
+_TIMELINE_MAX = 256
+_BOUNDARY_LATEST: dict[str, dict] = {}
+
+
+def _timeline_put(store: dict[str, dict], key: str, record: dict) -> None:
+    """Keep the latest record per watched leg: TTL-expired entries dropped, the oldest evicted at the cap.
+    In memory only (never a database row, never a push); read back through get_flight_sectors and
+    get_boundary_crossing for the watch timeline."""
+    now = time.monotonic()
+    for k in [k for k, v in store.items() if now - v["at"] > _TIMELINE_TTL_S]:
+        del store[k]
+    if len(store) >= _TIMELINE_MAX and key not in store:
+        store.pop(min(store, key=lambda k: store[k]["at"]), None)
+    store[key] = dict(record, at=now)
+
+
+def _timeline_get(store: dict[str, dict], watch_id=None, gufi: str | None = None) -> dict | None:
+    now = time.monotonic()
+    if gufi and gufi in store and now - store[gufi]["at"] <= _TIMELINE_TTL_S:
+        return dict(store[gufi])
+    hits = [v for v in store.values()
+            if watch_id is not None and v.get("watch_id") == watch_id and now - v["at"] <= _TIMELINE_TTL_S]
+    return dict(max(hits, key=lambda v: v["at"])) if hits else None
+
+
+def _handle_boundary_crossing(fltd_message: ET.Element) -> None:
+    """boundaryCrossingUpdate (79k a week). Structure from the redacted census samples:
+        boundaryCrossingUpdate > qualifiedAircraftId, flightAircraftSpecs, speed/filedTrueAirSpeed,
+          reportedAltitude|assignedAltitude/simpleAltitude, routeOfFlight, ncsmRouteData (sometimes)
+          > boundaryPosition[boundaryCrossingTime] > latLong/latitude/latitudeDMS + longitude/longitudeDMS
+                                                   | namedFix | fixRadialDistance[radial, distance]
+    Watched only: the latest crossing per leg (the reporting centre is the message's sourceFacility, plus
+    time, position or fix, altitude) is kept in memory for the watch timeline -- no push (a flight crosses
+    several centre boundaries, and a page per crossing is noise) and no database row. A position, not
+    ADS-B, and it asserts no OOOI phase."""
+    entry, body, (callsign, gufi, origin, destination) = _watched_fltd(fltd_message, "boundaryCrossingUpdate")
+    if entry is None or body is None:
+        return
+    bp = _find_child(body, "boundaryPosition")
+    if bp is None:
+        return
+    frd = _find_child(bp, "fixRadialDistance")
+    _timeline_put(_BOUNDARY_LATEST, gufi or f"{callsign}:{origin}:{destination}", {
+        "watch_id": entry.get("id"), "callsign": callsign, "gufi": gufi, "origin": origin,
+        "destination": destination, "centre": fltd_message.get("sourceFacility"),
+        "crossing_time": bp.get("boundaryCrossingTime"),
+        "latitude": _dms_to_decimal(_find_path(bp, "latLong", "latitude", "latitudeDMS")),
+        "longitude": _dms_to_decimal(_find_path(bp, "latLong", "longitude", "longitudeDMS")),
+        "fix": _text(_find_child(bp, "namedFix")) or (_text(frd) if frd is not None else None),
+        "radial": frd.get("radial") if frd is not None else None,
+        "distance": frd.get("distance") if frd is not None else None,
+        "altitude_fl": (_text(_find_path(body, "reportedAltitude", "simpleAltitude"))
+                        or _text(_find_path(body, "assignedAltitude", "simpleAltitude"))),
+        "filed_tas": _text(_find_path(body, "speed", "filedTrueAirSpeed")),
+    })
+
+
+def get_boundary_crossing(watch_id=None, gufi: str | None = None) -> dict | None:
+    """The latest boundary crossing for a watched leg (by gufi, or the newest for a watch id), within the
+    TTL; None when there is none. In memory, per process (the TFMS ingest container)."""
+    return _timeline_get(_BOUNDARY_LATEST, watch_id, gufi)
+
+
+_SECTORS_LATEST: dict[str, dict] = {}
+
+
+def _handle_flight_sectors(fltd_message: ET.Element) -> None:
+    """FlightSectors (4.29M a week, the TFMS volume leader). Structure from the redacted census samples:
+        ncsmFlightSectors > qualifiedAircraftId
+          > flightTraversalData2 > fix[sequenceNumber], waypoint[latitudeDecimal, longitudeDecimal,
+                                   sequenceNumber], airway[sequenceNumber],
+                                   center[sequenceNumber, elapsedEntryTime?], sector[sequenceNumber,
+                                   elapsedEntryTime?]
+    Watched only, and never a database row: the latest message per watched leg is kept in memory
+    (bounded, TTL) for the watch timeline (get_flight_sectors). An unwatched flight costs the attribute
+    probe in _watched_fltd and nothing else."""
+    entry, body, (callsign, gufi, origin, destination) = _watched_fltd(fltd_message, "ncsmFlightSectors")
+    if entry is None or body is None:
+        return
+    trav = _find_child(body, "flightTraversalData2")
+    if trav is None:
+        return
+    entries = []
+    for el in trav:
+        kind = _local(el.tag)
+        if kind in ("center", "sector"):
+            entries.append({"seq": el.get("sequenceNumber"), "kind": kind, "name": _text(el),
+                            "elapsed_entry": el.get("elapsedEntryTime")})
+    _timeline_put(_SECTORS_LATEST, gufi or f"{callsign}:{origin}:{destination}", {
+        "watch_id": entry.get("id"), "callsign": callsign, "gufi": gufi, "origin": origin,
+        "destination": destination, "source_time": fltd_message.get("sourceTimeStamp"), "sectors": entries})
+
+
+def get_flight_sectors(watch_id=None, gufi: str | None = None) -> dict | None:
+    """The latest FlightSectors record for a watched leg (by gufi, or the newest for a watch id), within
+    the TTL; None when there is none. In memory, per process (the TFMS ingest container)."""
+    return _timeline_get(_SECTORS_LATEST, watch_id, gufi)
+
+
+_DICE_LAST: dict[str, tuple] = {}
+_DICE_ALERT_DEDUP = PushDedup("tfms_dice_alerts", dedup_secs=3600)
+_DICE_DC_AIRPORTS = frozenset({"DCA", "IAD", "BWI"})
+
+
+def _handle_dice(fi_message: ET.Element) -> list[dict]:
+    """DICE (244 a week): de-icing status per airport. Structure from the redacted census samples:
+        fiMessage[msgType=DICE, sourceFacility, sourceTimeStamp, refresh?] > deicingMessage
+          > eventTime, entryTime, facility, airport (3-letter), status (a code; "2" in every sample so
+            far -- the code's meaning is not yet confirmed, so it is stored raw), remarks
+    Write on change (the last value per airport is kept in memory, so a refresh of the same status is no
+    write). A change at a DC airport fires one nas alert; elsewhere it is stored only."""
+    dm = _find_child(fi_message, "deicingMessage")
+    if dm is None:
+        return []
+    airport = (_text(_find_child(dm, "airport")) or "").upper()
+    if not airport:
+        return []
+    status = _text(_find_child(dm, "status"))
+    facility = _text(_find_child(dm, "facility"))
+    remarks = _text(_find_child(dm, "remarks"))
+    state = (status, facility, remarks)
+    prev = _DICE_LAST.get(airport)
+    if prev == state:
+        return []
+    _DICE_LAST[airport] = state
+    try:
+        db.upsert_tfms_deicing_status(airport, status, facility, _text(_find_child(dm, "eventTime")),
+                                      _text(_find_child(dm, "entryTime")), remarks,
+                                      fi_message.get("sourceFacility"))
+    except Exception as e:
+        log.error("tfms: DICE write failed for %s: %s", airport, e)
+    if airport in _DICE_DC_AIRPORTS and prev is not None and prev[0] != status:
+        dedup_key = content_hash(f"dice:{airport}")
+        content_key = content_hash(f"{status}")
+        if _DICE_ALERT_DEDUP.should_push(dedup_key, content_key):
+            try:
+                from shared.sector_coalesce import fire_family_alert
+                fire_family_alert("tfms", "tfms_dice", airport, f"De-icing status change — {airport}",
+                                  f"{airport}: de-icing status {prev[0] or '?'} -> {status or '?'}"
+                                  + (f" ({remarks})" if remarks else ""),
+                                  f"{airport} de-icing {status}", base_priority=3)
+                _DICE_ALERT_DEDUP.record(dedup_key, content_key)
+            except Exception as e:
+                log.error("tfms: DICE alert failed for %s: %s", airport, e)
+    return []
+
+
+# RAPT blockage colours, least to most blocked. A value outside this list is kept raw, ranked above every
+# known one (fail towards "blocked"), and logged once.
+_RAPT_STATUS_RANK = {s: i for i, s in enumerate(("DARK_GREEN", "LIGHT_GREEN", "YELLOW", "ORANGE", "RED"))}
+_RAPT_UNKNOWN_SEEN: set[str] = set()
+_RAPT_LAST: dict[tuple[str, str], str] = {}
+
+
+def _rapt_rank(status: str | None) -> int:
+    if status in _RAPT_STATUS_RANK:
+        return _RAPT_STATUS_RANK[status]
+    if status and status not in _RAPT_UNKNOWN_SEEN:
+        _RAPT_UNKNOWN_SEEN.add(status)
+        log.warning("tfms: RAPT blockage status %r not in the known colours; ranked as most blocked", status)
+    return len(_RAPT_STATUS_RANK) if status else -1
+
+
+def _handle_rapt(fi_message: ET.Element) -> list[dict]:
+    """RAPT (3.7k a week): Route Availability Planning Tool timelines. Structure (the census samples are
+    cut at 64 KiB, so this is from their complete leading part):
+        fiMessage > raptTimelineMessage > RAPTData > Metroplex, CIWSProductTime,
+          RAPTTimelineData* > RouteName, RouteTrend, PIGTimer,
+            RAPTBlockageData* > SequenceNumber, DepartureTime (HH:MM), BlockageStatus, BlockagePhase,
+                                EchoTop, HistoricalRouteTrend > Time, StatusTrend, EchoTopTrend
+    Aggregate only (no flights): per metroplex and route, the worst status across the timeline, the first
+    departure slot at that status, the phase there, the highest echo top and the trend; written when that
+    summary changes. The 2026-11 samples carry Metroplex PCT (Potomac, the DC metroplex), not only NYC as
+    the module notes assumed. No alert yet: thresholds are an operator decision."""
+    data = _find_path(fi_message, "raptTimelineMessage", "RAPTData")
+    if data is None:
+        return []
+    metroplex = (_text(_find_child(data, "Metroplex")) or "?").upper()
+    product_time = _text(_find_child(data, "CIWSProductTime"))
+    for tl in data:
+        if _local(tl.tag) != "RAPTTimelineData":
+            continue
+        route = _text(_find_child(tl, "RouteName"))
+        if not route:
+            continue
+        worst, worst_slot, worst_phase, max_echo, counts = None, None, None, None, {}
+        for blk in tl:
+            if _local(blk.tag) != "RAPTBlockageData":
+                continue
+            st = _text(_find_child(blk, "BlockageStatus"))
+            counts[st or "?"] = counts.get(st or "?", 0) + 1
+            if _rapt_rank(st) > _rapt_rank(worst):
+                worst, worst_slot, worst_phase = st, _text(_find_child(blk, "DepartureTime")), _text(_find_child(blk, "BlockagePhase"))
+            try:
+                echo = int(_text(_find_child(blk, "EchoTop")) or "")
+                max_echo = echo if max_echo is None else max(max_echo, echo)
+            except ValueError:
+                pass
+        summary = {"worst_status": worst, "worst_departure": worst_slot, "worst_phase": worst_phase,
+                   "max_echo_top": max_echo, "route_trend": _text(_find_child(tl, "RouteTrend")),
+                   "pig_timer": _text(_find_child(tl, "PIGTimer")), "status_counts": counts}
+        blob = json.dumps(summary, sort_keys=True)
+        key = (metroplex, route)
+        if _RAPT_LAST.get(key) == blob:
+            continue
+        _RAPT_LAST[key] = blob
+        try:
+            db.upsert_tfms_rapt_route_status(metroplex, route, worst, blob, product_time)
+        except Exception as e:
+            log.error("tfms: RAPT write failed for %s %s: %s", metroplex, route, e)
+    return []
+
+
+_MSG_TYPE_HANDLERS["DICE"] = _handle_dice
+_MSG_TYPE_HANDLERS["RAPT"] = _handle_rapt
+
+
 # fltdOutput/fltdMessage family dispatch table -- confirmed to batch 2-5
 # messages per document. All handlers do their own watchlist side-effect
 # and return None (never nas_programs data).
@@ -3229,36 +3581,17 @@ _FLTD_MSG_TYPE_HANDLERS = {
     "FlightCreate": _handle_flight_create,
     "FlightScheduleActivate": _handle_flight_schedule_activate,
     "oceanicReport": _handle_oceanic_report,
+    # 2026-11-27 (docs/SWIM_PARSER_SPEC.md): watched-only, cheap attribute probe first
+    "flightPlanInformation": _handle_flight_plan_info,
+    "boundaryCrossingUpdate": _handle_boundary_crossing,
+    "FlightSectors": _handle_flight_sectors,
 }
 
-# Confirmed-live under the fltdMessage family but not yet field-mapped, or
-# deliberately out of scope:
-#   flightPlanInformation -- only one ambiguous sample seen (batched
-#     alongside a trackInformation message), body not yet isolated.
-#   FlightSectors -- ncsmFlightSectors > flightTraversalData2 fix-sequence
-#     data is a strict subset of what FlightRoute already carries (which
-#     additionally has the named SID/STAR) -- redundant, skipped.
-#   boundaryCrossingUpdate -- position/speed/altitude at an ARTCC boundary
-#     crossing, same underlying fields as trackInformation (already
-#     handled) just keyed to a boundary event rather than a periodic ping.
-#     Low incremental value over the existing approach-proximity alert.
-#   oceanicReport -- MOVED to _FLTD_MSG_TYPE_HANDLERS 2026-07-21, see
-#     _handle_oceanic_report docstring: KOOA/KZAP (Pacific) traffic is
-#     still silently dropped, but KONY (New York Oceanic) traffic -- the
-#     NAT gateway corridor, including Miami-departing transatlantic
-#     flights -- is now watchlist-matched and alerted like any other
-#     fltdMessage type.
-#   RAPT -- Route Availability Planning Tool convective-blockage timelines,
-#     NYC-metroplex product per the module docstring; DC has no RAPT
-#     product observed to date. Was documented as "left unhandled" in the
-#     original module docstring but never actually added to this set --
-#     fixed 2026-07-21 (was still spamming unknown-type capture/log lines).
-_KNOWN_UNHANDLED_FLTD_TYPES = frozenset({
-    "flightPlanInformation",
-    "FlightSectors",
-    "boundaryCrossingUpdate",
-    "RAPT",
-})
+# Confirmed-live fltdMessage types deliberately left unhandled. 2026-11-27: flightPlanInformation,
+# FlightSectors and boundaryCrossingUpdate now have handlers (above), and RAPT was never an fltd type -- it
+# arrives as an fiMessage and is handled there. Kept as a set so a future known-but-unmapped type can be
+# listed without the unknown-type capture and log line.
+_KNOWN_UNHANDLED_FLTD_TYPES: frozenset[str] = frozenset()
 
 
 def _parse_tfms_message_legacy_guess(xml_bytes: bytes, root: ET.Element) -> list[dict]:

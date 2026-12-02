@@ -2684,6 +2684,103 @@ def get_swim_message_census(since: float) -> list[dict]:
     return [dict(r) for r in rows]
 
 
+_TFMS_DEICING_DDL = """
+CREATE TABLE IF NOT EXISTS tfms_deicing_status (
+    airport          TEXT PRIMARY KEY,
+    status           TEXT,
+    facility         TEXT,
+    event_time       TEXT,
+    entry_time       TEXT,
+    remarks          TEXT,
+    source_facility  TEXT,
+    changed_at       DOUBLE PRECISION,
+    seen_at          DOUBLE PRECISION
+)"""
+
+_TFMS_RAPT_DDL = """
+CREATE TABLE IF NOT EXISTS tfms_rapt_route_status (
+    metroplex        TEXT NOT NULL,
+    route_name       TEXT NOT NULL,
+    worst_status     TEXT,
+    summary_json     TEXT,
+    product_time     TEXT,
+    changed_at       DOUBLE PRECISION,
+    seen_at          DOUBLE PRECISION,
+    PRIMARY KEY (metroplex, route_name)
+)"""
+
+
+def upsert_tfms_deicing_status(airport: str, status: str | None, facility: str | None,
+                               event_time: str | None, entry_time: str | None,
+                               remarks: str | None, source_facility: str | None) -> None:
+    """2026-11-27 (SWIM parser spec, TFMS fi/DICE): one row per airport, the latest de-icing status.
+    The caller writes only when the status, facility or remarks changed (ingest keeps the last value in
+    memory), so this is a write-on-change table. Postgres table: pg_schema/0091_tfms_parsers.sql."""
+    from common import db_backend
+    now = time.time()
+    with conn() as c:
+        if db_backend.backend() != "postgres":
+            c.execute(_TFMS_DEICING_DDL)
+        c.execute("""
+            INSERT INTO tfms_deicing_status
+                (airport, status, facility, event_time, entry_time, remarks, source_facility, changed_at, seen_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT (airport) DO UPDATE SET
+                status = excluded.status, facility = excluded.facility, event_time = excluded.event_time,
+                entry_time = excluded.entry_time, remarks = excluded.remarks,
+                source_facility = excluded.source_facility, changed_at = excluded.changed_at,
+                seen_at = excluded.seen_at
+        """, (airport, status, facility, event_time, entry_time, remarks, source_facility, now, now))
+
+
+def get_tfms_deicing_status(airport: str | None = None) -> list[dict]:
+    """Latest de-icing status rows (one airport, or all), newest change first."""
+    from common import db_backend
+    with conn() as c:
+        if db_backend.backend() != "postgres":
+            c.execute(_TFMS_DEICING_DDL)
+        if airport:
+            rows = c.execute("SELECT * FROM tfms_deicing_status WHERE airport = ?", (airport,)).fetchall()
+        else:
+            rows = c.execute("SELECT * FROM tfms_deicing_status ORDER BY changed_at DESC").fetchall()
+    return [dict(r) for r in rows]
+
+
+def upsert_tfms_rapt_route_status(metroplex: str, route_name: str, worst_status: str | None,
+                                  summary_json: str, product_time: str | None) -> None:
+    """2026-11-27 (SWIM parser spec, TFMS fi/RAPT): the latest blockage summary per metroplex and route,
+    an aggregate (no per-flight data). The caller writes only when the summary changed. Postgres table:
+    pg_schema/0091_tfms_parsers.sql."""
+    from common import db_backend
+    now = time.time()
+    with conn() as c:
+        if db_backend.backend() != "postgres":
+            c.execute(_TFMS_RAPT_DDL)
+        c.execute("""
+            INSERT INTO tfms_rapt_route_status
+                (metroplex, route_name, worst_status, summary_json, product_time, changed_at, seen_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT (metroplex, route_name) DO UPDATE SET
+                worst_status = excluded.worst_status, summary_json = excluded.summary_json,
+                product_time = excluded.product_time, changed_at = excluded.changed_at,
+                seen_at = excluded.seen_at
+        """, (metroplex, route_name, worst_status, summary_json, product_time, now, now))
+
+
+def get_tfms_rapt_route_status(metroplex: str | None = None) -> list[dict]:
+    """Latest RAPT route summaries (one metroplex, or all)."""
+    from common import db_backend
+    with conn() as c:
+        if db_backend.backend() != "postgres":
+            c.execute(_TFMS_RAPT_DDL)
+        if metroplex:
+            rows = c.execute("SELECT * FROM tfms_rapt_route_status WHERE metroplex = ? ORDER BY route_name",
+                             (metroplex,)).fetchall()
+        else:
+            rows = c.execute("SELECT * FROM tfms_rapt_route_status ORDER BY metroplex, route_name").fetchall()
+    return [dict(r) for r in rows]
+
+
 def get_feed_data_usage() -> list[dict]:
     """Return per-feed data usage snapshot."""
     with conn() as c:
@@ -3681,6 +3778,157 @@ def upsert_itws_alert(airport: str, product_type: str, severity: int | None,
                OR itws_alerts.last_seen < ?
         """, (airport, product_type, severity, detail, valid_time,
               expires_time, raw_json, now, _heartbeat_cutoff_iso()))
+
+
+# 2026-11-27 (docs/SWIM_PARSER_SPEC.md, ITWS): the recorded products' tables. Postgres: pg_schema
+# 0090_itws_products.sql; this is its SQLite twin, created lazily as for swim_message_census.
+_ITWS_PRODUCTS_DDL = (
+    """CREATE TABLE IF NOT EXISTS itws_forecast_accuracy (
+        airport TEXT NOT NULL, generation_time TEXT NOT NULL,
+        sa30 DOUBLE PRECISION, sa60 DOUBLE PRECISION, sr30 DOUBLE PRECISION, sr60 DOUBLE PRECISION,
+        wa30 DOUBLE PRECISION, wa60 DOUBLE PRECISION, wr30 DOUBLE PRECISION, wr60 DOUBLE PRECISION,
+        received_at TEXT NOT NULL,
+        PRIMARY KEY (airport, generation_time))""",
+    """CREATE TABLE IF NOT EXISTS itws_runway_alerts (
+        airport TEXT NOT NULL, region_id TEXT NOT NULL, rwy_config TEXT, alert_type TEXT,
+        value_kt DOUBLE PRECISION, first_loc TEXT, last_loc TEXT,
+        llwas_dir DOUBLE PRECISION, llwas_kt DOUBLE PRECISION,
+        radar_impaired INTEGER, llwas_impaired INTEGER,
+        wind_dir DOUBLE PRECISION, wind_kt DOUBLE PRECISION, gust_kt DOUBLE PRECISION,
+        alert_time TEXT, valid_until TEXT, changed_at TEXT NOT NULL, last_seen TEXT NOT NULL,
+        PRIMARY KEY (airport, region_id))""",
+    """CREATE TABLE IF NOT EXISTS itws_wx_hourly (
+        airport TEXT NOT NULL, hour_start TEXT NOT NULL,
+        max_level INTEGER NOT NULL, near_max_level INTEGER NOT NULL,
+        max_heavy_cells INTEGER NOT NULL, samples INTEGER NOT NULL,
+        last_generation TEXT NOT NULL, updated_at TEXT NOT NULL,
+        PRIMARY KEY (airport, hour_start))""",
+    """CREATE TABLE IF NOT EXISTS itws_wind_profiles (
+        airport TEXT NOT NULL, location TEXT NOT NULL, generation_time TEXT NOT NULL,
+        grid_row INTEGER, grid_col INTEGER, levels_json TEXT NOT NULL,
+        changed_at TEXT NOT NULL, last_seen TEXT NOT NULL,
+        PRIMARY KEY (airport, location))""",
+)
+
+
+def _itws_products_ddl(c) -> None:
+    from common import db_backend
+    if db_backend.backend() != "postgres":
+        for ddl in _ITWS_PRODUCTS_DDL:
+            c.execute(ddl)
+
+
+def add_itws_forecast_accuracy(rows: list[dict]) -> None:
+    """One row per (airport, generation_time); a re-delivered product is ignored (insert-once)."""
+    now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    with conn() as c:
+        _itws_products_ddl(c)
+        for r in rows:
+            c.execute("""
+                INSERT INTO itws_forecast_accuracy
+                    (airport, generation_time, sa30, sa60, sr30, sr60, wa30, wa60, wr30, wr60, received_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT (airport, generation_time) DO NOTHING
+            """, (r["airport"], r["generation_time"], r.get("sa30"), r.get("sa60"), r.get("sr30"),
+                  r.get("sr60"), r.get("wa30"), r.get("wa60"), r.get("wr30"), r.get("wr60"), now))
+
+
+def upsert_itws_runway_alerts(rows: list[dict]) -> None:
+    """Latest state per (airport, alert region). Content = runway config, alert type and value, locations,
+    impairment flags: a change is written at once (changed_at moves). Winds, alert/valid times and last_seen
+    are heartbeat fields, refreshed with a change or once last_seen is HEARTBEAT_TOUCH_S old (same rule as
+    upsert_itws_alert), so an unchanged quiet region costs no write per message."""
+    now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    cutoff = _heartbeat_cutoff_iso()
+    with conn() as c:
+        _itws_products_ddl(c)
+        for r in rows:
+            c.execute("""
+                INSERT INTO itws_runway_alerts
+                    (airport, region_id, rwy_config, alert_type, value_kt, first_loc, last_loc,
+                     llwas_dir, llwas_kt, radar_impaired, llwas_impaired, wind_dir, wind_kt, gust_kt,
+                     alert_time, valid_until, changed_at, last_seen)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT (airport, region_id) DO UPDATE SET
+                    rwy_config=excluded.rwy_config, alert_type=excluded.alert_type, value_kt=excluded.value_kt,
+                    first_loc=excluded.first_loc, last_loc=excluded.last_loc,
+                    llwas_dir=excluded.llwas_dir, llwas_kt=excluded.llwas_kt,
+                    radar_impaired=excluded.radar_impaired, llwas_impaired=excluded.llwas_impaired,
+                    wind_dir=excluded.wind_dir, wind_kt=excluded.wind_kt, gust_kt=excluded.gust_kt,
+                    alert_time=excluded.alert_time, valid_until=excluded.valid_until,
+                    changed_at=CASE WHEN itws_runway_alerts.rwy_config IS DISTINCT FROM excluded.rwy_config
+                                      OR itws_runway_alerts.alert_type IS DISTINCT FROM excluded.alert_type
+                                      OR itws_runway_alerts.value_kt IS DISTINCT FROM excluded.value_kt
+                                      OR itws_runway_alerts.first_loc IS DISTINCT FROM excluded.first_loc
+                                      OR itws_runway_alerts.last_loc IS DISTINCT FROM excluded.last_loc
+                                      OR itws_runway_alerts.radar_impaired IS DISTINCT FROM excluded.radar_impaired
+                                      OR itws_runway_alerts.llwas_impaired IS DISTINCT FROM excluded.llwas_impaired
+                                    THEN excluded.changed_at ELSE itws_runway_alerts.changed_at END,
+                    last_seen=excluded.last_seen
+                WHERE itws_runway_alerts.rwy_config IS DISTINCT FROM excluded.rwy_config
+                   OR itws_runway_alerts.alert_type IS DISTINCT FROM excluded.alert_type
+                   OR itws_runway_alerts.value_kt IS DISTINCT FROM excluded.value_kt
+                   OR itws_runway_alerts.first_loc IS DISTINCT FROM excluded.first_loc
+                   OR itws_runway_alerts.last_loc IS DISTINCT FROM excluded.last_loc
+                   OR itws_runway_alerts.radar_impaired IS DISTINCT FROM excluded.radar_impaired
+                   OR itws_runway_alerts.llwas_impaired IS DISTINCT FROM excluded.llwas_impaired
+                   OR itws_runway_alerts.last_seen < ?
+            """, (r["airport"], r["region_id"], r.get("rwy_config"), r.get("alert_type"), r.get("value_kt"),
+                  r.get("first_loc"), r.get("last_loc"), r.get("llwas_dir"), r.get("llwas_kt"),
+                  r.get("radar_impaired"), r.get("llwas_impaired"), r.get("wind_dir"), r.get("wind_kt"),
+                  r.get("gust_kt"), r.get("alert_time"), r.get("valid_until"), now, now, cutoff))
+
+
+def add_itws_wx_hourly(rows: list[dict]) -> None:
+    """Hourly precipitation maxima per airport from the decoded 5 nm grid (the grid itself is never stored).
+    Keyed on the product's generation time: a re-delivered or second packet of the same generation changes
+    nothing; a new generation raises the maxima and counts one sample."""
+    now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    with conn() as c:
+        _itws_products_ddl(c)
+        for r in rows:
+            gen = r["generation_time"]
+            c.execute("""
+                INSERT INTO itws_wx_hourly
+                    (airport, hour_start, max_level, near_max_level, max_heavy_cells, samples,
+                     last_generation, updated_at)
+                VALUES (?, ?, ?, ?, ?, 1, ?, ?)
+                ON CONFLICT (airport, hour_start) DO UPDATE SET
+                    max_level=CASE WHEN excluded.max_level > itws_wx_hourly.max_level
+                                   THEN excluded.max_level ELSE itws_wx_hourly.max_level END,
+                    near_max_level=CASE WHEN excluded.near_max_level > itws_wx_hourly.near_max_level
+                                        THEN excluded.near_max_level ELSE itws_wx_hourly.near_max_level END,
+                    max_heavy_cells=CASE WHEN excluded.max_heavy_cells > itws_wx_hourly.max_heavy_cells
+                                         THEN excluded.max_heavy_cells ELSE itws_wx_hourly.max_heavy_cells END,
+                    samples=itws_wx_hourly.samples + 1,
+                    last_generation=excluded.last_generation, updated_at=excluded.updated_at
+                WHERE itws_wx_hourly.last_generation IS DISTINCT FROM excluded.last_generation
+            """, (r["airport"], gen[:13] + ":00:00Z", int(r["max_level"]), int(r["near_max_level"]),
+                  int(r["heavy_cells"]), gen, now))
+
+
+def upsert_itws_wind_profiles(rows: list[dict]) -> None:
+    """Latest wind profile per (airport, location); written when the levels change, otherwise only as a
+    heartbeat (HEARTBEAT_TOUCH_S)."""
+    now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    cutoff = _heartbeat_cutoff_iso()
+    with conn() as c:
+        _itws_products_ddl(c)
+        for r in rows:
+            c.execute("""
+                INSERT INTO itws_wind_profiles
+                    (airport, location, generation_time, grid_row, grid_col, levels_json, changed_at, last_seen)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT (airport, location) DO UPDATE SET
+                    generation_time=excluded.generation_time, grid_row=excluded.grid_row,
+                    grid_col=excluded.grid_col, levels_json=excluded.levels_json,
+                    changed_at=CASE WHEN itws_wind_profiles.levels_json IS DISTINCT FROM excluded.levels_json
+                                    THEN excluded.changed_at ELSE itws_wind_profiles.changed_at END,
+                    last_seen=excluded.last_seen
+                WHERE itws_wind_profiles.levels_json IS DISTINCT FROM excluded.levels_json
+                   OR itws_wind_profiles.last_seen < ?
+            """, (r["airport"], r["location"], r["generation_time"], r.get("grid_row"), r.get("grid_col"),
+                  r["levels_json"], now, now, cutoff))
 
 
 def get_active_itws_alerts(airport: str | None = None) -> list[dict]:

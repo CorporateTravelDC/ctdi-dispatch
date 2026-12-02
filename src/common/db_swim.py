@@ -547,6 +547,107 @@ def init_db_swim_v46() -> None:
     _apply_schema(SCHEMA_SWIM_V46)
 
 
+# ── FDPS field merge (2026-11-27, docs/SWIM_PARSER_SPEC.md FDPS section) ─────
+# The partial FDPS record codes (DH, HV, NU, IH, NP, RE, BA, RH, ET, HH, HT, PT,
+# HX) each carry a few fields. db.upsert_flight_event() writes EVERY column
+# from the message, so a partial record through it would NULL out what a filed
+# plan stored. They go through merge_flight_event() instead:
+#   - only an EXISTING row is touched (rows are created by the full-plan and
+#     track codes, inside the DC-area gate), never inserted;
+#   - only non-NULL fields are written;
+#   - fdps_msg_at holds the newest FDPS message time merged into the row, and
+#     a message older than it changes nothing (FDPS delivers out of order).
+# Postgres twin: src/common/pg_schema/0092_fdps_merge.sql (number assigned when
+# it lands).
+SCHEMA_SWIM_FDPS_MERGE = """
+ALTER TABLE flight_events ADD COLUMN fdps_msg_at REAL;
+ALTER TABLE flight_events ADD COLUMN actual_off_at REAL;
+ALTER TABLE flight_events ADD COLUMN actual_on_at REAL;
+ALTER TABLE flight_events ADD COLUMN controlled_departure_at REAL;
+ALTER TABLE flight_events ADD COLUMN assigned_altitude_ft INTEGER;
+ALTER TABLE flight_events ADD COLUMN sector TEXT;
+CREATE TABLE IF NOT EXISTS fdps_holds (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    flight_id    TEXT NOT NULL,
+    hold_fix     TEXT,
+    efc_at       REAL,
+    message_at   REAL,
+    recorded_at  REAL NOT NULL,
+    UNIQUE (flight_id, hold_fix, efc_at)
+);
+CREATE INDEX IF NOT EXISTS idx_fdps_holds_flight ON fdps_holds(flight_id, recorded_at);
+"""
+
+# Columns merge_flight_event() may write, and nothing else (the SQL is built
+# from this list only, never from caller-supplied names).
+FDPS_MERGE_COLUMNS = ("status", "squawk", "controlling_facility", "sector", "arrival_time",
+                      "aircraft_type", "actual_off_at", "actual_on_at",
+                      "controlled_departure_at", "assigned_altitude_ft")
+
+
+def init_db_swim_fdps_merge() -> None:
+    """Apply the FDPS merge columns and fdps_holds -- additive, idempotent, same caller contract as
+    v41-v46 (ingest/main.py)."""
+    _apply_schema(SCHEMA_SWIM_FDPS_MERGE)
+
+
+def merge_flight_event(flight_id: str, fields: dict, message_at: float | None) -> bool:
+    """Field-merge one partial FDPS record into an existing flight_events row. Returns True when a
+    row was updated. Unknown keys raise (a typo must not silently drop a field); NULL values are
+    skipped; a message older than the row's fdps_msg_at changes nothing."""
+    bad = set(fields) - set(FDPS_MERGE_COLUMNS)
+    if bad:
+        raise ValueError(f"merge_flight_event: not mergeable: {sorted(bad)}")
+    cols = [k for k in FDPS_MERGE_COLUMNS if fields.get(k) is not None]
+    if not flight_id or not cols:
+        return False
+    sets = ", ".join(f"{k}=?" for k in cols)
+    args = [fields[k] for k in cols]
+    if message_at is None:
+        guard, gargs = "", ()
+    else:
+        guard, gargs = " AND COALESCE(fdps_msg_at, 0) <= ?", (float(message_at),)
+    with conn() as c:
+        cur = c.execute(
+            f"UPDATE flight_events SET {sets}, fdps_msg_at=COALESCE(?, fdps_msg_at), updated_at=unixepoch()"
+            f" WHERE flight_id=?{guard}",
+            tuple(args) + (message_at, flight_id) + gargs)
+        return (cur.rowcount or 0) > 0
+
+
+def touch_flight_event(flight_id: str) -> bool:
+    """HZ heartbeat: bump updated_at only, on an existing row (nothing else in HZ is trusted)."""
+    if not flight_id:
+        return False
+    with conn() as c:
+        cur = c.execute("UPDATE flight_events SET updated_at=unixepoch() WHERE flight_id=?", (flight_id,))
+        return (cur.rowcount or 0) > 0
+
+
+def get_flight_event_msg_at(flight_id: str) -> float | None:
+    """The newest FDPS message time merged into a row (None: none recorded, or no row)."""
+    with conn() as c:
+        row = c.execute("SELECT fdps_msg_at FROM flight_events WHERE flight_id=?", (flight_id,)).fetchone()
+    return row["fdps_msg_at"] if row else None
+
+
+def insert_fdps_hold(flight_id: str, hold_fix: str | None, efc_at: float | None,
+                     message_at: float | None) -> bool:
+    """Record one HH hold (fix + expect-further-clearance time). Write-on-change: the same
+    (flight, fix, EFC) is stored once. Returns True when a new row was written."""
+    if not flight_id or (hold_fix is None and efc_at is None):
+        return False
+    with conn() as c:
+        exists = c.execute("SELECT 1 FROM flight_events WHERE flight_id=?", (flight_id,)).fetchone()
+        if not exists:
+            return False
+        cur = c.execute(
+            "INSERT INTO fdps_holds (flight_id, hold_fix, efc_at, message_at, recorded_at)"
+            " VALUES (?, ?, ?, ?, unixepoch()) ON CONFLICT (flight_id, hold_fix, efc_at) DO NOTHING",
+            (flight_id, hold_fix, efc_at, message_at))
+        return (cur.rowcount or 0) > 0
+
+
 def init_db_swim_v47() -> None:
     """Apply the v47 addition (convective_sigmet_archive) -- purely
     additive, idempotent. Caller contract DIFFERS from v41-v46: the

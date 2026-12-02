@@ -174,7 +174,53 @@ _KNOWN_SOURCES_FIXM30 = frozenset({
     # named SID), i.e. exactly the route-version material Detector D
     # needs, on a message the parser was throwing away.
     "HU",
+    # 2026-11-27 (docs/SWIM_PARSER_SPEC.md, FDPS section): every remaining record code the census saw. Each
+    # one is parsed by the generic extraction below plus the fields it adds; what happens to it is
+    # FDPS_HANDLING's decision, never a silent drop.
+    "DH", "HV", "NU", "NP", "RE", "DBRTFPI", "ET", "HH", "HT", "PT", "IH", "NL", "NI",
 })
+
+# 2026-11-27: what the ingest does with each parsed record code (docs/SWIM_PARSER_SPEC.md, FDPS table).
+#   full          -- the full upsert (a filed plan or a position report; the historical write set)
+#   full_if_newer -- the full upsert, only when the message is newer than the last FDPS message merged
+#                    into that row (DBRTFPI is a full plan, but it arrives late and out of order)
+#   merge         -- field merge only: non-null fields update an EXISTING row, never NULL over a value,
+#                    never an older message over a newer one (db_swim.merge_flight_event)
+#   merge_watched -- merge, but only for a flight on an active watch (volume or unconfirmed structure)
+#   heartbeat     -- touch updated_at only (keeps the expiry sweep honest; nothing else is trusted)
+#   no_write      -- handled, nothing to store (the message carries only what the row already has)
+#   unwritten     -- parsed and counted as NOT handled until real samples confirm its structure
+# Codes without real samples on 2026-11-27 (HX, HZ, LH, HF, RH, BA) are sampled by the census
+# (swim_client.FDPS_SAMPLE_SOURCES) so the mapping can be checked against real traffic.
+FDPS_HANDLING: dict[str, tuple[str, str]] = {
+    "FH": ("full", "filed plan"), "AH": ("full", "plan amendment"), "HU": ("full", "plan update"),
+    "TH": ("full", "track/position"), "CL": ("full", "cancellation"), "HP": ("full", "legacy"),
+    "OH": ("full", "legacy"),
+    "DBRTFPI": ("full_if_newer", "full plan, may arrive out of order"),
+    "DH": ("merge", "actual departure (OFF) + arrival estimate"),
+    "HV": ("merge", "actual arrival (ON); closes the row"),
+    "NU": ("merge", "actual departure + assigned altitude"),
+    "IH": ("merge", "actual departure"),
+    "NP": ("merge", "beacon code assignment"),
+    "RE": ("merge", "beacon code reassignment"),
+    "BA": ("merge", "beacon code (no samples yet)"),
+    "RH": ("merge", "status (no samples yet)"),
+    "ET": ("merge", "controlled departure time (TFMS stays the EDCT authority)"),
+    "HH": ("merge", "hold fix + expect-further-clearance time"),
+    "HT": ("merge_watched", "pointout: sector/facility"),
+    "PT": ("merge_watched", "pointout: sector/facility"),
+    "HX": ("merge_watched", "report only, no samples yet"),
+    "HZ": ("heartbeat", "report only; trusted for updated_at alone"),
+    "NL": ("no_write", "departure and arrival points only"),
+    "NI": ("no_write", "the common part only"),
+    "LH": ("unwritten", "structure unconfirmed (no samples)"),
+    "HF": ("unwritten", "structure unconfirmed (no samples)"),
+}
+
+
+def fdps_handling(source: str | None) -> str:
+    """The handling mode for a parsed record code ('unwritten' for anything not in FDPS_HANDLING)."""
+    return FDPS_HANDLING.get((source or "").upper(), ("unwritten", ""))[0]
 
 
 def _detect_fixm_version(xml_bytes: bytes) -> str:
@@ -661,6 +707,8 @@ def _parse_fixm30_flight_element(flight: ET.Element, raw_xml: str) -> dict | Non
         return None
 
     centre = flight.get("centre")
+    # 2026-11-27: the message's own time (flight/@timestamp), used to order merges -- never processing time.
+    message_time = (flight.get("timestamp") or "").strip() or None
 
     gufi = _text_local30(_find_local30(flight, "gufi")) or ""
 
@@ -688,6 +736,10 @@ def _parse_fixm30_flight_element(flight: ET.Element, raw_xml: str) -> dict | Non
     altitude_ft: float | None = None
     ground_speed: int | None = None
     squawk: str | None = None
+    previous_squawk: str | None = None
+    efc_time: str | None = None
+    pointout_unit: str | None = None
+    pointout_sector: str | None = None
 
     en_route = _find_local30(flight, "enRoute")
     if en_route is not None:
@@ -726,6 +778,21 @@ def _parse_fixm30_flight_element(flight: ET.Element, raw_xml: str) -> dict | Non
         squawk = _text_local30(
             _find_path_local30(en_route, "beaconCodeAssignment", "currentBeaconCode")
         )
+        # 2026-11-27: RE carries the code it replaces; kept only in raw_json, never as squawk.
+        previous_squawk = _text_local30(
+            _find_path_local30(en_route, "beaconCodeAssignment", "previousBeaconCode")
+        )
+        efc_el = _find_local30(en_route, "expectedFurtherClearanceTime")
+        if efc_el is not None:
+            efc_time = (efc_el.get("time") or "").strip() or None
+        po = _find_local30(en_route, "pointout")
+        if po is not None:
+            for role in ("receivingUnit", "originatingUnit"):
+                u = _find_local30(po, role)
+                if u is not None and (u.get("unitIdentifier") or u.get("sectorIdentifier")):
+                    pointout_unit = (u.get("unitIdentifier") or "").strip() or None
+                    pointout_sector = (u.get("sectorIdentifier") or "").strip() or None
+                    break
 
     ctl_elem = _find_local30(flight, "controllingUnit")
     controlling_facility = ctl_elem.get("unitIdentifier") if ctl_elem is not None else centre
@@ -747,11 +814,15 @@ def _parse_fixm30_flight_element(flight: ET.Element, raw_xml: str) -> dict | Non
     #     eta_estimated <- arrival > runwayPositionAndTime > runwayTime
     #                          > estimated/@time
     route_text: str | None = None
+    hold_fix: str | None = None
     agreed = _find_local30(flight, "agreed")
     if agreed is not None:
         route_elem = _find_local30(agreed, "route")
         if route_elem is not None:
             route_text = (route_elem.get("nasRouteText") or "").strip() or None
+            hold_el = _find_local30(route_elem, "holdFix")
+            if hold_el is not None:
+                hold_fix = (hold_el.get("fix") or "").strip() or None
 
     eta_estimated: str | None = None
     if arr_elem is not None:
@@ -768,10 +839,27 @@ def _parse_fixm30_flight_element(flight: ET.Element, raw_xml: str) -> dict | Non
     # left days-old times on callsign-keyed rows reused across days).
     etd_estimated: str | None = None
     # 2026-11-19: AH (amendment) and HU (plan update) share FH's structure (SFDPS reference manual v2.1.4)
-    if dep_elem is not None and source in ("FH", "AH", "HU"):
+    # 2026-11-27: DBRTFPI is a full plan too.
+    if dep_elem is not None and source in ("FH", "AH", "HU", "DBRTFPI"):
         etd_el = _find_path_local30(dep_elem, "runwayPositionAndTime", "runwayTime", "estimated")
         if etd_el is not None:
             etd_estimated = (etd_el.get("time") or "").strip() or None
+
+    # 2026-11-27 (SWIM_PARSER_SPEC FDPS table): actual runway times (DH/NU/IH: OFF; HV: ON), the ET
+    # controlled departure time, and NU's assigned altitude. SWIM-asserted; ADS-B never sets these.
+    def _rwy_time(elem, kind):
+        el = _find_path_local30(elem, "runwayPositionAndTime", "runwayTime", kind) if elem is not None else None
+        return ((el.get("time") or "").strip() or None) if el is not None else None
+    actual_departure = _rwy_time(dep_elem, "actual")
+    actual_arrival = _rwy_time(arr_elem, "actual")
+    controlled_departure = _rwy_time(dep_elem, "controlled") if source == "ET" else None
+    assigned_altitude_ft: int | None = None
+    asg = _find_path_local30(flight, "assignedAltitude", "simple")
+    if asg is not None:
+        try:
+            assigned_altitude_ft = int(float(_text_local30(asg) or ""))
+        except ValueError:
+            pass
 
     return {
         "source": source,
@@ -791,6 +879,16 @@ def _parse_fixm30_flight_element(flight: ET.Element, raw_xml: str) -> dict | Non
         "route_text": route_text,
         "eta_estimated": eta_estimated,
         "etd_estimated": etd_estimated,
+        "message_time": message_time,
+        "actual_departure": actual_departure,
+        "actual_arrival": actual_arrival,
+        "controlled_departure": controlled_departure,
+        "assigned_altitude_ft": assigned_altitude_ft,
+        "previous_squawk": previous_squawk,
+        "hold_fix": hold_fix,
+        "efc_time": efc_time,
+        "pointout_unit": pointout_unit,
+        "pointout_sector": pointout_sector,
         "raw_xml": raw_xml,
     }
 
@@ -1756,6 +1854,94 @@ def write_flight_event(parsed: dict) -> bool:
     return True
 
 
+# ── 2026-11-27: partial record codes (docs/SWIM_PARSER_SPEC.md FDPS section) ─────────────────────
+# Which parsed fields each partial code may merge. Anything not listed is ignored for that code: e.g.
+# HT also carries a departure actual time, but only DH/NU/IH/HV are trusted for OFF/ON.
+_MERGE_FIELDS: dict[str, tuple[str, ...]] = {
+    "DH": ("actual_off_at", "arrival_time", "aircraft_type"),
+    "HV": ("actual_off_at", "actual_on_at", "status"),
+    "NU": ("actual_off_at", "assigned_altitude_ft"),
+    "IH": ("actual_off_at",),
+    "NP": ("squawk",), "RE": ("squawk",), "BA": ("squawk",),
+    "RH": ("status",),
+    "ET": ("controlled_departure_at",),
+    "HH": (),
+    "HT": ("controlling_facility", "sector"), "PT": ("controlling_facility", "sector"),
+    "HX": ("status", "squawk"),
+}
+
+
+def _merge_fields(parsed: dict) -> dict:
+    src = (parsed.get("source") or "").upper()
+    status = (parsed.get("flight_status") or "").lower() or None
+    if src == "HV" and parsed.get("actual_arrival"):
+        status = "landed"
+    every = {
+        "actual_off_at": _iso_epoch(parsed.get("actual_departure")),
+        "actual_on_at": _iso_epoch(parsed.get("actual_arrival")),
+        "arrival_time": _iso_epoch(parsed.get("eta_estimated")),
+        "aircraft_type": parsed.get("aircraft_type"),
+        "assigned_altitude_ft": parsed.get("assigned_altitude_ft"),
+        "squawk": parsed.get("squawk"),
+        "status": status,
+        "controlled_departure_at": _iso_epoch(parsed.get("controlled_departure")),
+        "controlling_facility": parsed.get("pointout_unit"),
+        "sector": parsed.get("pointout_sector"),
+    }
+    return {k: every[k] for k in _MERGE_FIELDS.get(src, ()) if every.get(k) is not None}
+
+
+def write_flight_event_merge(parsed: dict) -> bool:
+    """Field-merge a partial FDPS record (FDPS_HANDLING mode 'merge' / 'merge_watched' /
+    'heartbeat') into its existing flight_events row. Never inserts a row and never writes NULL
+    over a value; an older message than the row's last merged one changes nothing. HH also records
+    the hold in fdps_holds. Returns True when something was written. Non-fatal."""
+    flight_id = parsed.get("gufi") or parsed.get("callsign") or ""
+    if not flight_id:
+        return False
+    src = (parsed.get("source") or "").upper()
+    try:
+        from common import db_swim
+        if fdps_handling(src) == "heartbeat":
+            return db_swim.touch_flight_event(flight_id)
+        msg_at = _iso_epoch(parsed.get("message_time"))
+        wrote = db_swim.merge_flight_event(flight_id, _merge_fields(parsed), msg_at)
+        if src == "HH":
+            wrote = db_swim.insert_fdps_hold(flight_id, parsed.get("hold_fix"),
+                                             _iso_epoch(parsed.get("efc_time")), msg_at) or wrote
+    except Exception as e:
+        log.debug("fdps: merge failed for %s (non-fatal): %s", src, e)
+        return False
+    if wrote:
+        _note_flight_event_written(src)
+    return wrote
+
+
+def write_flight_event_if_newer(parsed: dict) -> bool:
+    """DBRTFPI: a full plan, written through the normal upsert only when the message is newer than
+    the last FDPS message merged into that row (it arrives late and out of order). The row's
+    fdps_msg_at then moves to this message's time."""
+    flight_id = parsed.get("gufi") or parsed.get("callsign") or ""
+    msg_at = _iso_epoch(parsed.get("message_time"))
+    try:
+        from common import db_swim
+        prev = db_swim.get_flight_event_msg_at(flight_id) if flight_id else None
+    except Exception as e:
+        log.debug("fdps: DBRTFPI age check failed (non-fatal): %s", e)
+        return False
+    if msg_at is None or (prev is not None and msg_at < prev):
+        return False
+    if not write_flight_event(parsed):
+        return False
+    try:
+        with db.conn() as c:
+            c.execute("UPDATE flight_events SET fdps_msg_at=? WHERE flight_id=?"
+                      " AND COALESCE(fdps_msg_at, 0) <= ?", (msg_at, flight_id, msg_at))
+    except Exception as e:
+        log.debug("fdps: DBRTFPI msg time not recorded (non-fatal): %s", e)
+    return True
+
+
 # 2026-10-18 (leak hygiene): the per-message INFO line "fdps: wrote flight_event
 # for <callsign or GUFI> ..." put a registration in the journal on every GA / N-number
 # flight (their callsign IS the tail), several per second. Now: the per-message line
@@ -1905,6 +2091,34 @@ def _iso_epoch(v: str | None) -> float | None:
         return None
 
 
+# 2026-11-27: FDPS actual runway times as SWIM-asserted OOOI for a watched flight, through the authority
+# gate (forward-only; FDPS is SWIM tier 40). A time outside the occurrence window (older than 3 h or more
+# than 10 min ahead) is a different leg or a replay and is ignored -- yesterday's plan once repointed a
+# watch (memory: FDPS occurrence window).
+_WATCH_OOOI_CODES = {"DH": ("off", "actual_departure"), "NU": ("off", "actual_departure"),
+                     "IH": ("off", "actual_departure"), "HV": ("on", "actual_arrival")}
+FDPS_OOOI_MAX_AGE_S = 3 * 3600
+FDPS_OOOI_MAX_AHEAD_S = 600
+
+
+def _apply_fdps_oooi(entry: dict, parsed: dict, callsign: str, hit) -> bool:
+    phase, key = _WATCH_OOOI_CODES[parsed.get("source", "")]
+    at = _iso_epoch(parsed.get(key))
+    if at is None:
+        return False
+    now = time.time()
+    if now - at > FDPS_OOOI_MAX_AGE_S or at - now > FDPS_OOOI_MAX_AHEAD_S:
+        return False
+    stamp = datetime.fromtimestamp(at, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    if not db.update_watchlist_oooi_phase_authoritative(entry["id"], phase, source="fdps",
+                                                         updated_at=stamp):
+        return False
+    word = "departed" if phase == "off" else "landed"
+    hit(entry["id"], f"{callsign} {word} {stamp[11:16]}Z (FDPS {parsed.get('source')})",
+        {**parsed, "watchlist_trigger": f"fdps_{phase}"}, priority=3)
+    return True
+
+
 def check_fdps_watchlist(parsed: dict) -> None:
     """
     Check a parsed FDPS event against active flight watchlist entries.
@@ -1912,7 +2126,8 @@ def check_fdps_watchlist(parsed: dict) -> None:
     CL, and significant approach events for TH.
     """
     source = parsed.get("source", "")
-    if source not in ("FH", "TH", "CL"):
+    if source not in ("FH", "TH", "CL") and source not in _WATCH_OOOI_CODES and \
+            fdps_handling(source) != "merge_watched":
         return
 
     try:
@@ -1972,6 +2187,14 @@ def check_fdps_watchlist(parsed: dict) -> None:
                                     priority=4)
                 _fire_fdps_nas_alert(callsign, entry.get("hex_id") or "", parsed,
                                      dist_nm=None)
+
+            elif source in _WATCH_OOOI_CODES:
+                _apply_fdps_oooi(entry, parsed, callsign, watchlist_event_hit)
+
+            if fdps_handling(source) == "merge_watched":
+                # HT/PT pointouts and HX reports: merged only for a watched flight (volume, and HX's
+                # structure is still unconfirmed). Same merge rules as every partial code.
+                write_flight_event_merge(parsed)
         except Exception as e:
             log.error("fdps watchlist event for %s: %s", callsign, e)
 

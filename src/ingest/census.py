@@ -34,6 +34,13 @@ SAMPLE_DIR = os.environ.get("SWIM_SAMPLE_DIR", "/var/lib/corporatetraveldc/swim-
 SAMPLES_PER_TYPE_PER_DAY = 5
 SAMPLE_KEEP_DAYS = 14
 SAMPLE_MAX_BYTES = 64 * 1024
+# 2026-11-27 (docs/SWIM_PARSER_SPEC.md step 0, item 5): every fi/RAPT sample was cut at 64 KiB and none parsed.
+# Types matching LARGE_SAMPLE_RE keep up to LARGE_SAMPLE_MAX_BYTES, but only LARGE_SAMPLES_PER_TYPE_PER_DAY a day
+# (worst case 2 types x 2 x 1 MiB x 14 days = 56 MiB). A sample that is still cut ends with a marker comment, so
+# a parser author knows the XML is incomplete instead of guessing.
+LARGE_SAMPLE_RE = re.compile(os.environ.get("SWIM_CENSUS_LARGE_SAMPLE_RE", r"(^|[/_])RAPT$"))
+LARGE_SAMPLE_MAX_BYTES = 1024 * 1024
+LARGE_SAMPLES_PER_TYPE_PER_DAY = 2
 DROP_ALERT_PER_HOUR = int(os.environ.get("SWIM_CENSUS_DROP_ALERT_PER_HOUR", "100"))
 # 2026-11-21 (NAS tripwire Phase 0): per-destination counts and sizes for the feeds whose next decoders
 # key on the JMS destination (STDDS ISMC codes, TBFM kind + PER/RTM, SFDPS ERGMP). Rows go to the same
@@ -61,9 +68,13 @@ _dest_seen: dict[tuple[int, str], set[str]] = {}          # (hour, feed) -> dest
 _dest_bytes: dict[tuple[int, str, str], int] = {}         # (hour, feed, dest) -> bytes not yet flushed
 
 # attribute / element names whose VALUES identify an aircraft; redacted in stored samples
+# 2026-11-27 (SWIM_PARSER_SPEC step 0, item 3): TFMS qualifiedAircraftId/aircraftId and every gufi went through
+# unredacted; igtd (the TFMS initial gate time of departure, keyed to one flight) and computerId/idNumber (an
+# ERAM flight's computer id) identify a flight too.
 _ID_ATTRS = ("aircraftIdentification", "acid", "callsign", "callSign", "registration",
              "aircraftRegistration", "aircraftAddress", "icao24", "modeSCode", "mode_s",
-             "beaconCode", "squawk", "tailNumber", "flightIdentification")
+             "beaconCode", "squawk", "tailNumber", "flightIdentification",
+             "aircraftId", "gufi", "igtd", "idNumber")
 _ATTR_RE = re.compile(r'\b(' + "|".join(_ID_ATTRS) + r')="[^"]*"')
 _ELEM_RE = re.compile(r'<((?:\w+:)?(' + "|".join(_ID_ATTRS) + r'))(\s[^>]*)?>[^<]*</\1>')
 _SAFE = re.compile(r"[^A-Za-z0-9_.-]+")
@@ -174,15 +185,16 @@ def _maybe_sample(feed: str, mt: str, payload: bytes | str, t: float) -> None:
     day = _day(t)
     k = (day, feed, mt)
     with _lock:
+        large = bool(LARGE_SAMPLE_RE.search(mt))
         n = _samples.get(k, 0)
-        if n >= SAMPLES_PER_TYPE_PER_DAY:
+        if n >= (LARGE_SAMPLES_PER_TYPE_PER_DAY if large else SAMPLES_PER_TYPE_PER_DAY):
             return
         _samples[k] = n + 1
     # 2026-11-20: the TFDM consumer hands over a bytearray; str() of it wrote "bytearray(b'...')"
     # (Python repr, escaped) instead of the XML, so no TFDM sample parsed as XML.
     text = (bytes(payload).decode("utf-8", "replace") if isinstance(payload, (bytes, bytearray, memoryview))
             else str(payload))
-    text = redact(text[:SAMPLE_MAX_BYTES])
+    text = _cap(text, LARGE_SAMPLE_MAX_BYTES if large else SAMPLE_MAX_BYTES)
     d = os.path.join(SAMPLE_DIR, _SAFE.sub("_", feed), day)
     try:
         os.makedirs(d, mode=0o700, exist_ok=True)
@@ -193,6 +205,36 @@ def _maybe_sample(feed: str, mt: str, payload: bytes | str, t: float) -> None:
     except OSError as e:
         _samples_disabled = True
         log.warning("census: sample store %s not writable (%s); samples disabled, counts continue", SAMPLE_DIR, e)
+
+
+def _cap(text: str, max_chars: int) -> str:
+    """Redact, cutting at max_chars first; a cut sample ends with a marker naming its full length."""
+    if len(text) <= max_chars:
+        return redact(text)
+    return redact(text[:max_chars]) + f"\n<!-- census: truncated at {max_chars} of {len(text)} characters -->\n"
+
+
+def write_private_capture(directory: str, name: str, payload: bytes | str,
+                          max_chars: int = SAMPLE_MAX_BYTES) -> str | None:
+    """2026-11-27 (SWIM_PARSER_SPEC step 0, item 4): the one way a parser's debug capture reaches disk.
+
+    The directory is created (or tightened) to 0700 and the file written 0600, identifiers redacted with the
+    census rules, the text capped at max_chars. Returns the path, or None on failure (logged, never raised),
+    so a capture can never stop ingest. `name` is reduced to safe characters."""
+    try:
+        text = (bytes(payload).decode("utf-8", "replace") if isinstance(payload, (bytes, bytearray, memoryview))
+                else str(payload))
+        os.makedirs(directory, mode=0o700, exist_ok=True)
+        os.chmod(directory, 0o700)
+        path = os.path.join(directory, _SAFE.sub("_", name) or "empty")
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        os.fchmod(fd, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(_cap(text, max_chars))
+        return path
+    except OSError as e:
+        log.warning("debug capture to %s failed: %s", directory, e)
+        return None
 
 
 def _age_out(now: float) -> None:
