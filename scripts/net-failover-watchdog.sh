@@ -280,12 +280,25 @@ probe_iface() {
         fi
     done
     for ip in ${PROBE_IPS}; do
-        if curl -sk --interface "${ifc}" --max-time 5 -o /dev/null \
-                "https://${ip}/" 2>/dev/null; then
+        if probe_tls "${ifc}" "${ip}"; then
             return 0
         fi
     done
     return 1
+}
+
+# 2026-11-29: the box's own DoH to a known resolver address is dropped (config/dns-lock); these probe addresses are
+# such resolvers. The TCP:443 fallback therefore runs with the ctdc-probe group, which config/dns-lock lets reach
+# only the probe addresses on tcp/443. `sg` checks /etc/group, so no re-login is needed; without the group (not
+# installed yet) the plain curl runs, as before. ifc and ip are validated first: sg runs the command through sh.
+probe_tls() {
+    local ifc="$1" ip="$2"
+    [[ "${ifc}" =~ ^[A-Za-z0-9_.-]{1,15}$ && "${ip}" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] || return 1
+    if getent group ctdc-probe 2>/dev/null | cut -d: -f4 | tr ',' '\n' | grep -qx "$(id -un)"; then
+        sg ctdc-probe -c "curl -sk --interface '${ifc}' --max-time 5 -o /dev/null 'https://${ip}/'" 2>/dev/null
+    else
+        curl -sk --interface "${ifc}" --max-time 5 -o /dev/null "https://${ip}/" 2>/dev/null
+    fi
 }
 
 source "$(dirname "${BASH_SOURCE[0]}")/lib/net_failover_routes.sh"

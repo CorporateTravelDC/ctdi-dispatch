@@ -43,3 +43,24 @@ block would cut it off.
 
 **Undo:** `--remove` unloads the table and the unit. The previous Unbound file is kept as
 `60-tailscale-magicdns.conf.bak-<UTC>`.
+
+## Encrypted DNS from this box (2026-11-29)
+
+Operator: "disable encrypted DNS outbound unless it's coming through Pi-hole or Unbound." The same table now also
+catches the box's own **DoT** (tcp/udp 853, already in the plain-DNS rule), **DoQ** (udp 8853) and **DoH** (tcp/udp
+443 to a known public resolver address). Pi-hole already blocks DoH resolver *names* (the aggressive-encrypted-dns
+profile), so a process on this box can't bootstrap DoH by name; this closes the hard-coded-address path.
+
+- **The address list** is HaGeZi's `ips/doh.txt`, the one `config/exit-node` already drops for forwarded peers. It is
+  copied from the live exit-node table when that table is loaded, otherwise downloaded at apply time (never on the
+  metered hotspot). No copy is committed. Re-run the apply to refresh it.
+- **Its own switch.** `--doh-audit` counts and logs by UID (`ctdc-doh-out `) and blocks nothing; `--doh-enforce`
+  rejects. Each keeps the plain-DNS mode as installed, and `--audit` / `--enforce` keep the encrypted-DNS mode, so
+  neither switch can loosen the other. `--status` shows both modes, the counters, the list size and which UIDs tried
+  in the last 24 h.
+- **The one exception: the uplink health probes.** The failover watchdog's TCP:443 fallback and the WiFi SDIO
+  recovery check connect to 1.1.1.1, 8.8.8.8 and 9.9.9.9 on 443 (Google and Quad9 do not answer on 80, and the probes
+  deliberately cover three providers). They run with the `ctdc-probe` group (the watchdog through `sg`, which checks
+  `/etc/group`, so no re-login is needed; the root WiFi check sets its effective group for the probe socket). That
+  group may reach only the probe addresses (`CTDC_PROBE_IPS`), only on tcp/443.
+- **Order:** `--doh-audit`, watch `--status` for a day or two (only expected UIDs, ideally none), then `--doh-enforce`.

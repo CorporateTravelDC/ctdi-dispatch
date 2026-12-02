@@ -8,6 +8,13 @@
 #   --audit      install the nft table with verdict accept: bypassers are counted and logged (UID), nothing blocked;
 #                the tailnet port-53 redirect to Pi-hole is live
 #   --enforce    the same table with verdict reject: only Unbound reaches outside DNS
+#                2026-11-29: both modes also cover ENCRYPTED DNS from this box (DoT 853, DoQ 8853, DoH = 443 to a known
+#                resolver address). The address list is copied from the live exit-node table, or downloaded from
+#                HaGeZi (never on the metered hotspot); the ctdc-probe group (the uplink health probes) may reach only
+#                the probe addresses on tcp/443. CTDC_PROBE_IPS overrides the probe list (default 1.1.1.1 8.8.8.8 9.9.9.9).
+#   --doh-audit  encrypted DNS: count and log by UID, block nothing (the plain-DNS mode is kept as installed)
+#   --doh-enforce encrypted DNS: reject (the plain-DNS mode is kept as installed)
+#                --audit / --enforce keep the installed encrypted-DNS mode (audit when none is installed yet)
 #   --status     counters, mode, and whether the unit is active
 #   --remove     unload the table, disable and remove the unit and the rendered file
 # Prints counts and names only; never a query, a payload or a secret.
@@ -18,14 +25,55 @@ NFT_FILE=/etc/nftables.d/ctdc-dnslock.nft
 UNIT=corporatetraveldc-dnslock.service
 UNIT_FILE=/etc/systemd/system/$UNIT
 UB_CONF=/etc/unbound/conf.d/60-tailscale-magicdns.conf
+DOH_URL='https://raw.githubusercontent.com/hagezi/dns-blocklists/main/ips/doh.txt'
+PROBE_GROUP=ctdc-probe
+PROBE_MEMBER="${CTDC_PROBE_MEMBER:-corporatetraveldc}"
+PROBE_IPS="${CTDC_PROBE_IPS:-1.1.1.1 8.8.8.8 9.9.9.9}"
 die() { echo "dns-lock: $*" >&2; exit 1; }
 (( EUID == 0 )) || die "run as root (sudo)"
 
-install_table() {   # $1 = accept | reject
-  local verdict="$1" tmp
+doh_elements() {   # $1 = 4 | 6 -> nft element lines (may be empty)
+  local fam="$1" js out
+  js="$("$NFT" -j list set inet ctdc_exitnode "doh_ip${fam}" 2>/dev/null || true)"
+  out="$(python3 "$HERE/doh_list.py" from-nft-json "$fam" <<< "$js")"
+  if [[ -z "$out" && "$fam" == 4 ]]; then
+    if [[ "$(awk '$2=="00000000"{print $8, $1}' /proc/net/route | sort -n | head -1 | cut -d' ' -f2)" == enu1 ]]; then
+      echo "dns-lock: the exit-node list is not loaded and the uplink is the metered hotspot: no download" >&2
+    else
+      out="$(curl -fsS --max-time 30 "$DOH_URL" 2>/dev/null | python3 "$HERE/doh_list.py" from-text "$fam")" || out=""
+    fi
+  fi
+  printf '%s' "$out"
+}
+
+probe_group() {   # the uplink health probes' group; ensures it exists and the operator is in it
+  getent group "$PROBE_GROUP" >/dev/null || groupadd -r "$PROBE_GROUP"
+  id -nG "$PROBE_MEMBER" 2>/dev/null | tr ' ' '\n' | grep -qx "$PROBE_GROUP" || gpasswd -a "$PROBE_MEMBER" "$PROBE_GROUP" >/dev/null
+}
+
+installed_verdict() {   # $1 = dns_bypass | doh_out -> accept | reject | (empty)
+  grep -oE "name \"$1\" (accept|reject)" "$NFT_FILE" 2>/dev/null | awk '{print $NF}' | head -1
+}
+
+install_table() {   # $1 = plain-DNS verdict, $2 = encrypted-DNS verdict (accept | reject)
+  local verdict="$1" doh_verdict="$2" tmp d4 d6 probes rules
   tmp="$(mktemp)"; trap 'rm -f "$tmp"' RETURN
-  sed "s/@VERDICT@/${verdict}/" "$HERE/ctdc-dnslock.nft" > "$tmp"
-  grep -q '@VERDICT@' "$tmp" && die "verdict placeholder left in the rendered table"
+  probe_group
+  probes="$(python3 "$HERE/doh_list.py" probes "$PROBE_IPS")" || die "CTDC_PROBE_IPS is not a list of public IPv4 addresses"
+  d4="$(doh_elements 4)"; d6="$(doh_elements 6)"
+  [[ -n "$d4" ]] || echo "dns-lock: WARNING: no DoH address list (DoH by address is not covered until a re-run); DoT/DoQ are" >&2
+  rules="        meta skgid \"${PROBE_GROUP}\" ip daddr { ${probes} } tcp dport 443 accept"
+  python3 - "$HERE/ctdc-dnslock.nft" "$tmp" "$verdict" "$rules" "$d4" "$d6" "$doh_verdict" <<'PY'
+import sys
+src, out, verdict, rules, d4, d6, doh_verdict = sys.argv[1:8]
+s = open(src).read()
+def elems(lines):
+    return f"        elements = {{\n{lines}\n        }}" if lines.strip() else ""
+s = (s.replace("@DOH_VERDICT@", doh_verdict).replace("@VERDICT@", verdict).replace("@PROBE_RULES@", rules)
+      .replace("@DOH_IP4_ELEMENTS@", elems(d4)).replace("@DOH_IP6_ELEMENTS@", elems(d6)))
+open(out, "w").write(s)
+PY
+  grep -q '@[A-Z0-9_]*@' "$tmp" && die "a placeholder was left in the rendered table"
   "$NFT" -c -f "$tmp" || die "nft syntax check failed; nothing installed"
   install -d -m 0755 /etc/nftables.d
   install -m 0644 -o root -g root "$tmp" "$NFT_FILE"
@@ -33,13 +81,19 @@ install_table() {   # $1 = accept | reject
   systemctl daemon-reload
   systemctl enable "$UNIT" >/dev/null 2>&1
   systemctl restart "$UNIT"
-  echo "dns-lock: table loaded, verdict for bypassers = ${verdict}"
+  echo "dns-lock: table loaded, plain-DNS bypass = ${verdict}, encrypted DNS = ${doh_verdict}"
 }
 
 status() {
-  echo "dns-lock: unit $(systemctl is-active "$UNIT" 2>/dev/null || true), mode $(grep -oE 'name "dns_bypass" (accept|reject)' "$NFT_FILE" 2>/dev/null | awk '{print $NF}' || echo none)"
+  echo "dns-lock: unit $(systemctl is-active "$UNIT" 2>/dev/null || true), plain DNS $(installed_verdict dns_bypass || true), encrypted DNS $(installed_verdict doh_out || true) (accept = audit, reject = enforce)"
   "$NFT" list counter inet ctdc_dnslock dns_bypass 2>/dev/null | grep -oE 'packets [0-9]+' | sed 's/^/   bypass /' || echo "   (table not loaded)"
   "$NFT" list counter inet ctdc_dnslock dns_tailnet_redirect 2>/dev/null | grep -oE 'packets [0-9]+' | sed 's/^/   tailnet redirect /' || true
+  "$NFT" list counter inet ctdc_dnslock doh_out 2>/dev/null | grep -oE 'packets [0-9]+' | sed 's/^/   encrypted DNS (DoH\/DoT\/DoQ) /' || true
+  printf '   DoH address list: %s v4, %s v6\n' \
+    "$("$NFT" -j list set inet ctdc_dnslock doh_ip4 2>/dev/null | python3 "$HERE/doh_list.py" from-nft-json 4 | grep -c . || true)" \
+    "$("$NFT" -j list set inet ctdc_dnslock doh_ip6 2>/dev/null | python3 "$HERE/doh_list.py" from-nft-json 6 | grep -c . || true)"
+  echo "   who tried (last 24 h, UIDs only):"
+  journalctl -k --since -24h -g 'ctdc-doh-out |ctdc-dns-bypass ' -o cat 2>/dev/null | grep -oE 'UID=[0-9]+' | sort | uniq -c | sed 's/^/     /' || true
 }
 
 unbound_zone() {
@@ -67,11 +121,14 @@ unbound_zone() {
 
 case "${1:-}" in
   --unbound) unbound_zone ;;
-  --audit)   install_table accept; status ;;
-  --enforce) install_table reject; status ;;
+  --audit)   e="$(installed_verdict doh_out)"; install_table accept "${e:-accept}"; status ;;
+  --enforce) e="$(installed_verdict doh_out)"; install_table reject "${e:-accept}"; status ;;
+  --doh-audit)   d="$(installed_verdict dns_bypass)"; install_table "${d:-accept}" accept; status ;;
+  --doh-enforce) d="$(installed_verdict dns_bypass)"; [[ -n "$d" ]] || die "install the plain-DNS lock first (--audit)"
+                 install_table "$d" reject; status ;;
   --status)  status ;;
   --remove)  systemctl disable --now "$UNIT" 2>/dev/null || true
              "$NFT" delete table inet ctdc_dnslock 2>/dev/null || true
              rm -f "$NFT_FILE" "$UNIT_FILE"; systemctl daemon-reload; echo "dns-lock: removed" ;;
-  *) die "usage: apply.sh --unbound | --audit | --enforce | --status | --remove" ;;
+  *) die "usage: apply.sh --unbound | --audit | --enforce | --doh-audit | --doh-enforce | --status | --remove" ;;
 esac

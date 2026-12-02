@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import configparser
 import fcntl
+import grp
 import json
 import os
 from pathlib import Path
@@ -55,8 +56,18 @@ class System:
         return subprocess.run(argv, capture_output=True, text=True, timeout=timeout, check=False)
 
     def probe(self, interface):
+        # 2026-11-29: config/dns-lock drops this box's own traffic to known DoH resolvers on 443, and the probe
+        # addresses are such resolvers; the socket is created with the ctdc-probe group, which may reach only
+        # them, only on tcp/443. Without the group the probe runs as before.
+        try:
+            probe_gid = grp.getgrnam('ctdc-probe').gr_gid
+        except KeyError:
+            probe_gid = None
         for address in PROBES:
+            old = os.getegid()
             try:
+                if probe_gid is not None:
+                    os.setegid(probe_gid)
                 with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
                     s.settimeout(2)
                     s.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, interface.encode() + b'\0')
@@ -64,6 +75,9 @@ class System:
                 return True
             except OSError:
                 pass
+            finally:
+                if probe_gid is not None:
+                    os.setegid(old)
         return False
 
     def route(self):
