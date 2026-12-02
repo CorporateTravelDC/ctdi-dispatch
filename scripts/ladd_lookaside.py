@@ -32,6 +32,7 @@ import os
 import sys
 from pathlib import Path
 
+_RESTORE_KIND, _RESTORE_FALLBACK = "ladd-restore", "baseline"   # import_ledger kinds (see restore_from_backups)
 ROLES = ("master_before", "filter", "remove", "master_after", "baseline", "backup")
 DDL = """CREATE TABLE IF NOT EXISTS faa_ladd_lookaside (
     import_seq  INTEGER NOT NULL,
@@ -246,8 +247,11 @@ def restore_from_backups(t: Path, k: bytes, sources: list[dict]) -> dict:
     counts["ok"] = (counts["backups_missing_from_master"] == 0 and counts["backups_not_protected"] == 0
                     and counts["master_not_protected"] == 0 and counts["removals_still_protected"] == 0)
     body = {a: v for a, v in counts.items()}
-    e = import_ledger.stamp("ladd-restore", sources, body,
-                            note="operator 2026-12-01: 11-04 backup = baseline, plus last night's; add only, by hash")
+    # 2026-12-02: this script runs in the poller container, whose image can predate 'ladd-restore' joining
+    # import_ledger.KINDS (it stopped twice at this line); fall back to 'baseline', marked in the note.
+    kind = _RESTORE_KIND if _RESTORE_KIND in import_ledger.KINDS else _RESTORE_FALLBACK
+    e = import_ledger.stamp(kind, sources, body,
+                            note=("" if kind == _RESTORE_KIND else "ladd-restore: ") + "operator 2026-12-01: 11-04 backup = baseline, plus last night's; add only, by hash")
     counts["ledger_seq"] = e["seq"]
     with _db().conn() as c:
         if b:

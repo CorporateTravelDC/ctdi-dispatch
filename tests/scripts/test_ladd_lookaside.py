@@ -124,5 +124,18 @@ def test_every_ledger_kind_the_script_stamps_is_a_real_kind():
     """2026-12-02: the restore test stubbed import_ledger.stamp, so 'ladd-restore' was never checked against
     import_ledger.KINDS and the live restore stopped at its ledger entry. Read the kinds from the script itself."""
     import re
-    kinds = set(re.findall(r'import_ledger\.stamp\(\s*"([a-z-]+)"', SCRIPT.read_text()))
+    src = SCRIPT.read_text()
+    kinds = set(re.findall(r'import_ledger\.stamp\(\s*"([a-z-]+)"', src))
+    kinds |= set(re.findall(r'_RESTORE_KIND, _RESTORE_FALLBACK = "([a-z-]+)", "([a-z-]+)"', src)[0])
     assert kinds and kinds <= set(import_ledger.KINDS), kinds - set(import_ledger.KINDS)
+
+
+def test_restore_falls_back_when_the_container_ledger_is_older(la, tmp_path, monkeypatch):
+    """2026-12-02: the poller image predated 'ladd-restore'; the restore must still write its entry."""
+    seen = {}
+    monkeypatch.setattr(import_ledger, "KINDS", tuple(k for k in import_ledger.KINDS if k != "ladd-restore"))
+    monkeypatch.setattr(import_ledger, "stamp", lambda kind, *a, **k: seen.update(kind=kind, note=k.get("note", "")) or {"seq": 91})
+    _put(A)
+    (tmp_path / "night.lst").write_text(A + "\n" + B + "\n")
+    assert la.restore_from_backups(tmp_path, K, [])["ok"]
+    assert seen["kind"] == "baseline" and seen["note"].startswith("ladd-restore: ")
