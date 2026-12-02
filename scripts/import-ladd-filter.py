@@ -158,10 +158,12 @@ def main() -> None:
     # 2026-11-04: a removal matches every stored form of an identifier (N01AB / 01AB), as _apply_removals deletes
     removed_forms = {k for r in removed for k in db.ladd_lookup_keys(r)}
     effective = {x for x in combined if not any(k in removed_forms for k in db.ladd_lookup_keys(x))}
-    diff = {"would_add": len(effective - loaded), "would_drop": len(loaded - effective)}
-    identical = bool(combined) and diff["would_add"] == 0 and diff["would_drop"] == 0
-    print(f"[import-ladd-filter] vs loaded table: +{diff['would_add']} / -{diff['would_drop']} "
-          f"-- identical to loaded: {'yes' if identical else 'no'}")
+    # 2026-12-01 (operator): additive only. Entries on the list but not in this file are KEPT (only a removal file
+    # takes one off), so they are reported as kept, never as dropped.
+    diff = {"would_add": len(effective - loaded), "not_in_file_kept": len(loaded - effective)}
+    identical = bool(combined) and diff["would_add"] == 0
+    print(f"[import-ladd-filter] vs loaded table: +{diff['would_add']} new; {diff['not_in_file_kept']} listed but not "
+          f"in this file (kept: only a removal file takes an entry off) -- adds nothing new: {'yes' if identical else 'no'}")
 
     if stamp_only:
         from common import import_ledger
@@ -175,7 +177,14 @@ def main() -> None:
               f"{entry['entry_hash'][:16]} ({len(sources)} source file(s) hashed)")
         return
 
-    after = db.faa_upsert_ladd(sorted(combined)) if combined else before
+    # ADD only (2026-12-01, operator): never a replace. The insert is done here rather than through
+    # db.faa_upsert_ladd so it is add-only even in an image built before that function stopped replacing.
+    if combined:
+        import time as _time
+        _now = _time.time()
+        with db.conn() as c:
+            c.executemany("INSERT OR IGNORE INTO faa_ladd_aircraft (n_number, updated_at) VALUES (?, ?)",
+                          [(n, _now) for n in sorted(combined)])
 
     with db.conn() as c:
         for rp in remove_paths:

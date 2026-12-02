@@ -3522,16 +3522,23 @@ async def _resolve_operator_identity(request: Request) -> dict:
     return identity
 
 
-async def _fetch_one_rss(client: "httpx.AsyncClient", feed: dict, cache_prefix: str) -> list[dict]:
-    """Fetch and cache a single RSS feed dict {name, url}. Returns normalised items."""
+async def _fetch_one_rss(client: "httpx.AsyncClient", feed: dict, cache_prefix: str,
+                         max_redirects: int = 3) -> list[dict]:
+    """Fetch and cache a single RSS feed dict {name, url}. Returns normalised items.
+    2026-11-29: through shared.ssrf_guard.safe_get_async -- the address is checked and pinned, every redirect hop
+    re-checked (at most max_redirects, never https -> http); the only internal destination is the self-hosted
+    RSS-Bridge (feed_resolve.RSS_BRIDGE_BASE). A user feed could otherwise point at the tailnet (100.64/10, which
+    the old check let through) or redirect there."""
     cache_key = f"{cache_prefix}:{feed['url']}"
     now = time.time()
     cached = _rss_cache.get(cache_key)
     if cached and (now - cached[0]) < _RSS_TTL:
         return cached[1]
     try:
-        r = await client.get(feed["url"],
-                             headers={"User-Agent": "corporatetraveldc-dispatch/1.0"})
+        from shared.feed_resolve import RSS_BRIDGE_BASE
+        from shared.ssrf_guard import safe_get_async
+        r = await safe_get_async(client, feed["url"], headers={"User-Agent": "corporatetraveldc-dispatch/1.0"},
+                                 timeout=12, max_redirects=max_redirects, allow_bases=(RSS_BRIDGE_BASE,))
         if r.status_code == 200:
             parsed = _parse_rss(r.content, feed["name"])
             _rss_cache[cache_key] = (now, parsed)
@@ -3568,7 +3575,7 @@ async def rss_feed(request: Request, category: str = "corporate_intel", limit: i
     all_feeds     = catalog_feeds + user_feeds
 
     all_items: list[dict] = []
-    async with httpx.AsyncClient(timeout=12, follow_redirects=True) as client:
+    async with httpx.AsyncClient(timeout=12, follow_redirects=False, trust_env=False) as client:
         for feed in all_feeds:
             items = await _fetch_one_rss(client, feed, category)
             # 2026-08-07: provenance passthrough for entity_tracking's
@@ -3697,7 +3704,7 @@ async def rss_custom(url: str, name: str = "Custom"):
         # feed-preview feature. A feed that genuinely needs a redirect can
         # have its final URL supplied directly instead.
         async with httpx.AsyncClient(timeout=12, follow_redirects=False) as client:
-            items = await _fetch_one_rss(client, {"name": name, "url": url}, "custom")
+            items = await _fetch_one_rss(client, {"name": name, "url": url}, "custom", max_redirects=0)
         if not items:
             raise HTTPException(status_code=422,
                                 detail="URL returned 200 but no RSS/Atom items could be parsed. "
@@ -3808,7 +3815,7 @@ async def user_feeds_add(request: Request, body: dict):
 
     # Validate the feed fetches successfully before persisting
     try:
-        async with httpx.AsyncClient(timeout=12, follow_redirects=True) as client:
+        async with httpx.AsyncClient(timeout=12, follow_redirects=False, trust_env=False) as client:
             items = await _fetch_one_rss(client, {"name": name or "Feed", "url": url}, "validate")
         if not items:
             raise HTTPException(status_code=422,

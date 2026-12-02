@@ -3,8 +3,10 @@
 # (bind it to a key; it needs no terminal) and Android (Termux + Termux:Widget, one tap; Termux:API for the box).
 #
 # Every prompt is the same blank box with a blinking cursor: no title, no label, no name.
-#   1  (Linux) no tunnel to the box -> a captive portal: the blank box takes your sudo password, the venue's DNS opens
-#      for at most 5 minutes (a timer re-locks it even if you walk away), the portal page opens, Enter re-locks
+#   1  (Linux) no tunnel to the box -> a captive portal: the blank box takes your sudo password, then for at most 5
+#      minutes (a timer re-locks it even if you walk away) only neverssl.com and the portal's own host resolve through
+#      the venue's DNS; neverssl.com triggers the portal and the portal page opens. Enter re-locks; typing "all"
+#      first opens every name to the venue for a portal that needs more (2026-12-01)
 #   2  the lockdown check (when this device has it); all passing = nothing to release
 #   3  `ssh <op>@<box> release` with this device's release key, which the box pins to scripts/device-release-gate.sh:
 #      a laptop FIDO2 key asks its PIN in the blank box (and wants a touch); when the box answers "ready", the blank
@@ -73,9 +75,24 @@ if [[ $ANDROID == 0 ]]; then
     [[ -n "$dns" ]] || { say "no portal DNS"; exit 1; }
     sudo -n systemd-run --quiet --on-active=5min --unit=ctdc-portal-revert "$SELF" --relock
     sudo -n tailscale set --exit-node=
-    sudo -n resolvectl dns "$WIFI" $dns; sudo -n resolvectl domain "$WIFI" '~.'
-    xdg-open http://neverssl.com >/dev/null 2>&1 &
-    box >/dev/null                                   # Enter in the blank box once the portal says you're online
+    # 2026-12-01 (operator): only neverssl.com and the portal's own host go to the venue's DNS, not every name.
+    # neverssl.com is plain HTTP and never redirects on an open network, so the portal intercepts it and its
+    # redirect names the portal host; that one host is added. A portal that answers with its page in place (no
+    # redirect) is opened at neverssl.com itself. If the portal needs other names too, typing "all" in the blank
+    # box opens every name to the venue until the 5-minute re-lock, as before.
+    sudo -n resolvectl dns "$WIFI" $dns; sudo -n resolvectl domain "$WIFI" '~neverssl.com'
+    loc="$(curl -s --max-time 8 -o /dev/null -w '%{redirect_url}' http://neverssl.com/ 2>/dev/null)"
+    phost="${loc#*://}"; phost="${phost%%[/:?#]*}"
+    if [[ -n "$phost" && "$phost" =~ ^[A-Za-z0-9.-]+$ && "$phost" != *neverssl.com ]]; then
+      sudo -n resolvectl domain "$WIFI" '~neverssl.com' "~$phost"
+      xdg-open "$loc" >/dev/null 2>&1 &
+    else
+      xdg-open http://neverssl.com >/dev/null 2>&1 &
+    fi
+    if [[ "$(box)" == all ]]; then                   # the portal needs more names: open them all (re-lock timer runs)
+      sudo -n resolvectl domain "$WIFI" '~.'
+      box >/dev/null
+    fi                                               # Enter in the blank box once the portal says you're online
     relock
     for _i in $(seq 1 30); do reach && break; sleep 2; done
   fi

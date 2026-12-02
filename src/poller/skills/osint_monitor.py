@@ -129,19 +129,20 @@ def _fetch_feed(url: str) -> list[dict]:
     same host/IP check as runner/main.py's rss_custom() fix, reused via
     shared.ssrf_guard.
     """
-    from shared.ssrf_guard import is_safe_public_url
-    is_safe, reason = is_safe_public_url(url)
-    if not is_safe:
-        log.warning("osint: refusing to fetch %s: %s", url, reason)
-        return []
+    # 2026-11-29: the check alone was not enough -- the fetch then followed redirects (to anywhere) and resolved
+    # the name a second time (rebinding). safe_get pins the checked address and re-checks every redirect hop.
+    from shared.ssrf_guard import UnsafeURL, safe_get
     try:
         headers = {
             "User-Agent": "corporatetraveldc-dispatch/1.0 (+https://example.com)",
             "Accept": "application/rss+xml, application/atom+xml, application/xml, text/xml",
         }
-        resp = httpx.get(url, headers=headers, timeout=FETCH_TIMEOUT, follow_redirects=True)
+        resp = safe_get(url, headers=headers, timeout=FETCH_TIMEOUT)
         resp.raise_for_status()
         raw = resp.text
+    except UnsafeURL as exc:
+        log.warning("osint: refusing to fetch %s: %s", url, exc)
+        return []
     except Exception as exc:
         log.debug("osint: fetch failed %s: %s", url, exc)
         return []

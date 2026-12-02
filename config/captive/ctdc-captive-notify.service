@@ -1,0 +1,11 @@
+[Unit]
+Description=Captive-portal push to ops-health (config/captive; runs when the check reports a new portal)
+
+[Service]
+Type=oneshot
+User=corporatetraveldc
+Environment=CAPTIVE_STATE=/var/lib/ctdc-captive/state.json
+ExecStart=/usr/bin/python3 /usr/local/libexec/ctdc-captive/captive_notify.py
+NoNewPrivileges=yes
+PrivateTmp=yes
+TimeoutStartSec=60

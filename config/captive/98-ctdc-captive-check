@@ -1,0 +1,10 @@
+#!/bin/bash
+# /etc/NetworkManager/dispatcher.d/98-ctdc-captive-check -- installed by config/captive/apply.sh (2026-12-01).
+# The trigger: whenever an interface comes up (a new Wi-Fi, the hotspot, a cable), run the captive-portal check now
+# instead of waiting for the 5-minute timer. Does nothing else.
+IFACE="$1"; ACTION="$2"
+[ "$ACTION" = "up" ] || [ "$ACTION" = "connectivity-change" ] || exit 0
+case "$IFACE" in lo|tailscale*|podman*|veth*) exit 0 ;; esac
+sleep 5
+systemctl start --no-block ctdc-captive-check.service
+exit 0

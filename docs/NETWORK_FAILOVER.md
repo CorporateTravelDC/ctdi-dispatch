@@ -277,6 +277,22 @@ connectivity recovered; the existing watchdog must observe recovery and verify
 fail-back. Missing or invalid evidence withholds the reload. No live driver
 reload was performed to test this prepared repair.
 
+## Exit-node UDP offload (2026-12-01, operator)
+
+This box is the Tailscale exit node for the operator's devices. On 2026-12-01, a laptop on Starlink using the box as
+its exit tested at 58 Mbps down, 2.2 Mbps up and 102 ms. Its tunnel ran direct over IPv6, with no relay.
+
+Two things limit that path:
+- **The detour.** With an exit node, a device's download comes in over the box's Xfinity line and goes back out over
+  the box's upload, which measured 36 Mbps that day. Removing the detour is a separate future spec: a trusted-uplink,
+  DNS-only mode.
+- **UDP offload.** Tailscale's Linux tuning for exit nodes turns on UDP GRO forwarding on the uplinks, and it was off
+  on all three.
+
+`config/network/97-ctdc-udp-gro`, a NetworkManager dispatcher hook, runs
+`ethtool -K <uplink> rx-udp-gro-forwarding on rx-gro-list off` on every physical uplink as it comes up, so the setting
+survives reconnects and failover. A driver without the feature is left alone, and nothing else changes.
+
 ## The actual mechanism: `scripts/net-failover-watchdog.sh`
 
 A user systemd timer (`corporatetraveldc-net-failover-watchdog.timer`,

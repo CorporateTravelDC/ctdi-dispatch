@@ -270,18 +270,32 @@ def register_client(meta: dict) -> dict:
             "response_types": ["code"], "client_id_issued_at": int(time.time())}
 
 
+# 2026-11-29 (EA review of governed web retrieval): /oauth/authorize is public (it has to be), and a new https
+# client_id made the box fetch that URL -- any host, redirects followed through urllib (to loopback and the tailnet
+# too), no address check: a blind, unauthenticated SSRF. Now: the client-metadata host must be on this list (env
+# AGENT_GATEWAY_CIMD_HOSTS, comma-separated; claude.ai serves the Claude connectors' documents), no redirects,
+# the address pinned and checked (shared.ssrf_guard). Clients already registered are read from oauth_clients and
+# never fetched again, so live links are unaffected.
+CIMD_HOSTS = tuple(h.strip().lower() for h in os.environ.get("AGENT_GATEWAY_CIMD_HOSTS", "claude.ai").split(",")
+                   if h.strip())
+
+
 def _fetch_cimd(client_id: str) -> dict:
-    import urllib.request
-    # 2026-10-05: claude.ai answers 403 to the default "Python-urllib" user
-    # agent (bot filtering) -- the first live Claude link failed with a 500.
-    req = urllib.request.Request(client_id, headers={
-        "Accept": "application/json",
-        "User-Agent": "ctdi-dispatch-agent-gateway/1 (+https://agents.example.com)"})
+    from urllib.parse import urlsplit
+    from shared.ssrf_guard import UnsafeURL, safe_get
+    host = (urlsplit(client_id).hostname or "").lower()
+    if urlsplit(client_id).scheme != "https" or host not in CIMD_HOSTS:
+        raise GatewayError(400, "invalid_client", "client metadata host is not on this gateway's list")
     try:
-        with urllib.request.urlopen(req, timeout=6) as r:
-            raw = r.read(65536)
-        return json.loads(raw)
-    except Exception as e:  # noqa: BLE001 -- surface as an OAuth error, never a 500
+        # 2026-10-05: claude.ai answers 403 to the default "Python-urllib" user
+        # agent (bot filtering) -- the first live Claude link failed with a 500.
+        r = safe_get(client_id, headers={
+            "Accept": "application/json",
+            "User-Agent": "ctdi-dispatch-agent-gateway/1 (+https://agents.example.com)"},
+            timeout=6, max_redirects=0)
+        r.raise_for_status()
+        return json.loads(r.content[:65536])
+    except (UnsafeURL, Exception) as e:  # noqa: BLE001 -- surface as an OAuth error, never a 500
         raise GatewayError(400, "invalid_client", f"could not fetch client metadata ({type(e).__name__})") from None
 
 

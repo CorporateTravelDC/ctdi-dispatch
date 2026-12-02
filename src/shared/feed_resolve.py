@@ -64,6 +64,7 @@ import httpx
 log = logging.getLogger(__name__)
 
 RSS_BRIDGE_BASE = os.environ.get("RSS_BRIDGE_BASE", "http://100.x.x.x:3001")
+from shared.ssrf_guard import safe_get_async  # noqa: E402  (2026-11-29)
 
 _UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"
 
@@ -109,7 +110,8 @@ async def resolve_youtube(url: str, client: httpx.AsyncClient) -> dict:
     # /@handle, /c/Name, /user/Name -- need to fetch the page and read its
     # canonical channel URL (YouTube renders this server-side).
     try:
-        resp = await client.get(url, headers={"User-Agent": _UA}, timeout=15, follow_redirects=True)
+        # 2026-11-29: pinned, redirect-checked fetch (shared.ssrf_guard) -- this URL comes from a caller
+        resp = await safe_get_async(client, url, headers={"User-Agent": _UA}, timeout=15)
         resp.raise_for_status()
     except Exception as e:
         return {"resolved": False, "detected_type": "youtube",
@@ -167,7 +169,8 @@ async def discover_native_rss(url: str, client: httpx.AsyncClient) -> dict:
     """Fetch a page and look for its <link rel="alternate" type="application/
     (rss|atom)+xml"> feed-discovery tag -- the same mechanism browsers use."""
     try:
-        resp = await client.get(url, headers={"User-Agent": _UA}, timeout=15, follow_redirects=True)
+        # 2026-11-29: pinned, redirect-checked fetch (shared.ssrf_guard) -- this URL comes from a caller
+        resp = await safe_get_async(client, url, headers={"User-Agent": _UA}, timeout=15)
         resp.raise_for_status()
     except Exception as e:
         return {"resolved": False, "detected_type": "unresolved",

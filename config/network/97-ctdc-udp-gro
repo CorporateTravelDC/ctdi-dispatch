@@ -1,0 +1,14 @@
+#!/bin/bash
+# /etc/NetworkManager/dispatcher.d/97-ctdc-udp-gro -- installed by udp-gro.relay (2026-12-01, operator).
+# This box is a Tailscale exit node. Tailscale's Linux tuning for exit nodes and subnet routers: turn on UDP GRO
+# forwarding (and keep GRO lists off) on the uplinks, so the kernel batches the tunnel's UDP packets instead of
+# handling them one at a time. More throughput and less CPU per packet for every device using the box as its exit.
+# Measured 2026-12-01: off on all three uplinks (end0, wld0, enu1).
+# Runs on every interface-up (new Wi-Fi, the hotspot, failover), on each physical uplink only; a driver that does not
+# support the feature is left as it is. Changes no route and no address.
+IFACE="$1"; ACTION="$2"
+[ "$ACTION" = "up" ] || exit 0
+case "$IFACE" in ""|lo|tailscale*|podman*|veth*|cni*|docker*|virbr*) exit 0 ;; esac
+command -v ethtool >/dev/null || exit 0
+ethtool -K "$IFACE" rx-udp-gro-forwarding on rx-gro-list off >/dev/null 2>&1 || true
+exit 0
