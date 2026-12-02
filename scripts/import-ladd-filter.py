@@ -36,7 +36,7 @@ Usage:
     --stamp-only  hash the files and compare them with what is loaded, write a
                   ledger entry, change NOTHING in the tables. Used to record the
                   source of a load that predates the ledger (re-supply the same
-                  files; "identical to loaded: yes" proves they are the ones).
+                  files; "adds nothing new: yes" proves nothing would be added).
 """
 from __future__ import annotations
 

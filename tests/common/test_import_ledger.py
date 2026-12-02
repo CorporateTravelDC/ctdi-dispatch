@@ -117,7 +117,7 @@ def test_stamp_only_proves_identity_and_changes_nothing(tmp_path, capsys):
     capsys.readouterr()
     _run_import("--stamp-only", week, "--remove", rem)                 # the same files, re-supplied
     out = capsys.readouterr().out
-    assert "identical to loaded: yes" in out and "STAMP ONLY" in out and "QSYN" not in out
+    assert "adds nothing new: yes" in out and "STAMP ONLY" in out and "QSYN" not in out   # 12-01 wording: add-only
     with db.conn() as c:
         assert sorted(r["n_number"] for r in c.execute("SELECT n_number FROM faa_ladd_aircraft").fetchall()) == before
     body = json.loads(import_ledger.entries()[-1]["body"])
@@ -126,7 +126,7 @@ def test_stamp_only_proves_identity_and_changes_nothing(tmp_path, capsys):
     other.write_text("QSYN1\nQSYN9\n")
     _run_import("--stamp-only", other, "--remove", rem)                # a different week's file
     out = capsys.readouterr().out
-    assert "+1 / -1" in out and "identical to loaded: no" in out
+    assert "+1 new; 1 listed but not in this file (kept" in out and "adds nothing new: no" in out   # 12-01: kept, never dropped
 
 
 def test_source_deletion_is_its_own_chained_entry():

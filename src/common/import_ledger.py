@@ -24,7 +24,9 @@ from pathlib import Path
 # private data left the box, not just that an import ran. Never a value from the files.
 # ladd-supersede (2026-11-04): an earlier import run is replaced by a later one -- the earlier entries
 # stay in the chain; this entry names them, the run that replaces them and why. Nothing is ever deleted.
-KINDS = ("ladd-import", "faa-registry", "baseline", "ladd-source-deleted", "ladd-supersede")
+# ladd-restore (2026-12-02, operator): entries added back to the ONE master list from a verified local backup
+# (scripts/ladd_lookaside.py restore) -- each backup's name, size and sha256, and the counts. Add only, by hash.
+KINDS = ("ladd-import", "faa-registry", "baseline", "ladd-source-deleted", "ladd-supersede", "ladd-restore")
 
 _DDL = """
 CREATE TABLE IF NOT EXISTS reference_import_ledger (
