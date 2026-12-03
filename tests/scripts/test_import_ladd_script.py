@@ -58,3 +58,14 @@ def test_the_look_aside_key_is_never_printed_or_put_in_argv():
     s = S.read_text()
     assert 'LADD_LOOKASIDE_KEY="$(cat "$LA_KEY_FILE")"' in s and "umask 077; openssl rand -hex 32" in s
     assert "echo \"$LADD_LOOKASIDE_KEY" not in s and "-e LADD_LOOKASIDE_KEY=" not in s
+
+
+def test_a_load_shed_pauses_the_import_and_never_ends_it():
+    """2026-12-03: the 12-02 23:37Z run exited when the load guard shed the poller and the intake was erased with
+    nothing imported. Every container step now waits for the container, restages, and runs again."""
+    s = S.read_text()
+    assert s.index("wait_ctr\n\necho \"== 1. Encrypt") < s.index("openssl enc -aes-256-ctr -pbkdf2 -iter 200000 -salt")
+    for name in ("s_stamp", "s_snapshot", "s_import", "s_check"):
+        assert f"step {name}" in s, name
+    assert "before.bin" in s and "snapshot already taken" in s       # a retry never re-takes the snapshot
+    assert "if ctr_up && staged; then return" in s                    # a real failure still stops the run
