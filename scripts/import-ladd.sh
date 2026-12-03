@@ -89,6 +89,19 @@ shopt -s nullglob
 FILES=("$INTAKE"/*.txt)
 (( ${#FILES[@]} )) || { echo "no .txt files in $INTAKE" >&2; exit 1; }
 
+# 2026-12-03: wait (never exit) while the poller container is down -- a load shed or a restart. Before the encrypt
+# step the files simply stay in the RAM intake; after it, they stay encrypted there until the run completes.
+ctr_up() { [[ "$(podman inspect -f '{{.State.Running}}' "$CTR" </dev/null 2>/dev/null)" == true ]]; }
+wait_ctr() {
+  local n=0 max="${LADD_CTR_WAIT_S:-14400}"
+  until ctr_up; do
+    (( n % 600 == 0 )) && echo "   $CTR is not running (load shed or restart); waiting, files kept ($(date -u +%H:%MZ))"
+    sleep 30; n=$((n + 30))
+    (( n < max )) || { echo "!! $CTR did not come back within $((max / 3600)) h; stopping" >&2; exit 1; }
+  done
+}
+wait_ctr
+
 echo "== 1. Encrypt the intake with a per-run key (held in this process only)"
 KEY="$(openssl rand -hex 32)"; export LADD_RUN_KEY="$KEY"
 ENC="$INTAKE/.enc"; install -d -m 0700 "$ENC"
@@ -112,22 +125,45 @@ cleanup() {
   rm -rf "$ENC"
 }
 trap cleanup EXIT
-podman exec "$CTR" sh -c "umask 077; mkdir -p '$T'" </dev/null
-podman cp "$REPO_DIR/scripts/import-ladd-filter.py" "$CTR:$T/import-ladd-filter.py" </dev/null
-podman cp "$REPO_DIR/scripts/ladd_lookaside.py" "$CTR:$T/ladd_lookaside.py" </dev/null
-ARGS=()
-for ((k = 0; k < N; k++)); do
-  dst="$T/${ROLE[$k]}-$k.txt"
-  openssl enc -d -aes-256-ctr -pbkdf2 -iter 200000 -pass env:LADD_RUN_KEY -in "$ENC/$k.bin" \
-    | podman exec -i "$CTR" sh -c "umask 077; cat > '$dst'"
-  if [[ "${ROLE[$k]}" == remove ]]; then ARGS+=(--remove "$dst"); else ARGS+=("$dst"); fi
-done
-
-echo "== 2. Stamp-only comparison, then the import (add only; removals per the removal files; never a replace)"
-"$REPO_DIR/scripts/relay-wait-load.sh"
-podman exec -w /app -e PYTHONPATH=/app/src "$CTR" python3 "$T/import-ladd-filter.py" --stamp-only "${ARGS[@]}" </dev/null
-# the list as it stands before this import, for the check (RAM only: the container's /dev/shm, removed on exit)
-podman exec -i -w /app -e PYTHONPATH=/app/src -e LADD_T="$T" "$CTR" python3 - <<'PY'
+# 2026-12-03 (operator): a load shed must PAUSE the import, never end it. The 12-02 23:37Z run waited out the load,
+# the load guard shed the poller meanwhile, and the next container call failed -- so the run exited and the intake was
+# crypto-erased with nothing imported. Now every container step waits for the container, restages the RAM copy from
+# the ciphertext (the container's /dev/shm is lost on a restart), and runs again: every step is idempotent (stamp-only,
+# add-only import, read-only check), and the pre-import snapshot is kept encrypted beside the ciphertext so a retry
+# never re-takes it after the import has begun.
+stage() {
+  podman exec "$CTR" sh -c "umask 077; mkdir -p '$T'" </dev/null
+  podman cp "$REPO_DIR/scripts/import-ladd-filter.py" "$CTR:$T/import-ladd-filter.py" </dev/null
+  podman cp "$REPO_DIR/scripts/ladd_lookaside.py" "$CTR:$T/ladd_lookaside.py" </dev/null
+  ARGS=()
+  for ((k = 0; k < N; k++)); do
+    dst="$T/${ROLE[$k]}-$k.txt"
+    openssl enc -d -aes-256-ctr -pbkdf2 -iter 200000 -pass env:LADD_RUN_KEY -in "$ENC/$k.bin" \
+      | podman exec -i "$CTR" sh -c "umask 077; cat > '$dst'"
+    if [[ "${ROLE[$k]}" == remove ]]; then ARGS+=(--remove "$dst"); else ARGS+=("$dst"); fi
+  done
+  if [[ -s "$ENC/before.bin" ]]; then
+    openssl enc -d -aes-256-ctr -pbkdf2 -iter 200000 -pass env:LADD_RUN_KEY -in "$ENC/before.bin" \
+      | podman exec -i "$CTR" sh -c "umask 077; cat > '$T/before.lst'"
+  fi
+}
+staged() { podman exec "$CTR" test -s "$T/import-ladd-filter.py" </dev/null >/dev/null 2>&1; }
+step() {   # run one container step; if the container went away, wait for it, restage, and run the step again
+  local tries=0 rc
+  while :; do
+    wait_ctr
+    staged || stage
+    "$@" && return 0
+    rc=$?
+    if ctr_up && staged; then return "$rc"; fi      # a real failure, not a vanished container
+    tries=$((tries + 1)); (( tries <= 6 )) || return "$rc"
+    echo "   the container went away during this step; it runs again once the container is back ($(date -u +%H:%MZ))"
+  done
+}
+s_stamp() { podman exec -w /app -e PYTHONPATH=/app/src "$CTR" python3 "$T/import-ladd-filter.py" --stamp-only "${ARGS[@]}" </dev/null; }
+s_snapshot() {   # the list as it stands before this import (RAM only), kept encrypted in the intake for a retry
+  [[ -s "$ENC/before.bin" ]] && { echo "  list before this import: snapshot already taken (restored from the encrypted copy)"; return 0; }
+  podman exec -i -w /app -e PYTHONPATH=/app/src -e LADD_T="$T" "$CTR" python3 - <<'PY'
 import os
 from common import db
 with db.conn() as c:
@@ -135,10 +171,21 @@ with db.conn() as c:
 open(os.path.join(os.environ["LADD_T"], "before.lst"), "w").write("\n".join(rows) + "\n")
 print(f"  list before this import: {len(rows)} entries (snapshot in RAM for the check)")
 PY
-podman exec -w /app -e PYTHONPATH=/app/src "$CTR" python3 "$T/import-ladd-filter.py" "${ARGS[@]}" </dev/null
+  podman exec "$CTR" cat "$T/before.lst" </dev/null \
+    | openssl enc -aes-256-ctr -pbkdf2 -iter 200000 -salt -pass env:LADD_RUN_KEY -out "$ENC/before.bin.part"
+  mv "$ENC/before.bin.part" "$ENC/before.bin"
+}
+s_import() { podman exec -w /app -e PYTHONPATH=/app/src "$CTR" python3 "$T/import-ladd-filter.py" "${ARGS[@]}" </dev/null; }
+s_check() { podman exec -w /app -e PYTHONPATH=/app/src -e LADD_T="$T" -e LADD_LOOKASIDE_KEY "$CTR" python3 "$T/ladd_lookaside.py" check </dev/null; }
+
+echo "== 2. Stamp-only comparison, then the import (add only; removals per the removal files; never a replace)"
+"$REPO_DIR/scripts/relay-wait-load.sh"
+step s_stamp
+step s_snapshot
+step s_import
 
 echo "== 3. Look-aside check by hash: before still protected, additions protected, removals not; then the final list"
-podman exec -w /app -e PYTHONPATH=/app/src -e LADD_T="$T" -e LADD_LOOKASIDE_KEY "$CTR" python3 "$T/ladd_lookaside.py" check </dev/null \
+step s_check \
   || { echo "LOOK-ASIDE CHECK FAILED -- the run stops; the key dies with it (the intake is crypto-erased either way): re-supply the files from the original copy"; exit 1; }
 unset LADD_LOOKASIDE_KEY
 
