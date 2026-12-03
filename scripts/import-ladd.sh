@@ -135,13 +135,16 @@ stage() {
   podman exec "$CTR" sh -c "umask 077; mkdir -p '$T'" </dev/null
   podman cp "$REPO_DIR/scripts/import-ladd-filter.py" "$CTR:$T/import-ladd-filter.py" </dev/null
   podman cp "$REPO_DIR/scripts/ladd_lookaside.py" "$CTR:$T/ladd_lookaside.py" </dev/null
-  ARGS=()
+  ARGS=(); local tsv=""
   for ((k = 0; k < N; k++)); do
     dst="$T/${ROLE[$k]}-$k.txt"
     openssl enc -d -aes-256-ctr -pbkdf2 -iter 200000 -pass env:LADD_RUN_KEY -in "$ENC/$k.bin" \
       | podman exec -i "$CTR" sh -c "umask 077; cat > '$dst'"
     if [[ "${ROLE[$k]}" == remove ]]; then ARGS+=(--remove "$dst"); else ARGS+=("$dst"); fi
+    # container file name -> the FAA file's date (from its name), for the re-listed-after-removal count
+    tsv+="${ROLE[$k]}-$k.txt"$'\t'"$(grep -oE '20[0-9]{6}' <<< "${NAME[$k]}" | head -1 || true)"$'\n'
   done
+  printf '%s' "$tsv" | podman exec -i "$CTR" sh -c "umask 077; cat > '$T/files.tsv'"
   if [[ -s "$ENC/before.bin" ]]; then
     openssl enc -d -aes-256-ctr -pbkdf2 -iter 200000 -pass env:LADD_RUN_KEY -in "$ENC/before.bin" \
       | podman exec -i "$CTR" sh -c "umask 077; cat > '$T/before.lst'"
