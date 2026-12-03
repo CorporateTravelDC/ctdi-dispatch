@@ -87,7 +87,7 @@ RCLONE_TRANSFERS="$(setting BACKUP_RCLONE_TRANSFERS 1)"
 BW_SOFT="$(setting BACKUP_BWLIMIT_SOFT_MB 2.5)"; BW_HARD="$(setting BACKUP_BWLIMIT_HARD_MB 3)"; BW_IFACE="$(setting BACKUP_IFACE wld0)"
 DISPATCH_PG=corporatetraveldc-pgsql
 NEXTCLOUD_PG=nextcloud-db
-LADD_TABLES=(faa_ladd_aircraft faa_ladd_removals faa_ladd_lookaside)   # CUI: identifiers of LADD-listed aircraft -- never off the box
+LADD_TABLES=(faa_ladd_aircraft faa_ladd_removals faa_ladd_lookaside faa_ladd_relists)   # CUI: identifiers of LADD-listed aircraft -- never off the box
 DIRECT_VOLUMES=(nextcloud-html protonbridge-data)
 DRY=0
 for a in "$@"; do case "$a" in --dry-run) DRY=1 ;; *) echo "usage: $0 [--dry-run]" >&2; exit 64 ;; esac; done
