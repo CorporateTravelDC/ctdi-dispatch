@@ -165,13 +165,37 @@ def check_import(t: Path, k: bytes) -> dict:
     listed = set().union(set(), *[_load_idents(p) for p in sorted(t.glob("filter-*.txt"))])
     supplied_rm = set().union(set(), *[_load_idents(p) for p in sorted(t.glob("remove-*.txt"))])
     counts, sets = evaluate(before, listed, supplied_rm, k)
+    counts.update(relisted_after_removal(t, k))
     seq = _latest_import_seq()
     counts["import_seq"] = seq
     if seq is not None:
         with _db().conn() as c:
-            for role in ROLES:
-                record(seq, role, sets[role], conn=c)
+            # 2026-12-03: only the roles an import produces (the restore roles 'baseline'/'backup' are not among them;
+            # iterating ROLES here raised KeyError 'baseline' and stopped the 12-03 00:50Z run after its import)
+            for role, hs in sets.items():
+                record(seq, role, hs, conn=c)
     return counts
+
+
+def relisted_after_removal(t: Path, k: bytes) -> dict:
+    """Counts only. A removal stays in force for good (pg_schema/0063), even if a LATER filter file lists the same
+    aircraft again. Report how many recorded removals a later filter re-lists, so that rule can be reviewed with
+    numbers. Needs $LADD_T/files.tsv (container file name -> the FAA file's date, written by import-ladd.sh)."""
+    f = t / "files.tsv"
+    if not f.exists():
+        return {}
+    dates = dict(l.split("\t", 1) for l in f.read_text().splitlines() if "\t" in l)
+    last_rm, last_listed = {}, {}
+    for name, d in dates.items():
+        p = t / name
+        if not p.exists() or not d.strip():
+            continue
+        target = last_rm if name.startswith("remove-") else last_listed
+        for x in (h(i, k) for i in _load_idents(p)):
+            if x and d > target.get(x, ""):
+                target[x] = d
+    relisted = sum(1 for x, d in last_rm.items() if last_listed.get(x, "") > d)
+    return {"removals_relisted_by_a_later_filter": relisted}
 
 
 def validate(k: bytes, seq: int | None = None) -> dict:

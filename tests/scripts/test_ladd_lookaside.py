@@ -139,3 +139,22 @@ def test_restore_falls_back_when_the_container_ledger_is_older(la, tmp_path, mon
     (tmp_path / "night.lst").write_text(A + "\n" + B + "\n")
     assert la.restore_from_backups(tmp_path, K, [])["ok"]
     assert seen["kind"] == "baseline" and seen["note"].startswith("ladd-restore: ")
+
+
+def test_check_import_records_its_roles_and_counts_relisted_removals(la, tmp_path, monkeypatch):
+    """2026-12-03: check_import iterated ROLES (which now also names the restore roles) and raised KeyError
+    'baseline' after the 00:50Z import; it also reports how many removals a LATER filter lists again."""
+    monkeypatch.setattr(la, "_latest_import_seq", lambda: 5)
+    _put(A)
+    _rm(B)
+    (tmp_path / "before.lst").write_text(A + "\n")
+    (tmp_path / "filter-0.txt").write_text(A + "\n" + B + "\n")
+    (tmp_path / "remove-1.txt").write_text(B + "\n")
+    (tmp_path / "filter-2.txt").write_text(A + "\n" + B + "\n")
+    (tmp_path / "files.tsv").write_text("filter-0.txt\t20260901\nremove-1.txt\t20260908\nfilter-2.txt\t20260915\n")
+    r = la.check_import(tmp_path, K)
+    assert r["ok"] and r["import_seq"] == 5
+    assert r["removals_relisted_by_a_later_filter"] == 1
+    with db.conn() as c:
+        roles = {x["role"] for x in c.execute("SELECT role FROM faa_ladd_lookaside WHERE import_seq = 5")}
+    assert roles == {"master_before", "filter", "remove", "master_after"}
