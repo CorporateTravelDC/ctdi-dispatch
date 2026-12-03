@@ -8,7 +8,10 @@
 # Database: PostgreSQL ONLY. FreshRSS's first-run install takes its database settings from FRESHRSS_INSTALL,
 # which the image's entrypoint expands (`eval "echo ..."`, Docker/entrypoint.sh at 1.31.0), so the engine
 # (`--db-type pgsql`), host, database and user are tracked here and only the passwords come from the secrets file
-# as variables. Database `freshrss`, role `freshrss`, on corporatetraveldc-pgsql-office over office-db.network.
+# as variables. 2026-12-02: written `$${NAME}`, because quadlet puts Environment= on the podman command line and
+# systemd expands `${NAME}` there first, from its own (empty) environment -- the unit failed to start on 12-02 with
+# 'Referenced but unset environment variable'. `$$` reaches the container as a literal `$` for the entrypoint.
+# Database `freshrss`, role `freshrss`, on corporatetraveldc-pgsql-office over office-db.network.
 #
 # Secrets ONLY in /etc/corporatetraveldc/freshrss-secrets.env (example: config/freshrss-secrets.env.example):
 # FRESHRSS_DB_PASSWORD, FRESHRSS_ADMIN_PASSWORD. Never dispatch.env / dispatch-secrets.env.
@@ -31,8 +34,8 @@ Environment=FRESHRSS_DB_TYPE=pgsql
 Environment=FRESHRSS_DB_HOST=corporatetraveldc-pgsql-office
 Environment=FRESHRSS_DB_BASE=freshrss
 Environment=FRESHRSS_DB_USER=freshrss
-Environment=FRESHRSS_INSTALL=--api-enabled --base-url http://100.x.x.x:8106 --default-user admin --language en --db-type pgsql --db-host corporatetraveldc-pgsql-office --db-base freshrss --db-user freshrss --db-password ${FRESHRSS_DB_PASSWORD}
-Environment=FRESHRSS_USER=--user admin --language en --password ${FRESHRSS_ADMIN_PASSWORD}
+Environment=FRESHRSS_INSTALL=--api-enabled --base-url http://100.x.x.x:8106 --default-user admin --language en --db-type pgsql --db-host corporatetraveldc-pgsql-office --db-base freshrss --db-user freshrss --db-password $${FRESHRSS_DB_PASSWORD}
+Environment=FRESHRSS_USER=--user admin --language en --password $${FRESHRSS_ADMIN_PASSWORD}
 EnvironmentFile=/etc/corporatetraveldc/freshrss-secrets.env
 Volume=corporatetraveldc-freshrss-data:/var/www/FreshRSS/data
 Volume=corporatetraveldc-freshrss-extensions:/var/www/FreshRSS/extensions
