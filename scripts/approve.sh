@@ -101,6 +101,10 @@ def explain(r):
         "device-access": (f"DEVICE ACCESS to the box over Tailscale: {r.get('command_pattern')} (thaw = end the device lockdown; unlock-<host> = lift one device's lock; pass-<host> = full access for one device during the lockdown).",
                           "Approve only if you started this yourself, for exactly this device or for the thaw.",
                           "APPROVE: within about a minute the box's device-access firewall applies it. DENY or let it expire: nothing changes; locked stays locked."),
+        # (operator 2026-11-27)
+        "radio-tx": (f"An ATTENDED AMATEUR TRANSMIT session: call sign {c.get('callsign')}, unit {c.get('unit')}, {c.get('band')} {c.get('mode')}, {c.get('minutes')} min from when you sign.",
+                     "Approve ONLY if you are at the radio as control operator right now, for exactly this call sign, band and mode. The call sign was checked against the FCC ULS data when this was requested and is checked again when you sign and when the unit starts.",
+                     "APPROVE: that unit may key the transmitter until the session ends; identify every 10 minutes and at the end (47 CFR 97.119), no encryption (97.113(a)(4)). DENY: nothing transmits."),
         "liveness": (f"Liveness switch authority under an OFFLINE LOCKDOWN: {r.get('command_pattern')}.",
                      "Approve only during a compromise lockdown you started, for exactly this account and action; online, the switch needs no approval.",
                      "APPROVE: the next liveness run may make that account inert (or reactivate it) while offline, within 12 h of the lockdown start. DENY: the action stays held."),

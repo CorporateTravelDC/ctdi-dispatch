@@ -78,6 +78,7 @@ SOURCE_DOMAINS = {
     "openid.net": "OpenID Foundation specifications (OpenID Connect)",
     "aviationweather.gov": "NWS Aviation Weather Center",
     "uscg.gov": "US Coast Guard Navigation Center (AIS, MMSI)",
+    "fcc.gov": "Federal Communications Commission (ULS licence data downloads, data.fcc.gov; 2026-11-27, radio-tx)",
     # International aviation and its exchange models
     "icao.int": "ICAO",
     "fixm.aero": "FIXM, the flight information exchange model",
