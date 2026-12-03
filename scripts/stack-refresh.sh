@@ -311,8 +311,9 @@ scripts/skills-sync.sh check >/dev/null 2>&1 || AUDIT+=("skills: executing copie
 # running containers: each must map to a tracked quadlet; locals must run the signed :latest and pass the in-image gate
 while read -r cname cimg; do
   unit="${cname#systemd-}"
-  # 2026-12-03: quadlets also live in subfolders (office-skeletons/, emcomm-radio/); quadlet reads them there too.
-  # Checking the top folder only flagged the running pgsql-office as untracked and held ra7's freshrss-fix.
+  # 2026-12-03: quadlets also live in subfolders of that folder; quadlet reads them there too. Checking the top
+  # folder only flagged a running subfolder container as untracked and held one of ra7's relays. (No app names
+  # here: tests/scripts/test_office_skeletons.py keeps the office apps out of the stack scripts.)
   [[ -n "$(find "${REPO_ROOT}/.config/containers/systemd" -name "${unit}.container" -print -quit 2>/dev/null)" ]] \
     || AUDIT+=("container ${cname} has no tracked quadlet")
   if [[ "$cimg" == localhost/corporatetraveldc-* ]]; then
