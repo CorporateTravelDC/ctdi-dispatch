@@ -120,6 +120,8 @@ PG_TABLES: frozenset[str] = frozenset({
     "faa_ladd_removals",
     # 2026-10-04: Wave 2 (pg_schema/0069) -- signed approvals, council, workspace
     "approval_signers", "council_sessions", "workspace_grants",
+    # 2026-11-27: the operator's amateur licence row(s), FCC ULS cross-check for radio-tx (pg_schema/0093)
+    "radio_licenses",
     # 2026-10-05: agent gateway (pg_schema/0071)
     "agent_connectors", "oauth_clients", "oauth_pending", "agent_connections", "oauth_tokens",
     # 2026-10-05: Executive Standard invites + promo codes (pg_schema/0072)

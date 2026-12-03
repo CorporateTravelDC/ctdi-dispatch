@@ -58,7 +58,8 @@ APPROVAL_KINDS = ("sudo", "council", "council-close", "connector-link", "connect
                   "board-gate",   # (operator 2026-10-16): Cowork board token-gate reply, poller/skills/board_sweep.py
                   "backup-sync",  # (operator 2026-11-22): weekly signed gate on the Borg -> Proton sync, scripts/backup/sync_gate.py
                   "captive-portal-release",  # (operator 2026-11-27): release a device the DNS leak watch holds after an off-tunnel episode, scripts/captive-release-gate.py
-                  "device-access")  # (operator 2026-11-28): device lockdown thaw, a device unlock, a lockdown pass; scripts/device-release-gate.py
+                  "device-access",  # (operator 2026-11-28): device lockdown thaw, a device unlock, a lockdown pass; scripts/device-release-gate.py
+                  "radio-tx")     # (operator 2026-11-27): one attended amateur transmit session, scripts/radio/radio_tx_gate.py
 COUNCIL_MODES = ("council", "arena")
 COUNCIL_APPROVAL_TTL_S = 24 * 3600
 WORKSPACE_ROOT = "01-Sources/personal-notes/Series"
@@ -224,6 +225,9 @@ APPROVAL_TTL_POLICY = {
     "captive-portal-release": (600, 120, 1800),
     # (operator 2026-11-28): device access (thaw, unlock, lockdown pass). Short: asked for while looking at it.
     "device-access": (600, 120, 1800),
+    # (operator 2026-11-27): an attended transmit session. The operator is at the radio when they ask, so the
+    # request waits 10 min by default, 30 at most. The session's own length is in the request (<= 4 h).
+    "radio-tx": (600, 120, 1800),
 }
 COUNCIL_TTL_FRACTION = 0.10         # of the council's deadline
 COUNCIL_CLOSE_TTL_FRACTION = 0.25   # of the council's remaining time
@@ -338,6 +342,8 @@ def resolve_signed(request_id: str, action: str, signer: str, signature_b64: str
         raise GovernanceError(403, f"approval signature rejected: {e}")
     if not ok:
         raise GovernanceError(403, "approval signature does not verify for this exact request")
+    if action == "allow" and (row.get("kind") or "sudo") == "radio-tx":
+        _radio_tx_precheck(row, now)
     status = "allowed" if action == "allow" else "denied"
     with db.conn() as c:
         cur = c.execute("UPDATE approval_requests SET status = ?, resolved_at = ?, resolved_by = ?, resolution_sig = ? "
@@ -350,6 +356,21 @@ def resolve_signed(request_id: str, action: str, signer: str, signature_b64: str
                                 "signer": signer, "via": "signature", "requester": row.get("requester")})
     _on_resolved(row)
     return approval_view(request_id)
+
+
+def _radio_tx_precheck(row: dict, now: float) -> None:
+    """(operator 2026-11-27) A radio-tx ALLOW is accepted only while the call sign in the request is a currently
+    valid amateur licence in the FCC ULS data (common/radio_license.py). Fails closed; a deny always goes through."""
+    from common import radio_license
+    try:
+        spec = json.loads(row.get("command") or "")
+        call = spec["callsign"]
+    except (ValueError, KeyError, TypeError):
+        raise GovernanceError(403, "radio-tx: the request names no call sign")
+    ok, why = radio_license.validate(call, now=now)
+    if not ok:
+        audit("approval.radio_tx_refused", {"id": row.get("id"), "reason": why})
+        raise GovernanceError(403, f"radio-tx: licence not validated against FCC ULS: {why}")
 
 
 # -- council / arena ------------------------------------------------------------
