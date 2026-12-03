@@ -197,7 +197,20 @@ def test_every_app_pins_postgresql_in_the_tracked_quadlet():
     fr = env_of(SKEL / "corporatetraveldc-freshrss.container")
     assert fr["FRESHRSS_DB_TYPE"] == "pgsql"
     assert "--db-type pgsql --db-host corporatetraveldc-pgsql-office --db-base freshrss --db-user freshrss" in fr["FRESHRSS_INSTALL"]
-    assert "--db-password ${FRESHRSS_DB_PASSWORD}" in fr["FRESHRSS_INSTALL"], "the password only as a variable"
+    assert "--db-password $${FRESHRSS_DB_PASSWORD}" in fr["FRESHRSS_INSTALL"], "the password only as a variable"
+
+
+def test_no_office_quadlet_lets_systemd_expand_a_container_variable():
+    """2026-12-02: corporatetraveldc-freshrss never started. Quadlet turns Environment= (and Exec=) into the
+    podman command line, where systemd expands ${NAME} from its OWN environment, empty for a secret that only
+    the container's EnvironmentFile holds. A variable meant for the container must be written $${NAME}."""
+    import re
+    bad = []
+    for q in sorted(SKEL.glob("*.container")):
+        for n, line in enumerate(q.read_text().splitlines(), 1):
+            if line.startswith(("Environment=", "Exec=", "HealthCmd=")) and re.search(r"(?<!\$)\$\{[A-Z_]+\}", line):
+                bad.append(f"{q.name}:{n}")
+    assert not bad, bad
 
 
 def test_umami_and_twenty_database_urls_are_derived_to_the_office_instance(ctl, tmp_path):
