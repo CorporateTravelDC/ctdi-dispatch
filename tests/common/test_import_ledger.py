@@ -49,9 +49,9 @@ def test_unknown_kind_refused():
 
 
 def test_ladd_import_stamps_hashes_basenames_and_counts_never_identifiers(tmp_path):
-    filt = tmp_path / "industry_SYNTH.txt"
+    filt = tmp_path / "industry_SYNTH_20260907.txt"
     filt.write_text("QSYN1\nQSYN2\nQSYN3\n")
-    rem = tmp_path / "remove_SYNTH.txt"
+    rem = tmp_path / "remove_SYNTH_20260914.txt"
     rem.write_text("QSYN3\n")
     db.init_db_v11()
     with db.conn() as c:                       # 0063 is Postgres-only; the sqlite test DB needs it here
@@ -107,9 +107,9 @@ def test_stamp_only_proves_identity_and_changes_nothing(tmp_path, capsys):
     with db.conn() as c:
         c.execute("CREATE TABLE IF NOT EXISTS faa_ladd_removals (n_number TEXT PRIMARY KEY, "
                   "removed_at REAL NOT NULL, source_file TEXT, note TEXT)")
-    week = tmp_path / "industry_SYNTH_1006.txt"
+    week = tmp_path / "industry_SYNTH_20261006.txt"
     week.write_text("QSYN1\nQSYN2\nQSYN3\n")
-    rem = tmp_path / "remove_SYNTH_1006.txt"
+    rem = tmp_path / "remove_SYNTH_20261013.txt"
     rem.write_text("QSYN3\n")
     _run_import(week, "--remove", rem)
     with db.conn() as c:
@@ -122,7 +122,7 @@ def test_stamp_only_proves_identity_and_changes_nothing(tmp_path, capsys):
         assert sorted(r["n_number"] for r in c.execute("SELECT n_number FROM faa_ladd_aircraft").fetchall()) == before
     body = json.loads(import_ledger.entries()[-1]["body"])
     assert body["counts"]["identical_to_loaded"] is True and body["note"].startswith("stamp-only")
-    other = tmp_path / "industry_SYNTH_other.txt"
+    other = tmp_path / "industry_SYNTH_20260929.txt"
     other.write_text("QSYN1\nQSYN9\n")
     _run_import("--stamp-only", other, "--remove", rem)                # a different week's file
     out = capsys.readouterr().out

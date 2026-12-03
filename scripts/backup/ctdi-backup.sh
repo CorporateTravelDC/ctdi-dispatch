@@ -98,7 +98,7 @@ NEXTCLOUD_PG=nextcloud-db
 # history; `scripts/scrub-demo-source.py --backfill` rebuilds it from production in one run.
 # Backing it up would only ship a second, weaker copy of production data. docs/BACKUP.md.
 BACKUP_EXCLUDED_INSTANCES=(corporatetraveldc-pgsql-demo)   # rebuildable by backfill, never dumped
-LADD_TABLES=(faa_ladd_aircraft faa_ladd_removals faa_ladd_lookaside)   # CUI: identifiers of LADD-listed aircraft
+LADD_TABLES=(faa_ladd_aircraft faa_ladd_removals faa_ladd_lookaside faa_ladd_relists)   # CUI: identifiers of LADD-listed aircraft
 SYNC=1; DRY=0
 PRE=0
 # 2026-11-26 (operator: off-grid): --sync-only is the hourly catch-up (corporatetraveldc-backup-catchup.timer). No dump,

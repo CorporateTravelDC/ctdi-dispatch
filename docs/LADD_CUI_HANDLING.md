@@ -92,8 +92,36 @@ below it are the earlier procedure, kept for the record.
   `removed_at`, source file basename, note) and re-applied after every
   import, because the FAA's own filter files can still list removed
   entries (2 of 29 in the 2026-09-15 remove list reappeared in the
-  2026-09-22 Industry file). An entry stays suppressed until explicitly
-  un-removed.
+  2026-09-22 Industry file). ~~An entry stays suppressed until explicitly
+  un-removed.~~ (corrected 2026-12-03, operator: the 12-03 rebuild found 56
+  recorded removals listed again by a later filter file, and the permanent
+  rule left them unprotected.)
+- **Removed, then listed again (operator 2026-12-03).** A filter file dated in
+  a LATER ISO week than an aircraft's latest removal lifts that removal: the
+  `faa_ladd_removals` row is deleted, the aircraft is listed again, and it is
+  tracked in `faa_ladd_relists` (pg_schema/0096: identifier, removal date and
+  file, relist date, status, note). It must hold for two separate import
+  weeks: the next import week's filter files (a different file, not a repeat of
+  the one that re-listed it) must list it too. Then its status is `confirmed`.
+  If they do not, it **stays protected**, status `cautionary`, note "Current
+  status unknown. Protected on cautionary protocol." While the next week has
+  not been imported it is `pending` (protected). Only a removal file dated
+  after the relist takes it off again.
+  - **Same week = hard fail (the default).** A removal file and a filter file
+    dated in the same ISO week that both name an aircraft stop the import
+    before anything is written (exit 3). `scripts/import-ladd.sh` then puts the
+    files back into the RAM intake, so a rerun needs no new copy;
+    `--same-week protect` keeps those aircraft protected under the cautionary
+    note instead.
+  - **A different file.** One file supplied as both a filter and a remove file,
+    or imported earlier in the other role, stops the import. A later-dated
+    copy of a list from the removal's week or before (same sha256) is not a
+    re-addition. The ledger now records each file's FAA date and name beside
+    its sha256, so this holds across runs.
+  - Every file needs its FAA date (YYYYMMDD in its name) when removals are
+    involved. All of it is counts and dates only; no identifier is printed.
+    The look-aside checks count a relisted aircraft as listed, and each one
+    must show protected through `db.faa_is_ladd()`.
 - **Not only N-numbers.** The data mixes US N-numbers, foreign registration
   marks and flight-ID/callsign strings. `faa_ladd_aircraft.n_number` is a
   flat membership column for all three.

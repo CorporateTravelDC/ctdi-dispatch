@@ -178,6 +178,7 @@ PG_TABLES: frozenset[str] = frozenset({
     "watchlist_entries", "watchlist_history", "watchlist_sessions",
     "webhook_events", "wpc_discussions",
     "faa_ladd_lookaside",                                                   # 0095 (LADD look-aside, hashes only)
+    "faa_ladd_relists",                                                     # 0096 (removed, then listed again)
 })
 
 

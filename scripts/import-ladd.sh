@@ -3,7 +3,7 @@
 # plus the standing relay's home-directory steps). Short form on the box: bash /srv/ctdc-ea/rl
 # docs/LADD_CUI_HANDLING.md. Run as the operator; the import itself runs in the poller container.
 #
-#   scripts/import-ladd.sh [--supersede SEQ,SEQ] [--reason TEXT]
+#   scripts/import-ladd.sh [--supersede SEQ,SEQ] [--reason TEXT] [--same-week fail|protect]
 #   scripts/import-ladd.sh --validate [SEQ]   no files: re-check the master against import SEQ's look-aside version
 #
 # Intake, either way:
@@ -19,6 +19,11 @@
 #     the import process.
 #  2. Streams the decrypted files into the poller container's /dev/shm (tmpfs; the container's /tmp is
 #     disk-backed overlay storage) and imports them (stamp-only comparison first, then the import: ADD only, removals per the removal files; never a replace).
+#     2026-12-03 (operator): removed, then listed in a LATER week = listed again (faa_ladd_relists); it must hold for
+#     two import weeks, else it stays protected as "cautionary". A removal and a listing in the SAME week stops the
+#     import before anything is written (exit 3; --same-week protect keeps them protected instead), as does one file
+#     used as both filter and remove file, or under two dates. On that refusal the files go back into the RAM intake
+#     (decrypted from this run's ciphertext), so the rerun needs no new copy.
 #  3. LOOK-ASIDE check (scripts/ladd_lookaside.py; operator 2026-12-01): ONE master, never rebuilt. This import's
 #     look-aside version is kept as keyed hashes only (master before, file, removals, master after) and checked
 #     through the real lookup path, db.faa_is_ladd(): (1) everything on the master before still shows protected,
@@ -35,13 +40,14 @@ set -euo pipefail
 REPO_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
 CTR="${LADD_CONTAINER:-systemd-corporatetraveldc-poller}"
 INTAKE="${LADD_INTAKE:-/run/user/$(id -u)/ladd-intake}"
-SUPERSEDE=""; REASON=""; VALIDATE=""
+SUPERSEDE=""; REASON=""; VALIDATE=""; SAME_WEEK=fail
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --supersede) SUPERSEDE="${2:?}"; shift 2 ;;
     --reason) REASON="${2:?}"; shift 2 ;;
+    --same-week) SAME_WEEK="${2:?}"; shift 2; [[ "$SAME_WEEK" == fail || "$SAME_WEEK" == protect ]] || { echo "--same-week fail|protect" >&2; exit 64; } ;;
     --validate) VALIDATE=latest; shift; [[ "${1:-}" =~ ^[0-9]+$ ]] && { VALIDATE="$1"; shift; } ;;
-    *) echo "usage: $0 [--supersede SEQ,SEQ] [--reason TEXT] | --validate [SEQ]" >&2; exit 64 ;;
+    *) echo "usage: $0 [--supersede SEQ,SEQ] [--reason TEXT] [--same-week fail|protect] | --validate [SEQ]" >&2; exit 64 ;;
   esac
 done
 [[ -n "$SUPERSEDE" && -z "$REASON" ]] && { echo "--supersede needs --reason" >&2; exit 64; }
@@ -135,14 +141,14 @@ stage() {
   podman exec "$CTR" sh -c "umask 077; mkdir -p '$T'" </dev/null
   podman cp "$REPO_DIR/scripts/import-ladd-filter.py" "$CTR:$T/import-ladd-filter.py" </dev/null
   podman cp "$REPO_DIR/scripts/ladd_lookaside.py" "$CTR:$T/ladd_lookaside.py" </dev/null
-  ARGS=(); local tsv=""
+  ARGS=(--same-week "$SAME_WEEK"); local tsv=""
   for ((k = 0; k < N; k++)); do
     dst="$T/${ROLE[$k]}-$k.txt"
     openssl enc -d -aes-256-ctr -pbkdf2 -iter 200000 -pass env:LADD_RUN_KEY -in "$ENC/$k.bin" \
       | podman exec -i "$CTR" sh -c "umask 077; cat > '$dst'"
     if [[ "${ROLE[$k]}" == remove ]]; then ARGS+=(--remove "$dst"); else ARGS+=("$dst"); fi
-    # container file name -> the FAA file's date (from its name), for the re-listed-after-removal count
-    tsv+="${ROLE[$k]}-$k.txt"$'\t'"$(grep -oE '20[0-9]{6}' <<< "${NAME[$k]}" | head -1 || true)"$'\n'
+    # container file name -> the FAA file's date (from its name) and the FAA file name: the relist rule compares weeks
+    tsv+="${ROLE[$k]}-$k.txt"$'\t'"$(grep -oE '20[0-9]{6}' <<< "${NAME[$k]}" | head -1 || true)"$'\t'"${NAME[$k]}"$'\n'
   done
   printf '%s' "$tsv" | podman exec -i "$CTR" sh -c "umask 077; cat > '$T/files.tsv'"
   if [[ -s "$ENC/before.bin" ]]; then
@@ -181,11 +187,26 @@ PY
 s_import() { podman exec -w /app -e PYTHONPATH=/app/src "$CTR" python3 "$T/import-ladd-filter.py" "${ARGS[@]}" </dev/null; }
 s_check() { podman exec -w /app -e PYTHONPATH=/app/src -e LADD_T="$T" -e LADD_LOOKASIDE_KEY "$CTR" python3 "$T/ladd_lookaside.py" check </dev/null; }
 
+unstage_to_intake() {   # a preflight refusal (exit 3, nothing written): the files go back into the RAM intake
+  local k
+  for ((k = 0; k < N; k++)); do
+    (umask 077; openssl enc -d -aes-256-ctr -pbkdf2 -iter 200000 -pass env:LADD_RUN_KEY -in "$ENC/$k.bin" -out "$INTAKE/${NAME[$k]}")
+  done
+  echo "   the ${N} file(s) are back in $INTAKE (RAM); nothing was imported. Fix the cause above, then run it again"
+  if [[ -n "$HOME_HASHES" ]]; then echo "   (the ~/ disk copies were already shredded; the rerun reads the RAM intake)"; fi
+  return 0
+}
+
 echo "== 2. Stamp-only comparison, then the import (add only; removals per the removal files; never a replace)"
+echo "   same-week removal + listing: ${SAME_WEEK}"
 "$REPO_DIR/scripts/relay-wait-load.sh"
-step s_stamp
+set +e; step s_stamp; rc=$?; set -e
+if (( rc == 3 )); then unstage_to_intake; exit 3; fi
+(( rc == 0 )) || exit "$rc"
 step s_snapshot
-step s_import
+set +e; step s_import; rc=$?; set -e
+if (( rc == 3 )); then unstage_to_intake; exit 3; fi
+(( rc == 0 )) || exit "$rc"
 
 echo "== 3. Look-aside check by hash: before still protected, additions protected, removals not; then the final list"
 step s_check \

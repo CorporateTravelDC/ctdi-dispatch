@@ -11,7 +11,9 @@ import keeps a LOOK-ASIDE version of itself as hashes only, and checks two thing
      while every recorded removal shows removed.
 
 Look-aside rows: faa_ladd_lookaside (pg_schema/0095) = (import_seq, role, h), role in
-master_before / filter / remove / master_after. h = HMAC-SHA-256 under LADD_LOOKASIDE_KEY (the operator's
+master_before / filter / remove / master_after / relist. 2026-12-03: an aircraft removed and then listed again in a
+LATER week is re-added by the import (faa_ladd_relists, pg_schema/0096); both checks treat it as listed, and every one
+of them must show protected, whatever its status (pending / confirmed / cautionary). h = HMAC-SHA-256 under LADD_LOOKASIDE_KEY (the operator's
 ~/.config/ctdc/ladd-lookaside.key, made by scripts/import-ladd.sh, passed by name only, never printed) of the canonical
 form of the identifier (the N form of a US registration, so N01AB and 01AB hash the same). Keyed, because a plain hash
 of a registration is reversed by trying every N-number. Nothing here prints an identifier: counts only.
@@ -33,7 +35,7 @@ import sys
 from pathlib import Path
 
 _RESTORE_KIND, _RESTORE_FALLBACK = "ladd-restore", "baseline"   # import_ledger kinds (see restore_from_backups)
-ROLES = ("master_before", "filter", "remove", "master_after", "baseline", "backup")
+ROLES = ("master_before", "filter", "remove", "master_after", "baseline", "backup", "relist")
 DDL = """CREATE TABLE IF NOT EXISTS faa_ladd_lookaside (
     import_seq  INTEGER NOT NULL,
     role        TEXT NOT NULL,
@@ -116,13 +118,25 @@ def _master_and_removals():
     return master, removals
 
 
+def _relisted() -> dict[str, str]:
+    """2026-12-03 (operator): removed, then listed again in a later week (faa_ladd_relists, pg_schema/0096).
+    identifier -> status (pending / confirmed / cautionary). Every one of them must show protected. Empty when the
+    table does not exist yet (a container or database from before 0096)."""
+    try:
+        with _db().conn() as c:
+            return {r["n_number"]: r["status"] for r in c.execute("SELECT n_number, status FROM faa_ladd_relists").fetchall()}
+    except Exception:
+        return {}
+
+
 def evaluate(before, listed, supplied_rm, k: bytes) -> tuple[dict, dict[str, set]]:
     """Both checks for one import. Returns (counts, the look-aside hash sets to record)."""
     master, recorded_rm = _master_and_removals()
+    REL = hash_map(_relisted(), k)
     B, L = hash_map(before, k), hash_map(listed, k)
     RM = hash_map(list(recorded_rm) + list(supplied_rm), k)
     M = hash_map(master, k)
-    rm = set(RM)
+    rm = set(RM) - set(REL)          # a removal lifted by a later week's listing is no longer a removal
     adds = set(L) - set(B) - rm
     expected = (set(B) | set(L)) - rm
     # 1. per hash, through the lookup path
@@ -134,6 +148,7 @@ def evaluate(before, listed, supplied_rm, k: bytes) -> tuple[dict, dict[str, set
     # 2. the resulting master, by hash set, and every entry on it
     missing, extra = len(expected - set(M)), len(set(M) - expected)
     master_unprotected = sum(1 for x, i in M.items() if not _protected(i))
+    rel_unprotected = sum(1 for i in REL.values() if not _protected(i))
     counts = {
         "before": len(B), "before_still_protected": len(before_kept) - before_unprotected,
         "before_not_protected": before_unprotected, "before_removed_by_this_import": len(set(B) & rm),
@@ -142,11 +157,14 @@ def evaluate(before, listed, supplied_rm, k: bytes) -> tuple[dict, dict[str, set
         "removals": len(rm), "removals_pia_form": pia_rm, "removals_still_protected": rm_still_protected,
         "master_after": len(M), "expected": len(expected), "missing": missing, "extra": extra,
         "master_not_protected": master_unprotected,
+        "relisted": len(REL), "relisted_not_protected": rel_unprotected,
+        **{f"relisted_{st}": sum(1 for v in _relisted().values() if v == st) for st in ("pending", "confirmed", "cautionary")},
     }
-    counts["check1_ok"] = before_unprotected == 0 and adds_unprotected == 0 and rm_still_protected == 0
+    counts["check1_ok"] = (before_unprotected == 0 and adds_unprotected == 0 and rm_still_protected == 0
+                           and rel_unprotected == 0)
     counts["check2_ok"] = missing == 0 and extra == 0 and master_unprotected == 0
     counts["ok"] = counts["check1_ok"] and counts["check2_ok"] and len(M) > 0
-    sets = {"master_before": set(B), "filter": set(L), "remove": rm, "master_after": set(M)}
+    sets = {"master_before": set(B), "filter": set(L), "remove": rm, "master_after": set(M), "relist": set(REL)}
     return counts, sets
 
 
@@ -178,13 +196,12 @@ def check_import(t: Path, k: bytes) -> dict:
 
 
 def relisted_after_removal(t: Path, k: bytes) -> dict:
-    """Counts only. A removal stays in force for good (pg_schema/0063), even if a LATER filter file lists the same
-    aircraft again. Report how many recorded removals a later filter re-lists, so that rule can be reviewed with
-    numbers. Needs $LADD_T/files.tsv (container file name -> the FAA file's date, written by import-ladd.sh)."""
+    """Counts only: how many removals a filter file dated after them lists again (by date, not by week; the import
+    lifts those in a later week, pg_schema/0096). Needs $LADD_T/files.tsv (container file name -> the FAA file's date, written by import-ladd.sh)."""
     f = t / "files.tsv"
     if not f.exists():
         return {}
-    dates = dict(l.split("\t", 1) for l in f.read_text().splitlines() if "\t" in l)
+    dates = {l.split("\t")[0]: l.split("\t")[1] for l in f.read_text().splitlines() if "\t" in l}
     last_rm, last_listed = {}, {}
     for name, d in dates.items():
         p = t / name
@@ -195,6 +212,7 @@ def relisted_after_removal(t: Path, k: bytes) -> dict:
             if x and d > target.get(x, ""):
                 target[x] = d
     relisted = sum(1 for x, d in last_rm.items() if last_listed.get(x, "") > d)
+    # 2026-12-03: these are now LIFTED by the import (faa_ladd_relists), unless they fall in the removal's own week
     return {"removals_relisted_by_a_later_filter": relisted}
 
 
@@ -213,8 +231,9 @@ def validate(k: bytes, seq: int | None = None) -> dict:
         later_rm = {r["h"] for r in c.execute(
             "SELECT h FROM faa_ladd_lookaside WHERE import_seq > ? AND role = 'remove'", (seq,)).fetchall()}
     master, removals = _master_and_removals()
+    REL = hash_map(_relisted(), k)
     M, RM = hash_map(master, k), hash_map(removals, k)
-    rm = set(RM) | got["remove"] | later_rm
+    rm = (set(RM) | got["remove"] | later_rm) - set(REL)   # lifted removals (relisted in a later week) are listed again
     # entries added after `seq` are fine; anything listed at `seq` and not removed since must still be here
     kept = got["master_after"] - rm
     counts = {
@@ -224,8 +243,11 @@ def validate(k: bytes, seq: int | None = None) -> dict:
         "removals": len(rm), "removals_on_master": len(rm & set(M)),
         "master_not_protected": sum(1 for i in M.values() if not _protected(i)),
         "removals_still_protected": sum(1 for x, i in RM.items() if not _pia(i) and _protected(i)),
+        "relisted": len(REL), "relisted_missing_from_master": len(set(REL) - set(M)),
+        "relisted_not_protected": sum(1 for i in REL.values() if not _protected(i)),
     }
     counts["ok"] = (counts["dropped_without_removal"] == 0 and counts["removals_on_master"] == 0
+                    and counts["relisted_missing_from_master"] == 0 and counts["relisted_not_protected"] == 0
                     and counts["master_not_protected"] == 0 and counts["removals_still_protected"] == 0)
     return counts
 
@@ -240,7 +262,7 @@ def restore_from_backups(t: Path, k: bytes, sources: list[dict]) -> dict:
              for name in ("base", "night") if (t / f"{name}.lst").exists()}
     master, removals = _master_and_removals()
     M, RMm = hash_map(master, k), hash_map(removals, k)
-    rm = set(RMm)
+    rm = set(RMm) - set(hash_map(_relisted(), k))
     H = {name: hash_map(ids, k) for name, ids in lists.items()}
     b, n = set(H.get("base", {})), set(H.get("night", {}))
     counts = {"baseline_present": "base" in H, "baseline_entries": len(b), "backup_entries": len(n),
