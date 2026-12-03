@@ -144,3 +144,9 @@ def test_migration_0077_matches_the_contract():
 def test_compile_unit_routes_failures():
     unit = (REPO / ".config/containers/systemd/corporatetraveldc-semantic-compile-daily.container").read_text()
     assert "OnFailure=corporatetraveldc-unit-failure-notify@%n.service" in unit
+
+
+def test_compile_unit_allows_the_measured_daytime_runtime():
+    # 2026-12-03: daytime compiles take 27-31 min under load (semantic_compile_runs); 1800 s killed them
+    unit = (REPO / ".config/containers/systemd/corporatetraveldc-semantic-compile-daily.container").read_text()
+    assert "TimeoutStartSec=3600" in unit

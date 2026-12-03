@@ -74,4 +74,9 @@ Type=oneshot
 # If this starts timing out again, investigate what it is BLOCKED on before
 # raising it further -- a 48s-CPU/371s-wall ratio means waiting, and a bigger
 # number only hides that.
-TimeoutStartSec=1800
+# 2026-12-03 (investigated first, as asked above): not blocked. semantic_compile_runs shows the same compile taking
+# 11-23 min in the 07:52Z run and 27-31 min in the daytime runs (11:02 / 17:02 / 23:02Z, 11-25 to 12-02) while
+# the box runs at load ~25-30; the concept count grew 157,904 -> 164,222 in 8 days, so the daytime runs crossed
+# 1800 s and were killed (12-02 17:02, 23:02; 12-03 11:02; no ledger row). Load contention on growing work, not a
+# wait. 3600 s gives the daytime runs room; making the compile itself cheaper is the follow-up.
+TimeoutStartSec=3600
