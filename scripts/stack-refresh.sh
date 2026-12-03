@@ -311,7 +311,10 @@ scripts/skills-sync.sh check >/dev/null 2>&1 || AUDIT+=("skills: executing copie
 # running containers: each must map to a tracked quadlet; locals must run the signed :latest and pass the in-image gate
 while read -r cname cimg; do
   unit="${cname#systemd-}"
-  [[ -f "${REPO_ROOT}/.config/containers/systemd/${unit}.container" ]] || { [[ "$cname" == "$unit" && -f "${REPO_ROOT}/.config/containers/systemd/${cname}.container" ]] || AUDIT+=("container ${cname} has no tracked quadlet"); }
+  # 2026-12-03: quadlets also live in subfolders (office-skeletons/, emcomm-radio/); quadlet reads them there too.
+  # Checking the top folder only flagged the running pgsql-office as untracked and held ra7's freshrss-fix.
+  [[ -n "$(find "${REPO_ROOT}/.config/containers/systemd" -name "${unit}.container" -print -quit 2>/dev/null)" ]] \
+    || AUDIT+=("container ${cname} has no tracked quadlet")
   if [[ "$cimg" == localhost/corporatetraveldc-* ]]; then
     running_id=$(podman inspect "$cname" --format '{{.Image}}' 2>/dev/null | cut -c1-12)
     # 2026-10-06: a oneshot that exits between `podman ps` and this inspect
