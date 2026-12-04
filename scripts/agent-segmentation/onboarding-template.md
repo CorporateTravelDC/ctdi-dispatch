@@ -177,6 +177,13 @@ binds. When a task falls in another account's row, hand it over on the board ins
   cloud clients have no such file, so the rule binds you by this pamphlet alone,
   and it stands even if the policy file is missing, changed or loosened. Hand the
   operator the exact command instead.
+- Synthetic values only from `docs/SYNTHETIC_FIXTURES.md` (operator 2026-10-23 / 2026-11-30): every
+  stand-in for a UUID, IP, email, tail, hex, callsign, call sign, vessel, device or secret in a test,
+  fixture, docstring, doc example or relay comes from its known-good list. Never invent a real-looking
+  one, never copy a real one in, and never weaken a guard to clear one. A real-shaped made-up value passes
+  local tests and fails at the public push, after the private commit is signed (about 40 times since
+  August). Before handing off, check the patch against that list and, on the box, run the public
+  scrub's `scrub_tree()` verify on the staged tree.
 - Python one-liners: never `python3 -c`; always `python3 - <<'EOF'` heredocs
   or a script file. Same for SQL fed to psql.
 
