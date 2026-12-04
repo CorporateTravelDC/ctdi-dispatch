@@ -263,6 +263,8 @@ an operator-only net log, with the same rule: nothing is forwarded automatically
     (the composition spec's CUI rule). APRS's 144.390 MHz is a public national frequency and may sit in tracked
     config.
 
+- **Safety of life and international operation** (design, 2026-11-30): the `radio-distress` approval kind (ITU RR No. 4.9, 47 CFR §§97.403 and 97.405) and the location-first international licence gate are specified in `docs/RADIO_TX_APPROVAL.md`. Neither is built; the gate is FCC-only until they are.
+
 ## Slice order (each needs its own approval)
 
 | Slice | Builds | Proves |
