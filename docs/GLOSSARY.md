@@ -306,10 +306,10 @@ Sources: 239 of 279 entries link their primary definition (FAA Pilot/Controller 
 
 The coverage test (`tests/docs/test_glossary.py`) requires every all-caps word used 3 or more times in the current docs to be defined above or listed here with a reason.
 
-- General computing term with its standard meaning. API, CLI, CPU, DAV, DIY, DNS, DRM, GPU, GUI, HTTP, HTTPS, ISO, JSON, LAN, OOM, PDF, PIN, RAM, RFC, SQL, SSD, SSH, TCP, TLS, TOC, UDP, UID, URI, URL, USB, USB-C, VPN.
-- Ordinary English word written in capitals for emphasis, a heading or a status. ACCOUNT, AGENT, AGENTS, ALERTS, ALL, AND, DATA, DEFAULT, DEMO, DONE, DOWN, DRAFT, EDGE, ENABLED, FAIL, FAILED, FIXED, HELD, HOLD, HOME, KEY, LIVE, MATCH, MODE, NAME, NOT, ONE, ONLY, PARTIAL, POLICY, PROMPT, REAL, REQUEST, RESTORE, RETIRED, SINGLE, SKILL, STARTED, STATUS, SYSTEM, TEXT, UNIT.
+- General computing term with its standard meaning. API, AWS, CDN, CLI, CNAME, CPU, DAV, DIY, DNS, DRM, GPU, GUI, HTTP, HTTPS, ISO, JSON, LAN, OOM, PDF, PIN, QUIC, RAM, RFC, SQL, SSD, SSH, TCP, TLS, TOC, UDP, UID, URI, URL, USB, USB-C, VPN.
+- Ordinary English word written in capitals for emphasis, a heading or a status. ACCOUNT, AGENT, AGENTS, ALERTS, ALL, AND, CLIENTS, DATA, DEFAULT, DEMO, DONE, DOWN, DRAFT, EDGE, ENABLED, FAIL, FAILED, FILE, FIXED, HELD, HOLD, HOME, HOST, KEY, LIVE, MATCH, MODE, NAME, NOT, ONE, ONLY, PARTIAL, PASS, POLICY, PROMPT, REAL, REQUEST, RESTORE, RETIRED, SINGLE, SKILL, STARTED, STATUS, SYSTEM, TEXT, UNIT.
 - SQL, HTTP or Containerfile keyword quoted from code. ATTRS, CHECK, CMD, COPY, CREATE, DELETE, DESC, FROM, GET, HEAD, INDEX, LIMIT, NULL, ORDER, POST, PUT, READ, SELECT, TABLE, UPDATE, WHERE.
-- Name of a file, variable, placeholder or UI label, not a term. CLAUDE, CTUID, GLOBE, LIVE-ETC, PGDATA, README, SLUG.
+- Name of a file, variable, placeholder or UI label, not a term. ALLOW, CLAUDE, CTUID, CURRENT, GLOBE, LIVE-ETC, PGDATA, README, SEQ, SLUG, VERIFY.
 - ICAO airport location code: a place name, not vocabulary. EDDF, EDDM, EGLL, EHAM, KATL, KBOS, KDEN, KDFW, KIAH, KJFK, KLAS, KLAX, KORD, KSEA, KSFO, LEMD, LLBG, OEJN, OMDB.
 - Country name abbreviation: a place name, not vocabulary. UAE.
 - NWS forecast office code: a place name, not vocabulary. AKQ, CTP, LWX.
