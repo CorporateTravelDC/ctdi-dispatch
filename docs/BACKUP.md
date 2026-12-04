@@ -182,8 +182,10 @@ next Sun 2026-11-01 05:30 UTC; `grep -c restore-test ledger.jsonl` and `systemct
 | ntfy (added 2026-10-24) | `/var/lib/ntfy` | `auth.db` (users, ACLs, access tokens), `cache.db` (message cache) |
 | Open WebUI (added 2026-10-24) | `/var/lib/openwebui` | `webui.db` (accounts, chats, connection settings); `cache/` excluded |
 | Private ledger | a copy of `ledger.jsonl` inside every archive | |
+| Site exports (added 2026-12-01, operator) | rebuilt every night into the stage, `sites/` | `repos/`: a `git bundle --all` of the platform (`ctdi-dispatch-internal`), the main website (`csexecutiveservices-website`) and the blog (`executivestandard-website`), each restorable with `git clone`. `served/`: the files nginx serves for the website and the members blog, zstd tarballs (the deployed copy can differ from the repo). `substack/`: the public Substack side of the blog as Substack serves it (feed, sitemap, and every published post's public JSON, one request a second). Each item is logged; one that is missing or unreachable is skipped, never fatal |
 
-Repositories are excluded (they live on GitHub, signed).
+Repositories also live on GitHub, signed. Since 2026-12-01 a bundle of each rides in every archive too, so a restore
+does not depend on GitHub, and the deployed sites and the Substack copy are recoverable even where they differ from git.
 
 ## Encryption: two layers
 
