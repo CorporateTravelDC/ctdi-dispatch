@@ -1,0 +1,38 @@
+# corporatetraveldc-aprs-igate -- Dire Wolf 1.8.1 as a RECEIVE-ONLY APRS iGate on 144.390 MHz (EMCOMM radio
+# containers, operator 2026-11-27; EMCOMM-RADIO-CONTAINERS.md section 1).
+# Needs a THIRD RTL-SDR (serial APRS0144 -> /dev/rtl_sdr_aprs, udev/99-ctdc-emcomm.rules); the ADS-B and ACARS
+# dongles are never touched. Enabled (operator 2026-11-27) but inert until that dongle and the secrets file
+# exist (ConditionPathExists), so no restart loop without hardware.
+# Cannot transmit: ADEVICE stdin null, no IGTXVIA, no beacon, no digipeat, no PTT (config/emcomm/direwolf-igate.conf).
+# Only that one USB device is passed (AddDevice), never /dev/bus/usb. KISS/AGW are off and nothing is published.
+[Unit]
+Description=corporatetraveldc -- APRS receive-only iGate (EMCOMM; Dire Wolf + RTL-SDR)
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=/dev/rtl_sdr_aprs
+ConditionPathExists=/etc/corporatetraveldc/aprs-igate-secrets.env
+
+[Container]
+Image=localhost/ctdc-direwolf:1.8.1
+ContainerName=corporatetraveldc-aprs-igate
+Network=emcomm-egress.network
+AddDevice=/dev/rtl_sdr_aprs:/dev/rtl_sdr_aprs
+GroupAdd=keep-groups
+Environment=DIREWOLF_MODE=igate
+Environment=RTL_SERIAL=0
+Environment=RTL_GAIN=42
+Volume=%t/ctdc-emcomm/aprs-igate:/run/emcomm:ro
+Memory=96m
+NoNewPrivileges=true
+DropCapability=ALL
+
+[Service]
+ExecStartPre=/usr/bin/python3 /opt/corporatetraveldc/private/ctdi-dispatch-internal/scripts/emcomm/emcomm-ctl.py render aprs-igate
+Slice=production.slice
+CPUQuota=25%
+Nice=5
+Restart=on-failure
+RestartSec=30
+
+[Install]
+WantedBy=default.target

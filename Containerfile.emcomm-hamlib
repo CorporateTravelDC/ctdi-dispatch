@@ -1,0 +1,16 @@
+# Containerfile.emcomm-hamlib -- Hamlib rigctld (CAT rig control shared by the modems) for the EMCOMM radio
+# containers (operator 2026-11-27; docs/deployment-profiles/compositions/EMCOMM-RADIO-CONTAINERS.md).
+# Debian trixie's libhamlib-utils from the pinned archive snapshot. The unit runs rigctld with --ptt-type=NONE
+# until the radio-tx approval kind exists: rigctld keys PTT for any client that asks, so it never has a PTT
+# method before then.
+FROM docker.io/library/debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
+LABEL org.opencontainers.image.title="ctdc-hamlib" \
+      org.opencontainers.image.description="Hamlib rigctld (EMCOMM radio containers)"
+ARG APT_SNAPSHOT=20261130T000000Z
+RUN printf 'APT::Snapshot "%s";\n' "${APT_SNAPSHOT}" > /etc/apt/apt.conf.d/50snapshot \
+ && apt-get update -qq \
+ && apt-get install -y --no-install-recommends libhamlib-utils tini \
+ && rm -rf /var/lib/apt/lists/*
+RUN useradd -r -M -s /usr/sbin/nologin -G dialout rig
+USER rig
+ENTRYPOINT ["/usr/bin/tini", "--", "/usr/bin/rigctld"]

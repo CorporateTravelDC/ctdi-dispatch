@@ -1,0 +1,42 @@
+# corporatetraveldc-pat -- Pat 1.0.1, the Winlink client (EMCOMM radio containers, operator 2026-11-27;
+# docs/deployment-profiles/compositions/EMCOMM-RADIO-CONTAINERS.md section 3).
+# The one EMCOMM unit meant to RUN now: telnet to the Winlink CMS over the internet, no radio. Its RF transports
+# (ARDOP via corporatetraveldc-ardopcf, packet via corporatetraveldc-direwolf) are configured but receive-only
+# until the radio-tx approval kind exists.
+#
+# Image: the official multi-arch image, tag AND index digest pinned (skopeo, 2026-11-27). Scratch-based,
+# runs as 65534; UserNS=keep-id maps this account onto that uid so the 0600 rendered config is readable.
+# Config: Pat reads only its config file (no env overrides for the callsign or password), so ExecStartPre
+# renders it from /etc/corporatetraveldc/winlink-secrets.env into a 0600 tmpfs copy (%t = XDG_RUNTIME_DIR)
+# mounted read-only. The mailbox is a named volume: files, no database.
+# Sending is the operator's own action in the web UI (tailnet only, :8110); agents get no route to it.
+# Enabled (operator 2026-11-27) but inert until the secrets file exists (ConditionPathExists).
+[Unit]
+Description=corporatetraveldc -- Pat Winlink client (EMCOMM; telnet to CMS, RF receive-only)
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=/etc/corporatetraveldc/winlink-secrets.env
+
+[Container]
+Image=docker.io/la5nta/pat:1.0.1@sha256:8ee89eda19826a5f47c68a99e66af0b96ec51b8b58e7954b847da3d408d44b7e
+ContainerName=corporatetraveldc-pat
+Network=emcomm-egress.network
+Network=emcomm-radio.network
+PublishPort=100.x.x.x:8110:8080
+UserNS=keep-id:uid=65534,gid=65534
+Volume=corporatetraveldc-pat-data:/app/pat:U
+Volume=%t/ctdc-emcomm/pat/config.json:/app/pat/config.json:ro
+Memory=96m
+PodmanArgs=--memory-swap=128m
+NoNewPrivileges=true
+DropCapability=ALL
+
+[Service]
+ExecStartPre=/usr/bin/python3 /opt/corporatetraveldc/private/ctdi-dispatch-internal/scripts/emcomm/emcomm-ctl.py render pat
+Slice=production.slice
+CPUQuota=25%
+Restart=on-failure
+RestartSec=30
+
+[Install]
+WantedBy=default.target

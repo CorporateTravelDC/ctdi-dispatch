@@ -1,0 +1,35 @@
+# corporatetraveldc-fldigi -- FLDigi 4.2.13 + flmsg 4.0.24 + flamp 2.2.14 under Xvfb, viewed through noVNC
+# (EMCOMM radio containers, operator 2026-11-27; EMCOMM-RADIO-CONTAINERS.md section 6). RECEIVE-ONLY.
+# Receive-only: capture node only (no playback node in the container), no PTT, and the XML-RPC deny list in
+# config/emcomm/fldigi-run.sh removes every method that transmits or feeds the transmitter.
+# RADIO-TX GATE: the radio-tx approval kind (a separate patch) adds the playback node and PTT.
+# noVNC on the tailnet only (:8111, password from fldigi-secrets.env, rendered to a 0600 tmpfs file);
+# XML-RPC 7362 on the internal network only. Started on demand (no [Install]): Conflicts= with the other modems.
+[Unit]
+Description=corporatetraveldc -- FLDigi + flmsg/flamp (EMCOMM; receive-only, on demand)
+Conflicts=corporatetraveldc-direwolf.service corporatetraveldc-ardopcf.service
+ConditionPathExists=/dev/snd/controlC3
+ConditionPathExists=/dev/snd/pcmC3D0c
+ConditionPathExists=/etc/corporatetraveldc/fldigi-secrets.env
+
+[Container]
+Image=localhost/ctdc-fldigi:4.2.13
+ContainerName=corporatetraveldc-fldigi
+Network=emcomm-radio.network
+PublishPort=100.x.x.x:8111:6080
+AddDevice=/dev/snd/controlC3:/dev/snd/controlC3
+AddDevice=/dev/snd/pcmC3D0c:/dev/snd/pcmC3D0c
+GroupAdd=keep-groups
+Volume=corporatetraveldc-fldigi-home:/home/fldigi:U
+Volume=%t/ctdc-emcomm/fldigi:/run/emcomm:ro
+Memory=512m
+NoNewPrivileges=true
+DropCapability=ALL
+
+[Service]
+ExecStartPre=/usr/bin/python3 /opt/corporatetraveldc/private/ctdi-dispatch-internal/scripts/emcomm/emcomm-ctl.py render fldigi
+Slice=production.slice
+CPUQuota=100%
+Nice=10
+Restart=on-failure
+RestartSec=30
