@@ -1,0 +1,22 @@
+# Containerfile.emcomm-ardopcf -- ardopcf 1.0.4.1.3, the open ARDOP HF modem Pat uses over RF (EMCOMM radio
+# containers, operator 2026-11-27; docs/deployment-profiles/compositions/EMCOMM-RADIO-CONTAINERS.md).
+# The project publishes prebuilt Linux binaries; this pins the aarch64 one (ardopcf_arm_Linux_64, released
+# 2024-11-01, sha256 checked 2026-11-27). It is arm64-only: an amd64 host would pin ardopcf_amd64_Linux_64.
+# Licence: MIT, with a GPL Reed-Solomon component flagged on the ardop users list -- recorded as GPL-encumbered.
+# PTT is NOT configured: the unit starts ardopcf without a PTT option until the radio-tx approval kind exists.
+FROM docker.io/library/debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
+LABEL org.opencontainers.image.title="ctdc-ardopcf" \
+      org.opencontainers.image.version="1.0.4.1.3" \
+      org.opencontainers.image.description="ardopcf ARDOP modem (EMCOMM radio containers)"
+ARG APT_SNAPSHOT=20261130T000000Z
+RUN printf 'APT::Snapshot "%s";\n' "${APT_SNAPSHOT}" > /etc/apt/apt.conf.d/50snapshot \
+ && apt-get update -qq \
+ && apt-get install -y --no-install-recommends libasound2t64 tini \
+ && rm -rf /var/lib/apt/lists/*
+ADD --checksum=sha256:07da7b081b1ae9e230e391de7d31c0f36b2a30d219963c1d52d70c76f15554ee --chmod=0755 https://github.com/pflarue/ardop/releases/download/1.0.4.1.3/ardopcf_arm_Linux_64 /usr/local/bin/ardopcf
+RUN useradd -r -M -s /usr/sbin/nologin -G audio ardop
+USER ardop
+WORKDIR /tmp
+# 8515 = command port, 8516 = data (host port + 1), both on the internal emcomm-radio network only.
+ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/ardopcf"]
+CMD ["8515", "plughw:CARD=digirig,0", "plughw:CARD=digirig,0"]

@@ -1,0 +1,28 @@
+# corporatetraveldc-rigctld -- Hamlib rigctld, CAT rig control for the modems (EMCOMM radio containers, operator
+# 2026-11-27; EMCOMM-RADIO-CONTAINERS.md section 5).
+# PTT type NONE: rigctld keys PTT for any client that asks, so it has no PTT method until the radio-tx approval
+# kind exists (a separate patch). Rig model 1 is Hamlib's dummy rig: set the real model when the radio is here.
+# Internal network only (4532). Enabled, inert until the Digirig's serial port exists.
+[Unit]
+Description=corporatetraveldc -- Hamlib rigctld (EMCOMM; CAT only, PTT NONE)
+ConditionPathExists=/dev/ttyUSB-digirig
+
+[Container]
+Image=localhost/ctdc-hamlib:trixie
+ContainerName=corporatetraveldc-rigctld
+Network=emcomm-radio.network
+AddDevice=/dev/ttyUSB-digirig:/dev/ttyUSB-digirig
+GroupAdd=keep-groups
+Exec=-m 1 -r /dev/ttyUSB-digirig -s 9600 --ptt-type=NONE -T 0.0.0.0 -t 4532
+Memory=32m
+NoNewPrivileges=true
+DropCapability=ALL
+
+[Service]
+Slice=production.slice
+CPUQuota=25%
+Restart=on-failure
+RestartSec=30
+
+[Install]
+WantedBy=default.target

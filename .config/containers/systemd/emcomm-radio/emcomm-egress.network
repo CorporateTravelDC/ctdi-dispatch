@@ -1,0 +1,6 @@
+# emcomm-egress.network -- outbound-only network for the two EMCOMM units that need the internet: the APRS iGate
+# (APRS-IS, TCP 14580) and Pat (Winlink CMS telnet, TCP 8772). No radio modem joins it, so nothing that can
+# drive a sound card is reachable from a network with a route off the box.
+[Network]
+NetworkName=corporatetraveldc-emcomm-egress
+Driver=bridge

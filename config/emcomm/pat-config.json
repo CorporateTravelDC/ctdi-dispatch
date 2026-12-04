@@ -1,0 +1,18 @@
+{
+  "mycall": "",
+  "secure_login_password": "",
+  "locator": "",
+  "http_addr": ":8080",
+  "motd": [],
+  "connect_aliases": {
+    "telnet": "telnet://{mycall}:CMSTelnet@cms.winlink.org:8772/wl2k"
+  },
+  "listen": [],
+  "hamlib_rigs": {},
+  "ardop": {"addr": "corporatetraveldc-ardopcf:8515", "rig": ""},
+  "agwpe": {"addr": "corporatetraveldc-direwolf:8000", "radio_port": 0},
+  "telnet": {"listen_addr": "", "password": ""},
+  "gpsd": {"enable_http": false, "allow_forms": false, "use_server_time": false, "addr": ""},
+  "schedule": {},
+  "version_reporting_disabled": false
+}

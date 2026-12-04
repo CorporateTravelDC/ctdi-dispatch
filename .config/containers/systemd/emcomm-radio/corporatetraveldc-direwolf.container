@@ -1,0 +1,39 @@
+# corporatetraveldc-direwolf -- Dire Wolf 1.8.1 on the sound-card radio interface (Digirig), RECEIVE-ONLY
+# (EMCOMM radio containers, operator 2026-11-27; EMCOMM-RADIO-CONTAINERS.md section 2).
+# Receive-only by construction: only the card's control and CAPTURE nodes are passed (no pcm...p playback
+# node exists in the container), ADEVICE has no output, and no PTT line is configured.
+# RADIO-TX GATE: the radio-tx approval kind (a separate patch) is the only thing that adds the playback node
+# and the PTT device, for one signed, attended session.
+# KISS 8001 / AGW 8000 on the internal emcomm-radio network for Pat; never published (host 8000 is the API).
+# The default sound-card modem: enabled, inert until the Digirig exists. ardopcf and FLDigi start on demand
+# and stop this unit (Conflicts=): one process owns the sound card.
+[Unit]
+Description=corporatetraveldc -- Dire Wolf radio TNC (EMCOMM; receive-only)
+Conflicts=corporatetraveldc-ardopcf.service corporatetraveldc-fldigi.service
+ConditionPathExists=/dev/ttyUSB-digirig
+ConditionPathExists=/dev/snd/controlC3
+ConditionPathExists=/dev/snd/pcmC3D0c
+ConditionPathExists=/etc/corporatetraveldc/aprs-igate-secrets.env
+
+[Container]
+Image=localhost/ctdc-direwolf:1.8.1
+ContainerName=corporatetraveldc-direwolf
+Network=emcomm-radio.network
+AddDevice=/dev/snd/controlC3:/dev/snd/controlC3
+AddDevice=/dev/snd/pcmC3D0c:/dev/snd/pcmC3D0c
+GroupAdd=keep-groups
+Environment=DIREWOLF_MODE=radio
+Volume=%t/ctdc-emcomm/direwolf:/run/emcomm:ro
+Memory=96m
+NoNewPrivileges=true
+DropCapability=ALL
+
+[Service]
+ExecStartPre=/usr/bin/python3 /opt/corporatetraveldc/private/ctdi-dispatch-internal/scripts/emcomm/emcomm-ctl.py render direwolf
+Slice=production.slice
+CPUQuota=50%
+Restart=on-failure
+RestartSec=30
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,30 @@
+# corporatetraveldc-ardopcf -- ardopcf 1.0.4.1.3, the ARDOP HF modem for Pat over RF, RECEIVE-ONLY (EMCOMM radio
+# containers, operator 2026-11-27; EMCOMM-RADIO-CONTAINERS.md section 4).
+# Receive-only: capture node only, playback device "null" (ardopcf's third argument), no PTT option.
+# RADIO-TX GATE: the radio-tx approval kind (a separate patch) adds the playback node and PTT.
+# Command 8515 / data 8516 on the internal network only. Started on demand (no [Install]): it shares the sound
+# card with Dire Wolf and FLDigi, and Conflicts= stops whichever of them is running.
+[Unit]
+Description=corporatetraveldc -- ardopcf ARDOP modem (EMCOMM; receive-only, on demand)
+Conflicts=corporatetraveldc-direwolf.service corporatetraveldc-fldigi.service
+ConditionPathExists=/dev/ttyUSB-digirig
+ConditionPathExists=/dev/snd/controlC3
+ConditionPathExists=/dev/snd/pcmC3D0c
+
+[Container]
+Image=localhost/ctdc-ardopcf:1.0.4.1.3
+ContainerName=corporatetraveldc-ardopcf
+Network=emcomm-radio.network
+AddDevice=/dev/snd/controlC3:/dev/snd/controlC3
+AddDevice=/dev/snd/pcmC3D0c:/dev/snd/pcmC3D0c
+GroupAdd=keep-groups
+Exec=8515 plughw:CARD=digirig,0 null
+Memory=96m
+NoNewPrivileges=true
+DropCapability=ALL
+
+[Service]
+Slice=production.slice
+CPUQuota=50%
+Restart=on-failure
+RestartSec=30

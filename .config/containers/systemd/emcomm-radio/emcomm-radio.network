@@ -1,0 +1,8 @@
+# emcomm-radio.network -- the EMCOMM radio containers' INTERNAL network (operator 2026-11-27;
+# docs/deployment-profiles/compositions/EMCOMM-RADIO-CONTAINERS.md). Pat reaches Dire Wolf's KISS/AGW
+# (8001/8000), ardopcf (8515/8516), rigctld (4532) and FLDigi's XML-RPC (7362) here and only here.
+# Internal=true: no route off the box. Nothing from the dispatch stack joins it (tests/scripts/test_emcomm_radio.py).
+[Network]
+NetworkName=corporatetraveldc-emcomm-radio
+Driver=bridge
+Internal=true

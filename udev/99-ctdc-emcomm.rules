@@ -1,0 +1,14 @@
+# EMCOMM radio containers (operator 2026-11-27; docs/deployment-profiles/compositions/EMCOMM-RADIO-CONTAINERS.md).
+# Device names the emcomm-radio quadlets pass through, one path each (never /dev/bus/usb or all of /dev/snd).
+# Install: sudo install -m 644 udev/99-ctdc-emcomm.rules /etc/udev/rules.d/ && sudo udevadm control --reload
+#
+# APRS receive dongle (a THIRD RTL-SDR, not the ADS-B or ACARS one). Program its serial first, with only that
+# dongle plugged in:  sudo rtl_eeprom -d 0 -s APRS0144   (convention {TYPE}{CENTERFREQ_4DIGIT}, as 99-rtlsdr-adsb.rules)
+SUBSYSTEM=="usb", ATTRS{idVendor}=="0bda", ATTRS{idProduct}=="2838", ATTRS{serial}=="APRS0144", SYMLINK+="rtl_sdr_aprs", MODE="0660", GROUP="plugdev"
+#
+# Digirig sound-card interface -- placeholders until the hardware is here (match its OWN serial, so another
+# CP2102 on the hub is never mistaken for it). Then uncomment, and pin the sound card's ALSA index with
+# config/emcomm/alsa-digirig.conf so the capture node is always /dev/snd/pcmC3D0c.
+# SUBSYSTEM=="tty", ATTRS{idVendor}=="10c4", ATTRS{idProduct}=="ea60", ATTRS{serial}=="DIGIRIG_SERIAL", SYMLINK+="ttyUSB-digirig", MODE="0660", GROUP="dialout"
+# PTT GPIO (CM108 hidraw). Used ONLY once the radio-tx approval kind exists; no unit passes it before then.
+# SUBSYSTEM=="hidraw", ATTRS{idVendor}=="0d8c", ATTRS{idProduct}=="0012", SYMLINK+="hidraw-digirig", MODE="0660", GROUP="audio"
