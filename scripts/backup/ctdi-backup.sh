@@ -316,6 +316,51 @@ ls -1t "$WORK/cui-local"/ladd-*.pgdump 2>/dev/null | tail -n +$((CUI_KEEP + 1)) 
 dumps_meta=$(python3 "$LEDGER_PY" file "$stage/dispatch.pgdump" "$stage/nextcloud.pgdump" $( [[ -f "$stage/dispatch-compressed.pgdump" ]] && echo "$stage/dispatch-compressed.pgdump" ))
 cp "${BACKUP_LEDGER:-$STATE/ledger.jsonl}" "$stage/ledger.jsonl"
 
+# 2026-12-01 (operator): the nightly exports also carry the platform, the main website and both versions of the blog,
+# rebuilt every night into the stage (so into the Borg archive and, encrypted, off the box):
+#   repos/<name>.bundle      `git bundle --all` of each repository: every branch and tag, restorable with git clone
+#   served/<site>.tar.zst     the files nginx actually serves (the deployed copy can differ from the repo)
+#   substack/feed.xml, archive.json   the public Substack side of the blog, as Substack serves it
+# Each item is logged; a missing repo, an unreadable directory or an unreachable Substack is skipped, never fatal.
+phase "1/4 site exports: platform, website, blog"
+site_dir="$stage/sites"; mkdir -p "$site_dir/repos" "$site_dir/served" "$site_dir/substack"
+SITE_REPOS=(${BACKUP_SITE_REPOS:-/opt/corporatetraveldc/private/ctdi-dispatch-internal /opt/corporatetraveldc/private/csexecutiveservices-website /opt/corporatetraveldc/private/executivestandard-website})
+SITE_SERVED=(${BACKUP_SITE_SERVED:-/var/www/example.com /var/www/executivestandard.example.com})
+SUBSTACK_BASE="${BACKUP_SUBSTACK_BASE:-https://executivestandard.example.com}"
+for r in "${SITE_REPOS[@]}"; do
+  n="$(basename "$r")"
+  if git -c safe.directory='*' -C "$r" rev-parse --git-dir >/dev/null 2>&1 \
+     && git -c safe.directory='*' -C "$r" bundle create "$site_dir/repos/${n}.bundle" --all >/dev/null 2>&1; then
+    log "site export: repo ${n} ($(git -c safe.directory='*' -C "$r" rev-parse --short HEAD), $(du -h "$site_dir/repos/${n}.bundle" | cut -f1))"
+  else
+    log "site export: repo ${n} skipped (missing or not a git repository)"
+  fi
+done
+for d in "${SITE_SERVED[@]}"; do
+  n="$(basename "$d")"
+  if [[ -d "$d" && -r "$d" ]] && tar -C "$d" -cf - . 2>/dev/null | zstd -q -6 -o "$site_dir/served/${n}.tar.zst"; then
+    log "site export: served ${n} ($(du -h "$site_dir/served/${n}.tar.zst" | cut -f1))"
+  else
+    rm -f "$site_dir/served/${n}.tar.zst"; log "site export: served ${n} skipped (missing or unreadable)"
+  fi
+done
+for s in "feed:feed.xml" "sitemap.xml:sitemap.xml"; do
+  u="${SUBSTACK_BASE}/${s%%:*}"; o="$site_dir/substack/${s##*:}"
+  if curl -fsS --max-time 60 --retry 2 -o "$o" "$u" </dev/null; then log "site export: substack ${s##*:} ($(du -h "$o" | cut -f1))"
+  else rm -f "$o"; log "site export: substack ${s##*:} skipped (not reachable)"; fi
+done
+# every published post's full public record (title, dates, body), one request a second, slugs from the sitemap
+if [[ -s "$site_dir/substack/sitemap.xml" ]]; then
+  mkdir -p "$site_dir/substack/posts"; got=0; miss=0
+  while IFS= read -r slug; do
+    [[ "$slug" =~ ^[a-z0-9-]{1,200}$ ]] || continue
+    if curl -fsS --max-time 30 -o "$site_dir/substack/posts/${slug}.json" "${SUBSTACK_BASE}/api/v1/posts/${slug}" </dev/null; then got=$((got + 1))
+    else rm -f "$site_dir/substack/posts/${slug}.json"; miss=$((miss + 1)); fi
+    sleep 1
+  done < <(grep -oE '<loc>[^<]*/p/[a-z0-9-]+' "$site_dir/substack/sitemap.xml" | sed -E 's#.*/p/##' | sort -u)
+  log "site export: substack posts ${got} saved, ${miss} not reachable"
+fi
+
 # 2026-10-24 (persistence audit, operator-approved): every named volume that holds state the operator would lose
 # on an image rebuild rides in the archive, read the way nextcloud-html always was (its mountpoint, under
 # podman unshare, because the files belong to the container's mapped uids):
