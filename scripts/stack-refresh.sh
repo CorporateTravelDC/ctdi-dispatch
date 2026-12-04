@@ -348,7 +348,7 @@ while read -r cname cimg; do
     tag_id=$(podman image inspect "$cimg" --format '{{.Id}}' 2>/dev/null | cut -c1-12)
     prev_id=$(podman image inspect "${cimg%:*}:previous" --format '{{.Id}}' 2>/dev/null | cut -c1-12)
     if [[ -n "$tag_id" && -n "$running_id" && "$running_id" != "$tag_id" ]]; then
-      # localhost/ images outside the corporatetraveldc- prefix (csexec-contact) are ours too
+      # localhost/ images outside the corporatetraveldc- prefix are ours too
       if [[ -n "$prev_id" && "$running_id" == "$prev_id" ]] || { [[ "$cimg" == localhost/* ]] && is_our_build "$running_id"; }; then PENDING+=("${cname} (image ${running_id} -> ${tag_id})")
       else AUDIT+=("${cname} runs image ${running_id}, local ${cimg} tag is ${tag_id} (not :previous either)"); fi
     fi
@@ -370,7 +370,7 @@ fi
 # ------------------------------------------------- local images (from HEAD) --
 # One list: every distinct LOCAL image in serialized-rollout.sh's ROLLOUT
 # (duel H2: the rollout no longer builds when stack-refresh hands off, so
-# stack-refresh must build ALL of them -- demo, acars-watcher, csexec-contact
+# stack-refresh must build ALL of them -- demo, acars-watcher
 # included -- or they would never be refreshed again).
 declare -A LIMG_DIR=() LIMG_CF=() BUILD_ONLY=()
 LOCAL_IMAGES=(); BUILD_ONLY_FAILED=()
