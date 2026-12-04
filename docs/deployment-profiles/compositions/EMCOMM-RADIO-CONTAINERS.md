@@ -291,8 +291,9 @@ an operator-only net log, with the same rule: nothing is forwarded automatically
 4. **APRS retention.** How long are `local_aprs` positions kept, and at what precision?
 5. **The Winlink inbox.** May any agent see message counts or subjects, or is it operator-only? May a message ever
    reach the vault, and only as an explicit operator action?
-6. **EMCOMM roles.** ARES/RACES/CERT affiliation and the MCOM definition (still open in the composition spec §5),
-   which decide the net-log audience.
+6. **EMCOMM roles.** The vertical serves ARES, CERT, SHARES and FEMA (operator 2026-11-30; composition spec §5).
+   Still open: whether RACES is in scope too, and whether participants are accounts or an audience list, which
+   decides the net-log audience.
 7. **VARA.** Confirm it stays out until a native Linux build exists.
 
 ## Sources (checked 2026-11-27)

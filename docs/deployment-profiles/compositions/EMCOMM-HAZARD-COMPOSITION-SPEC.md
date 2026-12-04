@@ -1,6 +1,6 @@
 # Spec: hazard / EMCOMM-CERT deployment composition (staged 2026-10-10)
 
-**Status:** ~~spec only.~~ (corrected 2026-10-15: the §3 skeleton shipped on 2026-10-10 as `src/common/composition.py`, `tests/common/test_composition.py` and `emcomm-cert-hazard-operations.json`; see §3.) **Not wired, not deployed, disabled by default.** Source: the ChatGPT design package posted to the coordination board on 2026-10-09. The board messages are the verbatim record:
+**Status:** ~~spec only.~~ (corrected 2026-10-15: the §3 skeleton shipped on 2026-10-10 as `src/common/composition.py`, `tests/common/test_composition.py` and `emcomm-cert-hazard-operations.json`; see §3.) **Not wired, not deployed, disabled by default.** Source: the design package posted to the coordination board on 2026-10-09. The board messages are the verbatim record:
 
 | Artifact | Board id |
 |---|---|
@@ -8,7 +8,7 @@
 | 1/3 `deployment-profile.template.yaml` (a `DeploymentComposition`) | `brd-16924fa4307d` |
 | 2/3 `ARCHITECTURE-AND-ROLLOUT.md`, parts A and B | `brd-d81dde4b91db`, `brd-34824aad28d6` |
 | 3/3 the implementation prompt | `brd-551011e77ad5` |
-| Earlier, related: MCOM emergency-response profile draft (vault contribution) | `brd-68bd0122494a` |
+| Earlier, related: the emergency-response (EMCOMM) profile draft (vault contribution) | `brd-68bd0122494a` |
 
 This is the first **composition**: one core profile plus overlays. The ~~eight~~ (corrected 2026-10-25: superseded -- nine since the EA/CoS split; `../profiles/` holds `base.json` plus nine verticals) earlier vertical profiles (`../profiles/`) are single profiles. This spec maps the proposal onto what the repo actually has and defines the smallest core to build first.
 
@@ -22,7 +22,7 @@ This is the first **composition**: one core profile plus overlays. The ~~eight~~
 | NHC advisories, USGS events | **Absent** (0 references in src) | Proposed-only feed adapters, each a separate approval; not part of the core |
 | HEARS / HEART / SHARES | SHARES is an auth tier (`src/auth/auth.py`, Tier 2). Credentialed radio frequencies ~~live only in `~/.secrets` (`docs/regulated-operator-setup.md`)~~ never enter code, configs, exports, ntfy bodies or the repo; the shipped configs are placeholders (`docs/regulated-operator-setup.md` "CUI / FOUO handling", corrected 2026-10-15). No HEARS/HEART runtime | Preserve as is. The composition may only **reference** tiers and never carry frequencies or credentials |
 | EMCOMM / CERT roles | No runtime concept ~~(CERT hits in src are TLS certificates)~~ (corrected 2026-10-25: none of the 16 upper-case `CERT` hits in `src` is a TLS certificate or a role: they are the Tier-1 token tier name, FAA registry field names, LLM prompt text that mentions CERT/ARES volunteering, and demo scrub rules for ARES-CERT identifiers) | The overlay stays `disabled`. Roles have to be designed (accounts/groups) before any enablement |
-| MCOM | Not defined anywhere in the repo | The operator defines it before the MCOM draft is mapped |
+| ~~MCOM~~ | ~~Not defined anywhere in the repo~~ | (corrected 2026-11-30, operator: "MCOM" was a voice-to-text error, never a real name. The vertical is **EMCOMM**, serving ARES, CERT, SHARES and FEMA; see §5.) |
 | ACARS | Out of scope by the proposal's own terms | Unchanged |
 | Outward delivery, radio TX | ntfy topics and the push-alert API exist; no radio TX | The composition forces `outward_delivery: disabled` and `radio_tx: disabled`. Validation rejects anything else until a separate approval |
 
@@ -90,11 +90,16 @@ This is the first **composition**: one core profile plus overlays. The ~~eight~~
 2. Correlation and normalization in shadow, against recorded NWWS/ITWS traffic (no-send).
 3. Activation records plus the signed state machine.
 4. NHC and USGS adapters: separate proposals.
-5. EMCOMM/CERT roles, after the operator defines them, along with MCOM.
+5. EMCOMM roles (ARES, CERT, SHARES, FEMA; §5), after the operator decides whether participants are accounts or an audience list.
 6. Radio containers (APRS receive-only iGate, Dire Wolf, Pat/Winlink, ardopcf, rigctld, FLDigi): spec in [`EMCOMM-RADIO-CONTAINERS.md`](EMCOMM-RADIO-CONTAINERS.md) (2026-11-27), six slices of its own.
 
 ## 5. Open for the operator
 
-- The MCOM definition.
+- ~~The MCOM definition.~~ (resolved 2026-11-30, operator: there is no MCOM, it was a voice-to-text error. The emergency vertical is **EMCOMM**, for:
+  - **ARES**, the ARRL's Amateur Radio Emergency Service: licensed volunteers serving agencies;
+  - **CERT**, Community Emergency Response Teams, FEMA's neighbourhood-level volunteer program;
+  - **SHARES**, CISA's SHared RESources HF program: its frequencies and credentials never enter code, configs,
+    exports, pushes or this repo;
+  - **FEMA**, the federal coordination the other three plug into.)
 - Whether EMCOMM/CERT participants are platform accounts (a group) or only an audience list.
 - The escalation thresholds (the proposal leaves them `UNSET_VERIFY_WITH_OPERATOR`). These tie into the stack-wide escalation and de-escalation thresholds item on the backlog.
