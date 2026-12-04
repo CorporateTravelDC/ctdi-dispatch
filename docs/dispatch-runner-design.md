@@ -103,7 +103,7 @@ hostname via `_RETIRED_HOSTNAMES` (~~`main.py:349`~~ (corrected 2026-10-25: `mai
 | GET | `/api/ais/vessels` | AIS vessels (hardware pending; AISHub/Kpler sources) |
 | GET | `/api/utm/drones` | Remote-ID / UAS view (receiver disabled pending hardware) |
 | POST | `/api/ask` | Dispatch Drawer chat (SSE); 2026-10-18: 404 unless `_is_trusted` (tailnet/LAN), same gate as `/api/chat/history`. 2026-11-29 (Ask P1/P2/P4): routed (`common/ask_intents.py`): only the named topics are fetched, a flight number gets FDPS plan, SWIM last position, assignments and (on request) the watch ETA, with no tail or hex and a withheld flight reading like a miss; facts are sent before the model text; `ASK_FIRST_TOKEN_S` fallback; `/model` takes the chat and hot personas only; a watch request ends with a proposal the drawer confirms with the operator's own admin token |
-| GET | `/api/ask/capabilities` | 2026-11-29: what Ask offers this caller (topics, models, history scope, watch proposal); trust-gated |
+| GET | `/api/ask/capabilities` | 2026-11-29: what Ask offers this caller (topics, models, history scope, watch proposal); trust-gated. 2026-12-03 (Ask P3): also the answer-card kinds (`cards`); the stream sends a `card` event for a flight. Full reference: [ASK.md](ASK.md) |
 | GET / DELETE | `/api/chat/history` | Chat history (trust-gated); 2026-11-29: per drawer session (`?session=<uuid>`, `pg_schema/0094_chat_session.sql`); a flight number is stored as `[flight]` and a flight answer is not stored |
 | GET / POST / DELETE | `/api/dispatch/{path}` | Proxy → dispatch web API |
 | GET | `/api/stream` | SSE: CPS + TFR count + feed health, 30 s |

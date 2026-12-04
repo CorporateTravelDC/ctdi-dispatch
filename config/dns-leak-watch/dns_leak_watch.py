@@ -63,7 +63,7 @@ BYPASS = ("dns53", "dot", "doq", "doh")
 HARD = ("hardcoded", "other-client", "cached-stale")
 CONTEXT = ("infra", "media")      # known infrastructure (Tailscale relays) and real-time media: listed, never pushed
 KEYS = {"CLIENTS", "TAILNET", "PROXY_CLIENTS", "IFACE", "CHECK_WINDOW_MIN", "QUARANTINE", "QUARANTINE_GRACE_MIN",
-        "DEVICE_SSH_CHECK", "DEVICE_SSH_USER", "QUARANTINE_EXEMPT",
+        "DEVICE_SSH_CHECK", "DEVICE_SSH_USER", "QUARANTINE_EXEMPT", "EXEMPT_REAUTH_DAYS", "REAUTH_ON_RETURN",
         "ALWAYS_ON_HOSTS", "ROUTED_RECENT_MIN", "OFF_TUNNEL_ALERT_MIN", "NTFY_P5_TOPICS", "CAPTIVE_MIN_HOLD_MIN", "RELEASE_GRACE_MIN",
         "HOLD_NOTICE_TOPIC", "HOLD_NOTICE_PRIORITY",
         "RELEASE_APPROVAL_CMD", "RELEASE_APPROVAL_USER", "TAG_KEY_FILE", "PIHOLE_LOG", "OUT_DIR", "READ_GROUP", "SET_TIMEOUT", "INDEX_HOURS", "RDNS",
@@ -85,6 +85,7 @@ DEFAULTS = {"PIHOLE_LOG": "/var/log/pihole/pihole.log", "OUT_DIR": "/var/lib/ctd
             "DNSLOCK_COUNTER": "inet ctdc_dnslock dns_tailnet_redirect",
             "NTFY_URL": "", "NTFY_TOPIC": "", "NTFY_TOKEN_FILE": "",
             "TAILNET": "no", "CHECK_WINDOW_MIN": "10", "QUARANTINE": "no", "QUARANTINE_GRACE_MIN": "5", "QUARANTINE_EXEMPT": "",
+            "EXEMPT_REAUTH_DAYS": "0", "REAUTH_ON_RETURN": "no",
             "DEVICE_SSH_CHECK": "no", "DEVICE_SSH_USER": "",
             "ALWAYS_ON_HOSTS": "", "ROUTED_RECENT_MIN": "30", "OFF_TUNNEL_ALERT_MIN": "5", "NTFY_P5_TOPICS": "",
             "CAPTIVE_MIN_HOLD_MIN": "10", "RELEASE_GRACE_MIN": "30", "TAG_KEY_FILE": "/var/lib/ctdc-dnsleak/hold-tag.key", "RELEASE_APPROVAL_CMD": "", "RELEASE_APPROVAL_USER": "",
@@ -173,6 +174,15 @@ def parse_conf(text: str) -> dict:
     if any(not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]{0,62}", x) for x in ex):
         raise ConfError("QUARANTINE_EXEMPT: host names, comma-separated")
     c["QUARANTINE_EXEMPT"] = ex
+    # 2026-12-03 (operator): an exemption is a trust grant, so it is tied to liveness -- it counts only while the
+    # device keeps re-authenticating to Tailscale (its key live, and set to expire within this many days). 0 = off.
+    if not re.fullmatch(r"\d{1,3}", c["EXEMPT_REAUTH_DAYS"]) or not 0 <= int(c["EXEMPT_REAUTH_DAYS"]) <= 180:
+        raise ConfError("EXEMPT_REAUTH_DAYS: 0-180 (0 = exemptions do not depend on re-authentication)")
+    c["EXEMPT_REAUTH_DAYS"] = int(c["EXEMPT_REAUTH_DAYS"])
+    # 2026-12-03 (operator): a device back from being off proves it is still a valid device and user by
+    # re-authenticating to Tailscale (about 90 s); that, not a timed hold, is its check (off_tunnel).
+    if c["REAUTH_ON_RETURN"] not in ("yes", "no"):
+        raise ConfError("REAUTH_ON_RETURN: yes or no")
     ao = [x for x in re.split(r"[,\s]+", c["ALWAYS_ON_HOSTS"].strip()) if x]
     if ao != ["*"] and any(not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]{0,62}", x) for x in ao):
         raise ConfError("ALWAYS_ON_HOSTS: host names, comma-separated, or * for every peer")
@@ -728,7 +738,8 @@ def load_sets(c: dict, runner=None) -> int:
 # `apply.sh release HOST|--all`. Never this host, a PROXY_CLIENTS address, or a QUARANTINE_EXEMPT host.
 DEVICE_PUBLIC = {"verdict", "verdict_since", "reason", "online", "window_open", "quarantined", "quarantined_at",
                  "os", "device_check", "device_check_at", "exempt", "captive_quarantine", "captive_since",
-                 "off_tunnel", "last_release", "names", "grace_until", "hold_verified", "host", "rekeyed_from"}
+                 "off_tunnel", "last_release", "names", "grace_until", "hold_verified", "host", "rekeyed_from",
+                 "exempt_lapsed", "reauth_wait"}
 
 
 # Device TAGS (2026-11-28, operator): every screen, push and report names a device only as dev-<10 hex>, an HMAC of its
@@ -784,6 +795,47 @@ def tag_of(name: str, key: bytes | None = None) -> str:
     return "dev-" + h[:10]
 
 
+def _ts_epoch(v) -> float | None:
+    """Tailscale's RFC 3339 KeyExpiry (absent when the device's key expiry is disabled) as epoch seconds."""
+    if not v:
+        return None
+    try:
+        return dt.datetime.fromisoformat(str(v).replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return None
+
+
+def reauth_ok(pe: dict, days: int, now: float) -> tuple[bool, str]:
+    """2026-12-03: may an exemption count for this peer? Only while it re-authenticates to Tailscale at least every
+    `days` days: its key not expired, key expiry not disabled, and the expiry no further away than `days`."""
+    if days <= 0:
+        return True, ""
+    if pe.get("key_expired"):
+        return False, "its Tailscale key has expired (re-authenticate the device)"
+    ke = pe.get("key_expiry")
+    if not ke:
+        return False, "key expiry is disabled for it, so it never re-authenticates"
+    if ke - now > days * 86400:
+        return False, f"its key expires in {int((ke - now) // 86400)} d, more than EXEMPT_REAUTH_DAYS ({days})"
+    return True, ""
+
+
+def reauthed_since(pe: dict | None, before: float | None) -> tuple[bool, str]:
+    """2026-12-03: has this peer re-authenticated to Tailscale since `before` (its key expiry when it went off)? A
+    re-authentication issues a new key, so its expiry moves later. Also: the key is live and its user still exists."""
+    pe = pe or {}
+    ke = pe.get("key_expiry")
+    if pe.get("key_expired"):
+        return False, "its Tailscale key has expired"
+    if not pe.get("user_ok"):
+        return False, "its Tailscale user is not on the tailnet"
+    if not ke:
+        return False, "key expiry is disabled for it, so a re-authentication cannot be seen"
+    if before is not None and ke <= before + 60:
+        return False, "it has not re-authenticated to Tailscale since it went off"
+    return True, "re-authenticated to Tailscale since it went off"
+
+
 def tailscale_peers(c: dict, raw: dict | None = None):
     """(peers, self_addrs): peers = [{host, os, online, addrs}] whose addresses fall in CLIENTS, from
     `tailscale status --json` (root may run it). (None, set()) when Tailscale is unavailable."""
@@ -796,6 +848,7 @@ def tailscale_peers(c: dict, raw: dict | None = None):
     if not raw:
         return None, set()
     me = set((raw.get("Self") or {}).get("TailscaleIPs") or [])
+    users = {str(k) for k in (raw.get("User") or {})}
     out = []
     for pe in (raw.get("Peer") or {}).values():
         addrs = [a for a in pe.get("TailscaleIPs") or [] if in_nets(a, c["CLIENTS"])]
@@ -804,7 +857,9 @@ def tailscale_peers(c: dict, raw: dict | None = None):
         if addrs and host:
             out.append({"host": host, "os": (pe.get("OS") or "").lower(), "online": bool(pe.get("Online")), "addrs": addrs,
                         "aliases": [alias] if alias and alias.lower() != host.lower() else [],
-                        "node": str(pe.get("PublicKey") or pe.get("ID") or ""), "id": str(pe.get("ID") or "")})
+                        "node": str(pe.get("PublicKey") or pe.get("ID") or ""), "id": str(pe.get("ID") or ""),
+                        "key_expiry": _ts_epoch(pe.get("KeyExpiry")), "key_expired": bool(pe.get("Expired")),
+                        "user_ok": str(pe.get("UserID", "")) in users if users else False})
     return out, me
 
 
@@ -911,7 +966,7 @@ def device_check(c: dict, host: str, script: Path, runner=None) -> list:
 
 
 def off_tunnel(c: dict, h: str, d: dict, r: dict, addrs, online: bool, fwd: int, last_fwd: float, now: float,
-               notify, nft=nft_quarantine, addr_protected=False, requester=None):
+               notify, nft=nft_quarantine, addr_protected=False, requester=None, peer=None):
     """ALWAYS_ON_HOSTS only. An episode starts when a host routed through this box within ROUTED_RECENT_MIN goes
     tailnet-Offline, or stays Online with no forwarded traffic. OFF_TUNNEL_ALERT_MIN later: ONE priority-5 push per
     episode (NTFY_P5_TOPIC). When it comes back (Online + forwarded traffic) after an ALERTED episode it is put in a
@@ -931,7 +986,8 @@ def off_tunnel(c: dict, h: str, d: dict, r: dict, addrs, online: bool, fwd: int,
         if ep is None and last_fwd and now - last_fwd <= c["ROUTED_RECENT_MIN"] * 60:
             start = last_fwd if online else max(last_fwd, now - 1)    # offline: from when we first see it offline
             ep = r["episode"] = {"start": now if not online else start, "alerted": False,
-                                 "kind": "offline" if not online else "not-routed"}
+                                 "kind": "offline" if not online else "not-routed",
+                                 "key_expiry": (peer or {}).get("key_expiry")}   # 2026-12-03: the re-auth baseline
         if ep is not None:
             if not online:
                 ep["kind"] = "offline"
@@ -953,6 +1009,26 @@ def off_tunnel(c: dict, h: str, d: dict, r: dict, addrs, online: bool, fwd: int,
     d.pop("off_tunnel", None)
     if not ep["alerted"]:
         return                                                         # a short blip: nothing to do
+    if c.get("REAUTH_ON_RETURN") == "yes":
+        # 2026-12-03 (operator): the return check is a Tailscale re-authentication. Done since it went off (key live,
+        # user still on the tailnet): not held, exempt or not. Not done: held -- exempt or not -- and lifted the moment
+        # the re-authentication shows up (reauth_release), besides the signed and manual releases.
+        ok_, why_ = reauthed_since(peer, ep.get("key_expiry"))
+        if ok_:
+            notify(f"dns-leak-watch: {t} back on the tunnel", f"{t} is routed through this box again: not held.", 4)
+            return
+        if nft("add", addrs):
+            d["captive_quarantine"], d["captive_since"] = True, now
+            d["reauth_wait"] = ep.get("key_expiry") or 0
+            # 2026-12-03 (operator): stolen-device defence -- the push may reach the held device itself, so it never
+            # says what lifts the hold; only someone who already knows the device's check can clear it. The reason is
+            # kept in the box's own state (reauth_why, root-only) for the operator.
+            d["reauth_why"] = why_
+            notify(f"dns-leak-watch: HELD {t}",
+                   f"{t} is back after {int((now - ep['start']) // 60)} min off the tunnel. Forwarded traffic held. "
+                   f"Operator release: a signed release, or apply.sh release {t}", 5,
+                   c["NTFY_P5_TOPICS"][0] if c["NTFY_P5_TOPICS"] else "")
+        return
     if d.get("exempt"):
         notify(f"dns-leak-watch: {t} back on the tunnel", f"{t} is routed through this box again (exempt: not held).", 4)
         return
@@ -977,6 +1053,24 @@ def off_tunnel(c: dict, h: str, d: dict, r: dict, addrs, online: bool, fwd: int,
                f"host and Tailscale keep working. Release: a signed captive-portal release, or automatically once it "
                f"passes the connection check after {c['CAPTIVE_MIN_HOLD_MIN']} min, or: apply.sh release {t}", 5,
                c["NTFY_P5_TOPICS"][0])
+
+
+def reauth_release(c: dict, d: dict, addrs, peer, now: float, notify, nft=nft_quarantine) -> bool:
+    """2026-12-03: lift a hold that waits for a Tailscale re-authentication once one shows up (the key's expiry moved
+    later than when the device went off, the key is live, the user still exists). A grace follows, as after a signed
+    release."""
+    if "reauth_wait" not in d or not d.get("captive_quarantine"):
+        return False
+    ok_, _ = reauthed_since(peer, d["reauth_wait"])
+    if not ok_:
+        return False
+    nft("delete", addrs)
+    d["captive_quarantine"] = False
+    d.pop("captive_since", None); d.pop("reauth_wait", None); d.pop("reauth_why", None)
+    d["last_release"] = {"at": now, "how": "reauth"}
+    d["grace_until"] = now + c["RELEASE_GRACE_MIN"] * 60
+    notify(f"dns-leak-watch: released {d.get('tag', '')} (verified)", f"{d.get('tag', '')}: hold lifted.", 4)
+    return True
 
 
 def evaluate_devices(c: dict, state: dict, root: dict, peers, self_addrs, elements, pass_q: dict, classes: dict,
@@ -1049,6 +1143,19 @@ def evaluate_devices(c: dict, state: dict, root: dict, peers, self_addrs, elemen
         for n in (name, *aliases):
             _NAME_TAG[n.lower()] = d["tag"]
         d["exempt"] = protected(name, addrs, c, self_addrs, local, d["names"], d["tag"])
+        # 2026-12-03: a listed exemption also needs liveness (Tailscale re-authentication); the box's own addresses,
+        # PROXY_CLIENTS and loopback stay protected unconditionally
+        if d["exempt"] and not protected(name, addrs, {**c, "QUARANTINE_EXEMPT": []}, self_addrs, local):
+            ok_, why_ = reauth_ok(pe, c.get("EXEMPT_REAUTH_DAYS", 0), now)
+            if not ok_:
+                d["exempt"] = False
+                if d.get("exempt_lapsed") != why_:
+                    notify(f"dns-leak-watch: exemption lapsed: {d['tag']}",
+                           f"{d['tag']} is on QUARANTINE_EXEMPT but no longer qualifies; it is watched like any other "
+                           f"device. Reason: apply.sh status.", 4, c["NTFY_P5_TOPICS"][0] if c["NTFY_P5_TOPICS"] else "")
+                d["exempt_lapsed"] = why_
+            else:
+                d.pop("exempt_lapsed", None)
         fwd, byp, blk = 0, False, 0
         for a in addrs:
             for dest, proto, port, cnt in by_src.get(a, []):
@@ -1080,7 +1187,8 @@ def evaluate_devices(c: dict, state: dict, root: dict, peers, self_addrs, elemen
         if first:
             continue                                                  # baseline: counters recorded, no windows
         addr_prot = protected(h, addrs, {**c, "QUARANTINE_EXEMPT": []}, self_addrs, local)
-        off_tunnel(c, h, d, r, addrs, pe["online"], fwd, last_fwd, now, notify, nft, addr_prot)
+        off_tunnel(c, h, d, r, addrs, pe["online"], fwd, last_fwd, now, notify, nft, addr_prot, peer=pe)
+        reauth_release(c, d, addrs, pe, now, notify, nft)
         if not pe["online"]:
             d["window_open"] = False
             r.pop("win", None)
@@ -1151,11 +1259,13 @@ def evaluate_devices(c: dict, state: dict, root: dict, peers, self_addrs, elemen
             aid = signed_release(c, name, since, approver)
         if aid:
             how, why = "signed", f"signed captive-portal release {aid}"
-        elif (d.get("verdict") == "PASS" and d.get("verdict_since", 0) >= since
+        elif ("reauth_wait" not in d                            # 2026-12-03: a re-auth hold is never timed out
+              and d.get("verdict") == "PASS" and d.get("verdict_since", 0) >= since
               and now - since >= c["CAPTIVE_MIN_HOLD_MIN"] * 60):
             how, why = "auto", f"passed the connection check, held {int((now - since) // 60)} min"
         if how:
             d["captive_quarantine"] = False
+            d.pop("reauth_wait", None); d.pop("reauth_why", None)
             if how == "signed":                                 # a human released THIS device: every hold on it goes
                 d["quarantined"] = False
                 d.pop("fail_since", None)
@@ -1197,6 +1307,7 @@ def release(c: dict, host: str, nft=nft_quarantine) -> int:
             nft("delete", root.get("devices", {}).get(h, {}).get("addrs", []))
             d = state["devices"][h]
             d["quarantined"] = d["captive_quarantine"] = False
+            d.pop("reauth_wait", None); d.pop("reauth_why", None)
             d.pop("fail_since", None)                      # a new grace period starts from the next FAIL
             d.pop("off_tunnel", None)
             root.get("devices", {}).get(h, {}).pop("episode", None)   # a release while it is off the tunnel: not re-held

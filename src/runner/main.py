@@ -2617,6 +2617,7 @@ async def ask_capabilities(request: Request):
         return JSONResponse(status_code=404, content={"detail": "Not Found"})
     return {
         "topics": list(ask_intents.TOPIC_PATHS),
+        "cards": ["flight"],   # 2026-12-03 (Ask P3): answer cards the stream can carry
         "flight": not DEMO_MODE,
         "watch_add": "propose" if not DEMO_MODE else None,
         "models": _ask_models(),
@@ -2682,8 +2683,14 @@ async def ask_dispatch(req: AskRequest, request: Request):
         flight_lines, known = (await fl_t) if fl_t else ([], {})
         local = _local_answer_topics(rt.topics, ctx)
         facts = flight_lines + ([local] if local else [])
-        for line in facts:
-            yield _sse({"type": "fact", "text": line})
+        # 2026-12-03 (Ask P3): the flight's lines are grouped so the drawer can show its card instead; the
+        # card carries the same data as those lines (common.ask_intents.flight_card) and comes first
+        if known.get("card"):
+            yield _sse({"type": "card", **known["card"]})
+        for line in flight_lines:
+            yield _sse({"type": "fact", "text": line, "group": "flight"})
+        if local:
+            yield _sse({"type": "fact", "text": local})
         ctx_str = "\n".join(flight_lines + ([_context_to_str(ctx)] if ctx else []))
         # 2026-10-18: UTC, labelled (host and containers are UTC; never a bare time).
         now     = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M:%SZ")

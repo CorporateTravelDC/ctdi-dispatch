@@ -190,6 +190,11 @@ _KNOWN_SOURCES_FIXM30 = frozenset({
 #   heartbeat     -- touch updated_at only (keeps the expiry sweep honest; nothing else is trusted)
 #   no_write      -- handled, nothing to store (the message carries only what the row already has)
 #   unwritten     -- parsed and counted as NOT handled until real samples confirm its structure
+# 2026-12-03 (freeze work order, operator): LH and HF mapped from the census's real samples (6 of each, 12-02/03):
+# both carry the departure actual, the arrival estimate and the FDPS status; LH adds an interim altitude (nil when
+# cleared), one HF a clearance note. They merge the arrival estimate only -- OFF/ON stay with DH/NU/IH/HV, and the
+# interim altitude has no column. Before this they were the last two FDPS codes the census counted as dropped
+# (~52k LH and ~22k HF a week).
 # Codes without real samples on 2026-11-27 (HX, HZ, LH, HF, RH, BA) are sampled by the census
 # (swim_client.FDPS_SAMPLE_SOURCES) so the mapping can be checked against real traffic.
 FDPS_HANDLING: dict[str, tuple[str, str]] = {
@@ -213,8 +218,8 @@ FDPS_HANDLING: dict[str, tuple[str, str]] = {
     "HZ": ("heartbeat", "report only; trusted for updated_at alone"),
     "NL": ("no_write", "departure and arrival points only"),
     "NI": ("no_write", "the common part only"),
-    "LH": ("unwritten", "structure unconfirmed (no samples)"),
-    "HF": ("unwritten", "structure unconfirmed (no samples)"),
+    "LH": ("merge", "interim altitude report: arrival estimate only (12-03, from samples)"),
+    "HF": ("merge", "facility report: arrival estimate only (12-03, from samples)"),
 }
 
 
@@ -1868,6 +1873,7 @@ _MERGE_FIELDS: dict[str, tuple[str, ...]] = {
     "HH": (),
     "HT": ("controlling_facility", "sector"), "PT": ("controlling_facility", "sector"),
     "HX": ("status", "squawk"),
+    "LH": ("arrival_time",), "HF": ("arrival_time",),   # 2026-12-03: their departure actual is not trusted for OFF
 }
 
 

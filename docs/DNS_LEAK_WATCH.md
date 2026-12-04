@@ -276,6 +276,22 @@ ones. The real names stay in root-only files (`state.json` and `root-state.json`
 all three in the signed approval. The DNS anomaly watch's `DNS_BYPASS_HOST` takes the tag. Given a plain name, it
 logs a hint and checks every device rather than none.
 
+### Return check and exemption liveness (`REAUTH_ON_RETURN`, `EXEMPT_REAUTH_DAYS`, 2026-12-03)
+
+- **`REAUTH_ON_RETURN=yes`:** a device coming back from an off-tunnel episode is checked against Tailscale, not timed
+  out. The box records the device's key expiry when the episode starts. On return, the device is not held if its key
+  has been renewed since then, the key is live and its user is still on the tailnet. Otherwise it is held, exempt or
+  not, and the hold lifts once that check passes, or by a signed or manual release. The timed automatic release does
+  not apply to such a hold.
+- **Pushes never describe the check.** A held device may receive the push itself, so the push says only "held" and
+  names the operator's release routes; a release reads "(verified)". The reason is kept in the root-only state
+  (`apply.sh status`).
+- **`EXEMPT_REAUTH_DAYS=N`** (0 = off): a `QUARANTINE_EXEMPT` entry counts only while that device's key is live and
+  set to expire within N days. A disabled or expired key, or one set to last longer, suspends the exemption, with
+  one push.
+- **Needs:** device key expiry left on for these devices in the Tailscale admin console. A device with key expiry
+  disabled can never pass the check. The box itself is never watched.
+
 ### Quiet hold notice and the device release (`HOLD_NOTICE_TOPIC`, 2026-11-27)
 
 With `HOLD_NOTICE_TOPIC` set to a private ntfy topic, a captive-portal hold no longer sends the loud priority-5

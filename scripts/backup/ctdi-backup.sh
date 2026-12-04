@@ -491,15 +491,20 @@ fi
 fi   # SYNC_ONLY (catch-up skips dump, archive, prune and headroom)
 
 if [[ "$SYNC" == 1 && -n "$BACKUP_TARGET" && "$SYNC_GATE" == 1 ]]; then
-  # the weekly signed gate (same machinery as the liveness switch). A lapse HOLDS the sync: the archive is
-  # complete on the stick, nothing on the target is changed or deleted, and a new signature is requested.
-  if gate_out="$($SYNC_GATE_CMD check </dev/null 2>&1)"; then
+  # The automated sync's gate (operator 2026-12-03, scripts/backup/sync_gate.py `gate`): liveness (no lockdown,
+  # tailnet Running, network up, operator not inert) + a manual ALLOW within 30 days + a signed approval within 7.
+  # Anything short of that is LOCAL ONLY: the archive is complete on the stick, nothing on the target is changed or
+  # deleted. A missing signature is asked for at most once a day (never during a liveness hold).
+  if gate_out="$($SYNC_GATE_CMD gate </dev/null 2>&1)"; then
     log "sync gate: ${gate_out}"
   else
     SYNC=0
-    log "sync HELD: no signed backup-sync approval in the last 7 days (${gate_out:-gate check failed}); archive ${archive} is on the stick; ${BACKUP_TARGET} unchanged"
-    python3 "$LEDGER_PY" append sync --json "{\"target\": \"${BACKUP_TARGET}\", \"archive\": \"${archive}\", \"ok\": false, \"held\": \"weekly-signature\"}" >/dev/null
-    log "$($SYNC_GATE_CMD request --target "$BACKUP_TARGET" </dev/null 2>&1 || echo 'could not request a new signature')"
+    held_code="$(sed -n 's/^held \([a-z0-9-]*\):.*/\1/p' <<< "$gate_out" | head -1)"; held_code="${held_code:-gate-unreadable}"
+    log "LOCAL ONLY: the off-box sync is not allowed tonight (${gate_out:-the gate could not be read}). Archive ${archive} is saved to the USB stick only; ${BACKUP_TARGET} is unchanged and nothing is deleted. Sign at the start of a manual run: bash /srv/ctdc-ea/rss"
+    python3 "$LEDGER_PY" append sync --json "{\"target\": \"${BACKUP_TARGET}\", \"archive\": \"${archive}\", \"ok\": false, \"held\": \"${held_code}\", \"local_only\": true}" >/dev/null
+    if [[ "$held_code" != liveness && "$held_code" != gate-unreadable ]]; then
+      log "$($SYNC_GATE_CMD request --unattended --target "$BACKUP_TARGET" </dev/null 2>&1 || echo 'could not request a new signature')"
+    fi
   fi
 fi
 VERIFIED_MANIFEST="${STATE}/proton-verified.json"
