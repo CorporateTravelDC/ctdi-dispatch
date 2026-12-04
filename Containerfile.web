@@ -1,7 +1,7 @@
 # Base image: the tag is for humans, the digest is the identity (multi-platform
 # index: arm64 + amd64). Refresh deliberately with scripts/build/pin-base-images.py.
 # SUPERSEDED 2026-10-07: FROM python:3.13-slim (a tag can move under us; review 05).
-FROM docker.io/library/python:3.13-slim@sha256:e48f59cdba69a3cbd9ed2cf0f348d90d45a8d350d98134cf1070bc106ee9ed90
+FROM docker.io/library/python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
 
 LABEL org.opencontainers.image.title="corporatetraveldc-web" \
       org.opencontainers.image.description="Corporate Travel DC Dispatch — FastAPI web service"

@@ -7,11 +7,17 @@
 # with skopeo: arm64 + amd64 present). Refresh deliberately with scripts/build/pin-base-images.py.
 # Source: the 1.8.1 tag (commit a231971a652bfb574a4bae9a5d875fbce53d2267), GitHub tag archive, sha256 pinned
 # 2026-11-27. GPLv2.
+# 2026-12-04: debian:trixie-slim ships no CA bundle, so apt inside it cannot verify snapshot.debian.org over
+# HTTPS (ra10, 12-04: every emcomm image build failed 'certificate verify failed'). The bundle comes from
+# the same pinned python base every other image uses (a named stage, so pin-base-images.py refreshes it).
+FROM docker.io/library/python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7 AS cacerts
+
 FROM docker.io/library/debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS build
+COPY --from=cacerts /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 ARG APT_SNAPSHOT=20261130T000000Z
-RUN printf 'APT::Snapshot "%s";\n' "${APT_SNAPSHOT}" > /etc/apt/apt.conf.d/50snapshot \
+RUN printf 'APT::Snapshot "%s";\nAcquire::https::CaInfo "/etc/ssl/certs/ca-certificates.crt";\n' "${APT_SNAPSHOT}" > /etc/apt/apt.conf.d/50snapshot \
  && apt-get update -qq \
- && apt-get install -y --no-install-recommends cmake make gcc g++ libasound2-dev libudev-dev \
+ && apt-get install -y --no-install-recommends ca-certificates cmake make gcc g++ libasound2-dev libudev-dev \
  && rm -rf /var/lib/apt/lists/*
 ADD --checksum=sha256:89d5f7992ae1e74d8cf26ec6479dde74d1f480bde950043756e875a689d065d7 https://github.com/wb2osz/direwolf/archive/refs/tags/1.8.1.tar.gz /tmp/direwolf.tar.gz
 RUN tar -xzf /tmp/direwolf.tar.gz -C /tmp \
@@ -23,10 +29,11 @@ FROM docker.io/library/debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91
 LABEL org.opencontainers.image.title="ctdc-direwolf" \
       org.opencontainers.image.version="1.8.1" \
       org.opencontainers.image.description="Dire Wolf 1.8.1 soft TNC + rtl-sdr (EMCOMM radio containers)"
+COPY --from=cacerts /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 ARG APT_SNAPSHOT=20261130T000000Z
-RUN printf 'APT::Snapshot "%s";\n' "${APT_SNAPSHOT}" > /etc/apt/apt.conf.d/50snapshot \
+RUN printf 'APT::Snapshot "%s";\nAcquire::https::CaInfo "/etc/ssl/certs/ca-certificates.crt";\n' "${APT_SNAPSHOT}" > /etc/apt/apt.conf.d/50snapshot \
  && apt-get update -qq \
- && apt-get install -y --no-install-recommends rtl-sdr libasound2t64 libudev1 tini \
+ && apt-get install -y --no-install-recommends ca-certificates rtl-sdr libasound2t64 libudev1 tini \
  && rm -rf /var/lib/apt/lists/*
 COPY --from=build /opt/direwolf /opt/direwolf
 COPY config/emcomm/direwolf-run.sh /usr/local/bin/direwolf-run.sh

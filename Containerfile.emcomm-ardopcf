@@ -4,14 +4,20 @@
 # 2024-11-01, sha256 checked 2026-11-27). It is arm64-only: an amd64 host would pin ardopcf_amd64_Linux_64.
 # Licence: MIT, with a GPL Reed-Solomon component flagged on the ardop users list -- recorded as GPL-encumbered.
 # PTT is NOT configured: the unit starts ardopcf without a PTT option until the radio-tx approval kind exists.
+# 2026-12-04: debian:trixie-slim ships no CA bundle, so apt inside it cannot verify snapshot.debian.org over
+# HTTPS (ra10, 12-04: every emcomm image build failed 'certificate verify failed'). The bundle comes from
+# the same pinned python base every other image uses (a named stage, so pin-base-images.py refreshes it).
+FROM docker.io/library/python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7 AS cacerts
+
 FROM docker.io/library/debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
 LABEL org.opencontainers.image.title="ctdc-ardopcf" \
       org.opencontainers.image.version="1.0.4.1.3" \
       org.opencontainers.image.description="ardopcf ARDOP modem (EMCOMM radio containers)"
+COPY --from=cacerts /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 ARG APT_SNAPSHOT=20261130T000000Z
-RUN printf 'APT::Snapshot "%s";\n' "${APT_SNAPSHOT}" > /etc/apt/apt.conf.d/50snapshot \
+RUN printf 'APT::Snapshot "%s";\nAcquire::https::CaInfo "/etc/ssl/certs/ca-certificates.crt";\n' "${APT_SNAPSHOT}" > /etc/apt/apt.conf.d/50snapshot \
  && apt-get update -qq \
- && apt-get install -y --no-install-recommends libasound2t64 tini \
+ && apt-get install -y --no-install-recommends ca-certificates libasound2t64 tini \
  && rm -rf /var/lib/apt/lists/*
 ADD --checksum=sha256:07da7b081b1ae9e230e391de7d31c0f36b2a30d219963c1d52d70c76f15554ee --chmod=0755 https://github.com/pflarue/ardop/releases/download/1.0.4.1.3/ardopcf_arm_Linux_64 /usr/local/bin/ardopcf
 RUN useradd -r -M -s /usr/sbin/nologin -G audio ardop
