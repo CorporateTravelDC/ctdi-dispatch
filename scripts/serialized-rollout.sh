@@ -62,7 +62,7 @@ if [[ "${FROM_REFRESH}" != 1 && "${ALLOW_EXPIRED_SNAPSHOT:-0}" != 1 ]]; then
   if [[ $? -eq 2 ]]; then exit 4; fi
 fi
 REPO=/opt/corporatetraveldc/private/ctdi-dispatch-internal
-WEBSITE=/opt/corporatetraveldc/private/csexecutiveservices-website
+# 2026-12-02 (operator): the website is its own repo and builds its own contact-API image; no row here.
 D=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 # 2026-10-08 (review 06): build for the host's own platform (see stack-refresh.sh).
 BUILD_PLATFORM="linux/$(podman info --format '{{.Host.Arch}}')"
@@ -122,7 +122,6 @@ ROLLOUT=(
   "corporatetraveldc-demo|local|localhost/corporatetraveldc-demo:latest|$REPO|Containerfile.demo|60"
   "amtrak-tracker|local|localhost/corporatetraveldc-amtrak-tracker:latest|$REPO|Containerfile.amtrak-tracker|60"
   "corporatetraveldc-acars-watcher|local|localhost/corporatetraveldc-acars-watcher:latest|$REPO/src/acars_watcher|Containerfile|60"
-  "csexec-contact|local|localhost/csexec-contact:latest|$WEBSITE/contact-api|Containerfile|60"
   # --- build-only images (no unit)
   "image:corporatetraveldc-docgen|build|localhost/corporatetraveldc-docgen:latest|$REPO|Containerfile.docgen|0"
   # --- externals: pull = update check
