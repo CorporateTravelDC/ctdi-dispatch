@@ -1,32 +1,10 @@
 import { useState, useRef, useEffect, useCallback } from 'react'
+import useAsk from '../hooks/useAsk'
+import AnswerCard from './AnswerCard'
 
-// Default persona model — matches OLLAMA_CHAT_MODEL's default in runner/main.py; it resolves to the
-// signed "chat" persona on the one llama.cpp service (2026-11-03: the Ollama-era names are retired)
-const DEFAULT_MODEL = 'corporatetraveldc-pi5-chat'
-
-// Quick-select menu until /api/ask/capabilities answers (2026-11-29, Ask P1): Ask takes the chat
-// persona or the short hot persona only. Report personas (ops-brief and the other long-lane ones)
-// are refused server-side, so they are not offered here.
-const FALLBACK_MODELS = ['corporatetraveldc-pi5-chat', 'corporatetraveldc-pi5-route-impact']
-
-// 2026-11-29 (Ask P1): each drawer keeps its own history. The id is this browser's, never sent
-// anywhere but /api/ask and /api/chat/history on this runner.
-const SESSION_KEY = 'ctdc_ask_session'
+// 2026-12-03 (Ask P3): the request and stream logic lives in hooks/useAsk.js; this component renders.
 const HEIGHT_KEY = 'ctdc_ask_height'
 const TOKEN_KEY = 'ctdc_admin_token'
-
-function askSession() {
-  try {
-    let v = localStorage.getItem(SESSION_KEY)
-    if (!v && window.crypto?.randomUUID) {
-      v = window.crypto.randomUUID()
-      localStorage.setItem(SESSION_KEY, v)
-    }
-    return v || ''
-  } catch (_) {
-    return ''
-  }
-}
 
 function storedHeight() {
   try {
@@ -97,6 +75,27 @@ function ProposalConfirm({ proposal }) {
   )
 }
 
+// The facts to show beside the cards: a flight card replaces its own grouped lines (same data)
+function shownFacts(msg) {
+  const facts = (msg.facts || []).map(f => (typeof f === 'string' ? { text: f, group: '' } : f))
+  const hasFlightCard = (msg.cards || []).some(c => c.kind === 'flight')
+  return hasFlightCard ? facts.filter(f => f.group !== 'flight') : facts
+}
+
+function Answer({ msg }) {
+  const facts = shownFacts(msg)
+  return (
+    <>
+      {msg.cards?.map((c, i) => <AnswerCard key={`c${i}`} card={c} />)}
+      {facts.length > 0 && (
+        <div className="dd-facts" aria-label="From the data">
+          {facts.map((f, i) => <div key={i} className="dd-fact">{f.text}</div>)}
+        </div>
+      )}
+    </>
+  )
+}
+
 function Message({ msg }) {
   return (
     <div className={`dd-msg dd-msg-${msg.role}`}>
@@ -107,11 +106,7 @@ function Message({ msg }) {
             [{msg.modelUsed}]
           </span>
         )}
-        {msg.facts?.length > 0 && (
-          <div className="dd-facts" aria-label="From the data">
-            {msg.facts.map((f, i) => <div key={i} className="dd-fact">{f}</div>)}
-          </div>
-        )}
+        <Answer msg={msg} />
         {msg.content && <span className="dd-msg-text">{msg.content}</span>}
         {msg.fallback && <div className="dd-fallback">Model busy: the answer above is straight from the data.</div>}
         {msg.notices?.map((n, i) => <div key={i} className="dd-notice">{n}</div>)}
@@ -123,47 +118,20 @@ function Message({ msg }) {
 
 // open / setOpen are lifted to App so the topbar DISP button can control the drawer
 export default function DispatchDrawer({ liveState, open, setOpen }) {
-  const [history, setHistory]           = useState([])
+  const { history, live, streaming, error, models, serverModel, ask, clear } = useAsk()
   const [input, setInput]               = useState('')
-  const [streaming, setStreaming]       = useState(false)
-  const [live, setLive]                 = useState(null)   // the answer being received
-  const [error, setError]               = useState(null)
   // modelOverride: null = use server default (OLLAMA_CHAT_MODEL)
   // string = send this model for every request until cleared
   const [modelOverride, setModelOverride] = useState(null)
   const [showModelMenu, setShowModelMenu] = useState(false)
-  const [models, setModels]             = useState(FALLBACK_MODELS)
-  const [serverModel, setServerModel]   = useState(DEFAULT_MODEL)
   const [height, setHeight]             = useState(storedHeight)
 
   const bottomRef  = useRef(null)
   const inputRef   = useRef(null)
   const menuRef    = useRef(null)
-  const session    = useRef(askSession())
 
   const cps = liveState?.cps
   const activeModel = modelOverride || serverModel
-
-  // Load this session's history and what Ask can do, once
-  useEffect(() => {
-    const q = session.current ? `?session=${encodeURIComponent(session.current)}` : ''
-    fetch(`/api/chat/history${q}`)
-      .then(r => r.ok ? r.json() : { messages: [] })
-      .then(data => {
-        if (Array.isArray(data.messages) && data.messages.length > 0) {
-          setHistory(data.messages)
-        }
-      })
-      .catch(() => {/* DB unavailable — start fresh */})
-    fetch('/api/ask/capabilities')
-      .then(r => r.ok ? r.json() : null)
-      .then(cap => {
-        if (!cap) return
-        if (Array.isArray(cap.models) && cap.models.length) setModels(cap.models)
-        if (cap.default_model) setServerModel(cap.default_model)
-      })
-      .catch(() => {})
-  }, [])
 
   // Auto-scroll on new content
   useEffect(() => {
@@ -243,90 +211,9 @@ export default function DispatchDrawer({ liveState, open, setOpen }) {
 
     setOpen(true)
     setInput('')
-    setError(null)
-    setHistory(prev => [...prev, { role: 'user', content: msg }])
-    setStreaming(true)
-
-    const body = { message: msg }
-    if (effectiveModel) body.model = effectiveModel
-    if (session.current) body.session = session.current
-
-    const ans = { role: 'assistant', content: '', facts: [], notices: [], proposal: null,
-                  fallback: false, modelUsed: null }
-    const show = () => setLive({ ...ans, facts: [...ans.facts], notices: [...ans.notices] })
-    const finish = () => {
-      if (ans.content || ans.facts.length || ans.notices.length || ans.proposal) {
-        setHistory(prev => [...prev, { ...ans }])
-      }
-      setLive(null)
-      setStreaming(false)
-    }
-    show()
-
-    try {
-      const res = await fetch('/api/ask', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-      })
-
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({ detail: res.statusText }))
-        throw new Error(err.detail || res.statusText)
-      }
-
-      // The header names the model the server actually uses (an unknown name falls back)
-      ans.modelUsed = res.headers.get('X-Dispatch-Model') || effectiveModel || serverModel
-
-      const reader  = res.body.getReader()
-      const decoder = new TextDecoder()
-      let buf = ''
-      let finished = false
-
-      while (true) {
-        const { done, value } = await reader.read()
-        if (done) break
-        buf += decoder.decode(value, { stream: true })
-        const lines = buf.split('\n')
-        buf = lines.pop()
-        for (const line of lines) {
-          if (!line.startsWith('data: ')) continue
-          let ev
-          try { ev = JSON.parse(line.slice(6)) } catch (_) { continue }
-          if (ev.type === 'meta') {
-            if (ev.model) ans.modelUsed = ev.model
-          } else if (ev.type === 'model_info') {
-            ans.modelUsed = ev.model
-          } else if (ev.type === 'fact') {
-            ans.facts.push(ev.text)
-          } else if (ev.type === 'notice') {
-            ans.notices.push(ev.text)
-          } else if (ev.type === 'text') {
-            ans.content += ev.text
-          } else if (ev.type === 'fallback') {
-            ans.fallback = ans.facts.length > 0 && !ans.content
-            if (ev.text && !ans.content) ans.content = ev.text
-          } else if (ev.type === 'proposal') {
-            ans.proposal = ev
-          } else if (ev.type === 'done') {
-            finished = true
-            finish()
-          } else if (ev.type === 'error') {
-            throw new Error(ev.detail || 'stream error')
-          }
-          if (!finished) show()
-        }
-      }
-
-      if (!finished) finish()
-    } catch (e) {
-      setError(e.message)
-      setLive(null)
-      setStreaming(false)
-    }
-
+    await ask(msg, effectiveModel)
     inputRef.current?.focus()
-  }, [input, streaming, modelOverride, serverModel, setOpen])
+  }, [input, streaming, modelOverride, ask, setOpen])
 
   const handleKey = useCallback((e) => {
     if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send() }
@@ -334,12 +221,8 @@ export default function DispatchDrawer({ liveState, open, setOpen }) {
   }, [send, setOpen])
 
   const clearHistory = () => {
-    setHistory([])
-    setError(null)
-    setLive(null)
+    clear()
     inputRef.current?.focus()
-    const q = session.current ? `?session=${encodeURIComponent(session.current)}` : ''
-    fetch(`/api/chat/history${q}`, { method: 'DELETE' }).catch(() => {})
   }
 
   const cpsClass = cps?.score?.toLowerCase() || 'unknown'
@@ -445,15 +328,11 @@ export default function DispatchDrawer({ liveState, open, setOpen }) {
                 {live.modelUsed && (
                   <span className="dd-msg-model dd-msg-model-live">[{live.modelUsed}]</span>
                 )}
-                {live.facts.length > 0 && (
-                  <div className="dd-facts" aria-label="From the data">
-                    {live.facts.map((f, i) => <div key={i} className="dd-fact">{f}</div>)}
-                  </div>
-                )}
+                <Answer msg={live} />
                 <span className="dd-msg-text">
                   {live.content
                     ? <>{live.content}<span className="dd-cursor">▊</span></>
-                    : <span className="dd-thinking">{live.facts.length ? 'phrasing…' : 'looking it up…'}</span>
+                    : <span className="dd-thinking">{live.facts.length || live.cards.length ? 'phrasing…' : 'looking it up…'}</span>
                   }
                 </span>
               </div>

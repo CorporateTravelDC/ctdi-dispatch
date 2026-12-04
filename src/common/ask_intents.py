@@ -187,6 +187,19 @@ def flight_facts(callsign: str, plan: dict | None, leg: dict | None, assignments
     the same words whether the flight is unknown, not yet filed or withheld."""
     lines: list[str] = []
     known: dict[str, Any] = {"callsign": callsign}
+    # 2026-12-03 (Ask P3): the same answer as labelled rows for the drawer's flight card. Built from exactly
+    # what the lines say, so it can never carry more (no tail, no hex, no time the lines would not show).
+    rows: list[dict[str, Any]] = []
+
+    def row(label: str, value: Any, source: str = "", status: str = "") -> None:
+        if value in (None, ""):
+            return
+        r = {"label": label, "value": str(value)}
+        if source:
+            r["source"] = source
+        if status:
+            r["status"] = status
+        rows.append(r)
 
     if isinstance(plan, dict) and plan.get("origin"):
         known.update(origin=plan.get("origin"), destination=plan.get("destination"),
@@ -207,8 +220,15 @@ def flight_facts(callsign: str, plan: dict | None, leg: dict | None, assignments
         if plan.get("occurrence_date"):
             bits.append(f"leg of {plan['occurrence_date']}")
         lines.append(f"{callsign} flight plan (FDPS): " + ", ".join(bits))
+        row("Route", f"{plan.get('origin')} → {plan.get('destination') or '?'}", "FDPS")
+        row("Type", plan.get("aircraft_type"), "FDPS")
+        row("Status", status, "FDPS")
+        row("Departure", dep, "FDPS")
+        row("Arrival (FDPS)", arr, "FDPS")
+        row("Leg of", plan.get("occurrence_date"), "FDPS")
         if plan.get("current_occurrence") is False:
             lines.append(f"  only an earlier leg is on file; no plan yet for today's {callsign}")
+            row("Note", f"only an earlier leg is on file; no plan yet for today's {callsign}")
 
     if isinstance(leg, dict) and (leg.get("lat") is not None or leg.get("updated_at")):
         bits = []
@@ -225,6 +245,7 @@ def flight_facts(callsign: str, plan: dict | None, leg: dict | None, assignments
             bits.append(f"seen {when}, {_age(leg.get('updated_at'), now)}")
         src = (leg.get("source") or "SWIM").upper()
         lines.append(f"{callsign} last position ({src}): " + (", ".join(bits) or "on file"))
+        row("Last position", ", ".join(bits) or "on file", src)
 
     if isinstance(assignments, dict):
         fields = assignments.get("fields") or {}
@@ -235,6 +256,7 @@ def flight_facts(callsign: str, plan: dict | None, leg: dict | None, assignments
             if not isinstance(f, dict) or f.get("status") in (None, "unknown") or f.get("value") in (None, ""):
                 continue
             shown.append(f"{label} {f['value']} ({f.get('status')}, {f.get('source') or 'source ?'})")
+            row(label[:1].upper() + label[1:], f["value"], f.get("source") or "", f.get("status") or "")
         if shown:
             lines.append(f"{callsign} assignments: " + "; ".join(shown))
         if assignments.get("note") and "several legs" in assignments["note"]:
@@ -254,13 +276,25 @@ def flight_facts(callsign: str, plan: dict | None, leg: dict | None, assignments
             what = "fix time" if eta.get("fix") else "ETA"
             lines.append(f"{callsign} watch {what}{fix}: {eta.get('label') or utc_et(eta.get('eta_utc'))} "
                          f"({eta.get('source') or 'SWIM'}{(', ' + point) if point else ''})")
+            row(f"Watch {what}{fix}", f"{eta.get('label') or utc_et(eta.get('eta_utc'))}"
+                f"{(' (' + point + ')') if point else ''}", eta.get("source") or "SWIM")
         elif lines:
             lines.append(f"{callsign} ETA: none from SWIM" + ("" if entry else " (not on the watchlist)"))
+            row("ETA", "none from SWIM" + ("" if entry else " (not on the watchlist)"), "SWIM")
 
     if not lines:
-        return [f"{callsign}: {NOT_AVAILABLE}"], {"callsign": callsign, "available": False}
+        return [f"{callsign}: {NOT_AVAILABLE}"], {"callsign": callsign, "available": False,
+                                                  "card": flight_card(callsign, False, [])}
     known["available"] = True
+    known["card"] = flight_card(callsign, True, rows)
     return lines, known
+
+
+def flight_card(callsign: str, available: bool, rows: list[dict]) -> dict[str, Any]:
+    """Ask P3 (2026-12-03): the "card" event for one flight. An unavailable flight is the one
+    NOT_AVAILABLE line, the same for unknown, not yet filed and withheld."""
+    return {"kind": "flight", "title": callsign, "available": available,
+            "rows": rows if available else [], "empty": "" if available else NOT_AVAILABLE}
 
 
 def watch_proposal(known: dict) -> dict | None:

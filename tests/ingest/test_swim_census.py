@@ -140,11 +140,11 @@ def test_fdps_handler_writes_ah_and_hu(monkeypatch):
 
 
 def test_fdps_unwritten_codes_stay_unhandled_in_the_census(monkeypatch):
-    # LH/HF have no confirmed structure yet: counted as NOT handled, nothing written.
+    # A code with no confirmed structure (QZ; LH/HF were mapped 12-03): counted as NOT handled, nothing written.
     from ingest import swim_client
     import ingest.parsers.fdps_parser as fp
     calls = []
-    monkeypatch.setattr(fp, "parse_fdps_messages", lambda payload: [{"source": "LH"}, {"source": "NL"}])
+    monkeypatch.setattr(fp, "parse_fdps_messages", lambda payload: [{"source": "QZ"}, {"source": "NL"}])
     for name in ("write_flight_event", "write_flight_event_merge", "write_flight_event_if_newer"):
         monkeypatch.setattr(fp, name, lambda parsed, n=name: calls.append(n) or True)
     monkeypatch.setattr(fp, "check_marine_one", lambda parsed: None)
@@ -154,7 +154,7 @@ def test_fdps_unwritten_codes_stay_unhandled_in_the_census(monkeypatch):
     db = _FakeDB()
     census.flush(db=db)
     got = {(r[2], r[3]) for r in db.rows}
-    assert ("LH", 0) in got and ("NL", 1) in got
+    assert ("QZ", 0) in got and ("NL", 1) in got
 
 
 def test_unknown_fdps_source_is_counted_not_silent():

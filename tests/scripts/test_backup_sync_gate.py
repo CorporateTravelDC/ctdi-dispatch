@@ -89,3 +89,79 @@ def test_cli_exit_codes(gate, capsys):
     assert sync_gate.main(["check"]) == 1 and "none" in capsys.readouterr().out
     rid = sync_gate.request()["id"]; _resolve(gate, rid)
     assert sync_gate.main(["check"]) == 0 and capsys.readouterr().out.startswith(f"ok {rid}")
+
+
+# ── 2026-12-03 (operator): the automated sync needs liveness + a manual ALLOW within 30 days + a signature within 7 ──
+
+@pytest.fixture
+def live(tmp_path, monkeypatch):
+    root = tmp_path / "root"
+    root.mkdir()
+    (root / "tailscale-status.json").write_text('{"BackendState": "Running"}')
+    monkeypatch.setenv("SYNC_GATE_FAKE", str(root))
+    return root
+
+
+def _mark(root, path):
+    p = Path(str(root) + path)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text("x")
+
+
+def test_liveness_passes_only_when_every_check_does(live):
+    assert sync_gate.liveness("op") == []
+    for m in sync_gate.LOCKDOWN_MARKERS:
+        _mark(live, m)
+        assert any("lockdown active" in f for f in sync_gate.liveness("op")), m
+        Path(str(live) + m).unlink()
+    (live / "tailscale-status.json").write_text('{"BackendState": "NeedsLogin"}')
+    assert sync_gate.liveness("op") == ["tailnet not running (BackendState NeedsLogin)"]
+    (live / "tailscale-status.json").write_text("not json")
+    assert sync_gate.liveness("op") == ["tailnet not running (BackendState unreadable)"]   # unreadable fails
+    (live / "tailscale-status.json").write_text('{"BackendState": "Running"}')
+    (live / "network-down").write_text("")
+    assert sync_gate.liveness("op") == ["network down (no HTTPS probe answered)"]
+    (live / "network-down").unlink()
+    _mark(live, sync_gate.INERT_DIR + "/op")
+    assert sync_gate.liveness("op") == ["account op is inert (team-liveness)"]
+
+
+def test_the_automated_gate_needs_a_manual_allow_within_30_days(gate, live):
+    ok, code, _ = sync_gate.gate(account="op")
+    assert not ok and code == "manual-30d"
+    rid = sync_gate.request(manual=True)["id"]
+    _resolve(gate, rid, "allow")
+    ok, code, text = sync_gate.gate(account="op")
+    assert ok and code == "ok" and rid in text                    # the manual ALLOW is this week's signature too
+    ok, code, _ = sync_gate.gate(now=time.time() + 8 * 86400, account="op")
+    assert not ok and code == "weekly-signature"                  # 8 days on: the week lapsed, the month did not
+    ok, code, _ = sync_gate.gate(now=time.time() + 31 * 86400, account="op")
+    assert not ok and code == "manual-30d"
+
+
+def test_a_weekly_signature_alone_is_not_enough_and_liveness_beats_any_signature(gate, live):
+    _resolve(gate, sync_gate.request()["id"], "allow")             # weekly only
+    assert sync_gate.gate(account="op")[1] == "manual-30d"
+    _resolve(gate, sync_gate.request(manual=True)["id"], "allow")
+    assert sync_gate.gate(account="op")[0]
+    _mark(live, "/run/corporatetraveldc-lockdown-active")
+    ok, code, text = sync_gate.gate(account="op")
+    assert not ok and code == "liveness" and "lockdown" in text   # signed or not: LOCAL ONLY in a lockdown
+
+
+def test_the_unattended_run_asks_at_most_once_a_day(gate):
+    first = sync_gate.request(unattended=True)
+    assert first["new"]
+    with db.conn() as c:                                          # the request lapses unsigned
+        c.execute("UPDATE approval_requests SET status = 'expired' WHERE id = ?", (first["id"],))
+    again = sync_gate.request(unattended=True)
+    assert again.get("quiet") and len(gate["pushes"]) == 1
+    later = sync_gate.request(unattended=True, now=time.time() + 21 * 3600)
+    assert later["new"] and len(gate["pushes"]) == 2
+    assert sync_gate.request(manual=True)["new"]                  # the interactive signer is never throttled
+
+
+def test_the_backup_uses_the_full_gate_and_says_local_only():
+    sh = (ROOT / "scripts/backup/ctdi-backup.sh").read_text()
+    assert '$SYNC_GATE_CMD gate' in sh and "LOCAL ONLY" in sh and '\\"local_only\\": true' in sh
+    assert "request --unattended" in sh and 'held_code" != liveness' in sh

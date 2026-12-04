@@ -43,7 +43,9 @@ def env(monkeypatch):
         st["flight_calls"] += 1
         return (["UAL1234 flight plan (FDPS): KORD to KDCA"],
                 {"callsign": "UAL1234", "available": True, "origin": "KORD", "destination": "KDCA",
-                 "watched": False})
+                 "watched": False,
+                 "card": rm.ask_intents.flight_card("UAL1234", True, [
+                     {"label": "Route", "value": "KORD → KDCA", "source": "FDPS"}])})
 
     monkeypatch.setattr(rm, "DEMO_MODE", False)
     monkeypatch.setattr(rm, "_build_context_rich", ctx)
@@ -77,6 +79,16 @@ def test_flight_question_fetches_no_dispatch_topic(env):
     assert env["flight_calls"] == 1 and env["topics"] == [[]]
     assert any(e["type"] == "fact" and "KORD to KDCA" in e["text"] for e in ev)
     assert "KORD to KDCA" in env["system"]
+
+
+def test_flight_card_comes_first_and_the_flight_lines_are_grouped(env):
+    # 2026-12-03 (Ask P3): the drawer shows the card in place of the grouped lines
+    ev = _events(_ask({"message": "where is UA1234?"}).text)
+    kinds = [e["type"] for e in ev]
+    card = next(e for e in ev if e["type"] == "card")
+    assert kinds.index("card") < kinds.index("fact")
+    assert card["kind"] == "flight" and card["available"] and any(r["label"] == "Route" for r in card["rows"])
+    assert all(e.get("group") == "flight" for e in ev if e["type"] == "fact")
 
 
 def test_flight_history_is_redacted_and_answer_not_stored(env):

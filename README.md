@@ -114,7 +114,7 @@ from the public mirror.
   [LOCKDOWN_OOB](docs/LOCKDOWN_OOB.md) ([deployment](docs/LOCKDOWN_OOB_DEPLOYMENT.md)),
   [HANDOFF_MIRROR](docs/HANDOFF_MIRROR.md) ([standing rule](docs/HANDOFF_MIRROR_STANDING_RULE.md)),
   [DEV_RELAY](docs/DEV_RELAY.md).
-- **Runner, demo and integration:** [dispatch-runner-design](docs/dispatch-runner-design.md),
+- **Runner, demo and integration:** [dispatch-runner-design](docs/dispatch-runner-design.md), [ASK](docs/ASK.md) (the DISP drawer's Ask bar),
   [DISPATCH_PANEL_PARITY](docs/DISPATCH_PANEL_PARITY.md),
   [CLIENT_DEMO_PATTERN](docs/CLIENT_DEMO_PATTERN.md),
   [INTEGRATION_SPEC](docs/INTEGRATION_SPEC.md),
@@ -407,6 +407,9 @@ it. Since 2026-11-18 a lockdown also opens a narrow management channel that only
 until the operator clears it. These are system units in `systemd/system/`. `status.json` does not show
 them, so whether they are installed was not checked. See `docs/LOCKDOWN_OOB.md` and
 `docs/LOCKDOWN_OOB_DEPLOYMENT.md`.
+
+An owner-only admin reset clears holds per device and per hold category: `scripts/admin/devreset.sh`. The public
+copy of that file is empty.
 
 ### SWIM feed liveness and thermal load-shedding
 

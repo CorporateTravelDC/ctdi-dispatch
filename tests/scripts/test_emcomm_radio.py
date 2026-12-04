@@ -145,9 +145,15 @@ def test_fldigi_xmlrpc_deny_list_covers_transmit():
     m = re.search(r"XMLRPC_DENY='([^']+)'", run)
     assert m and '--xmlrpc-deny "$XMLRPC_DENY"' in run
     deny = re.compile(m.group(1))
-    for method in ("main.tx", "main.tune", "main.run_macro", "main.toggle_tx", "text.add_tx", "rig.set_frequency"):
+    # 2026-12-03: every method in fldigi 4.2.13's table (src/network/xmlrpc.cxx) that transmits, queues text for
+    # the transmitter, or opens another path to it (ARQ / KISS)
+    for method in ("main.tx", "main.tune", "main.run_macro", "main.toggle_tx", "main.rx_tx", "main.set_txid",
+                   "main.toggle_txid", "main.flmsg_transfer", "text.add_tx", "text.add_tx_bytes", "text.add_tx_queu",
+                   "text.clear_tx", "navtex.send_message", "wefax.send_file", "wefax.set_tx_abort_flag",
+                   "flmsg.transfer", "io.enable_arq", "io.enable_kiss", "io.in_use", "rig.set_frequency"):
         assert deny.match(method), method
-    for method in ("main.get_status", "rx.get_data", "text.get_rx"):
+    for method in ("main.get_status", "rx.get_data", "text.get_rx", "rxtx.get_data", "main.abort", "main.get_rsid",
+                   "navtex.get_message", "wefax.get_received_file", "flmsg.get_data", "main.get_trx_state"):
         assert not deny.match(method), method
     assert "-localhost" in run, "x11vnc only on loopback; noVNC is the published path"
 

@@ -100,7 +100,7 @@ what each type adds to that common part.
 | `IH` | 96 | departure `actual` and `estimated`, endpoints | actual OFF via the gate (as `NU`) | 3 |
 | `HZ` | 158,844 | report only (parsed today as the heartbeat code) | merge `updated_at` only (keeps the expiry sweep honest); no other field | 4 |
 | `HX` | 235,879 | report only | watched only, merge; confirm structure from samples first | 4 |
-| `LH`, `HF` | 72,765 / 32,999 | report only | confirm from samples, then merge or record as known-unwritten | 4 |
+| `LH`, `HF` | 72,765 / 32,999 | report only | ~~confirm from samples, then merge or record as known-unwritten~~ (done 2026-12-03: mapped from 6 real samples each; `merge` of the arrival estimate only; OFF stays with DH/NU/IH/HV; LH's interim altitude is not stored) | 4 |
 | `NL` | 493 | departure and arrival points only | counted as handled-no-write (nothing to store) | 5 |
 | `NI` | 7 | the common part only | counted as handled-no-write | 5 |
 

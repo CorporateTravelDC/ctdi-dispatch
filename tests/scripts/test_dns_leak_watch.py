@@ -1062,3 +1062,100 @@ def test_forget_drops_a_name_keyed_duplicate_that_shares_a_live_devices_tailnet_
     (tmp_path / "out/state.json").write_text(json.dumps(st))
     live2 = [{"host": "phone", "aliases": [], "id": "nZzZzZz999CNTRL", "addrs": [PH], "os": "android", "online": True}]
     assert dl.forget(c, "phone", peers=live2, nft=Nft()) == 1
+
+
+# ---- 2026-12-03 (operator): back from being off, the check is a Tailscale re-authentication (REAUTH_ON_RETURN) ----
+def _iso(epoch):
+    import datetime as dt
+    return dt.datetime.fromtimestamp(epoch, dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def reauth_run(tmp_path, c, script, key_at, user_ok=True):
+    """As captive_run, with the phone's Tailscale KeyExpiry per minute (key_at(minute) -> epoch or None)."""
+    log = tmp_path / "pihole.log"; log.write_text("")
+    pushes, nft = [], Nft()
+    dl.push = lambda c_, t_, m_, p_=3, tp_="": pushes.append((t_, p_, tp_, m_))
+    for m, online, cnt, lookups in script:
+        if lookups:
+            with open(log, "a") as fh:
+                fh.write(f"x query[A] a.example.test from {PH}\n")
+        raw = ts_raw(("phone",) if online else ())
+        ke = key_at(m)
+        for pe in raw["Peer"].values():
+            pe["UserID"] = 7
+            if pe["HostName"] == "phone" and ke:
+                pe["KeyExpiry"] = _iso(ke)
+        raw["User"] = {"7": {"LoginName": "op@example.test"}} if user_ok else {}
+        el = [(PH, "198.51.100.7", "tcp", 443, cnt)] if cnt is not None else []
+        dl.run(c, now=NOW + m * 60, elements=el, counters={}, ts_raw=raw, nft=nft, local={BOX})
+    return pushes, json.loads((tmp_path / "out/state.json").read_text()), nft
+
+
+OLD_KEY = NOW + 20 * 86400
+NEW_KEY = NOW + 30 * 86400
+
+
+def test_reauthenticated_on_return_is_not_held_and_the_push_says_nothing_of_how(tmp_path):
+    c = cconf(tmp_path, REAUTH_ON_RETURN="yes")
+    pushes, st, nft = reauth_run(tmp_path, c, OFFLINE_5, lambda m: OLD_KEY if m < 15 else NEW_KEY)
+    assert not st["devices"]["phone"].get("captive_quarantine") and ("add", (PH, PH6)) not in nft.ops
+    assert all("auth" not in p[3].lower() and "auth" not in p[0].lower() for p in pushes)
+
+
+def test_not_reauthenticated_is_held_then_released_by_a_later_reauth_without_saying_so(tmp_path):
+    c = cconf(tmp_path, REAUTH_ON_RETURN="yes", NTFY_P5_TOPICS="hot-alerts")
+    script = OFFLINE_5 + [(21, True, 8, True), (24, True, 10, True)]
+    pushes, st, nft = reauth_run(tmp_path, c, script, lambda m: OLD_KEY if m < 21 else NEW_KEY)
+    d = st["devices"]["phone"]
+    assert d["captive_quarantine"] is False and d["last_release"]["how"] == "reauth"
+    assert ("add", (PH, PH6)) in nft.ops and ("delete", (PH, PH6)) in nft.ops
+    held = [p for p in pushes if p[0].startswith("dns-leak-watch: HELD")]
+    assert held and all("auth" not in p[3].lower() and "tailscale" not in p[3].lower() for p in held)
+    assert any(p[0].endswith("(verified)") for p in pushes)
+    assert all("auth" not in p[3].lower() for p in pushes)                      # no push ever names the check
+
+
+def test_no_reauth_stays_held_and_an_exempt_device_is_held_too(tmp_path):
+    c = cconf(tmp_path, REAUTH_ON_RETURN="yes", QUARANTINE_EXEMPT="phone")
+    script = OFFLINE_5 + [(21, True, 8, True), (24, True, 10, True), (40, True, 12, True)]
+    _, st, _ = reauth_run(tmp_path, c, script, lambda m: OLD_KEY)
+    d = st["devices"]["phone"]
+    assert d["captive_quarantine"] is True and "reauth_wait" in d                 # exempt, but no re-auth: held
+
+
+def test_a_removed_user_or_expired_key_never_counts_as_reauthenticated(tmp_path):
+    for kw in ({"user_ok": False},):
+        c = cconf(tmp_path, REAUTH_ON_RETURN="yes")
+        _, st, _ = reauth_run(tmp_path, c, OFFLINE_5, lambda m: OLD_KEY if m < 15 else NEW_KEY, **kw)
+        assert st["devices"]["phone"]["captive_quarantine"] is True
+    ok, _ = dl.reauthed_since({"key_expiry": NEW_KEY, "key_expired": True, "user_ok": True}, OLD_KEY)
+    assert not ok
+    ok, _ = dl.reauthed_since({"key_expiry": None, "user_ok": True}, OLD_KEY)    # expiry disabled: cannot be seen
+    assert not ok
+
+
+def test_reauth_off_keeps_the_old_behaviour(tmp_path):
+    _, st, _ = reauth_run(tmp_path, cconf(tmp_path), OFFLINE_5, lambda m: OLD_KEY if m < 15 else NEW_KEY)
+    assert st["devices"]["phone"]["captive_quarantine"] is True                 # REAUTH_ON_RETURN=no: timed hold
+
+
+def test_exemption_needs_a_live_short_lived_key_when_exempt_reauth_days_is_set():
+    assert dl.reauth_ok({"key_expiry": NOW + 10 * 86400}, 30, NOW) == (True, "")
+    assert not dl.reauth_ok({"key_expiry": NOW + 90 * 86400}, 30, NOW)[0]        # expiry longer than the rule
+    assert not dl.reauth_ok({"key_expiry": None}, 30, NOW)[0]                    # expiry disabled
+    assert not dl.reauth_ok({"key_expiry": NOW + 5, "key_expired": True}, 30, NOW)[0]
+    assert dl.reauth_ok({"key_expiry": None}, 0, NOW)[0]                         # 0 = rule off
+
+
+def test_reauth_settings_are_validated(tmp_path):
+    for bad in ({"REAUTH_ON_RETURN": "maybe"}, {"EXEMPT_REAUTH_DAYS": "400"}, {"EXEMPT_REAUTH_DAYS": "x"}):
+        with pytest.raises(dl.ConfError):
+            cconf(tmp_path, **bad)
+
+
+def test_manual_release_also_clears_a_reauth_wait(tmp_path):
+    c = cconf(tmp_path, REAUTH_ON_RETURN="yes")
+    reauth_run(tmp_path, c, OFFLINE_5, lambda m: OLD_KEY)
+    assert dl.release(c, "phone", nft=Nft()) == 0
+    d = json.loads((tmp_path / "out/state.json").read_text())["devices"]["phone"]
+    assert d["captive_quarantine"] is False and "reauth_wait" not in d and d["last_release"]["how"] == "manual"

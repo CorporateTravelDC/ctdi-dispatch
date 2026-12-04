@@ -74,7 +74,16 @@ def test_every_census_code_is_parsed_and_has_a_handling_mode():
     for c in codes:
         assert c in fp._KNOWN_SOURCES_FIXM30, c
         assert c in fp.FDPS_HANDLING, c
-    assert fp.fdps_handling("LH") == "unwritten" and fp.fdps_handling("QZ") == "unwritten"
+    assert fp.fdps_handling("QZ") == "unwritten"
+    assert fp.fdps_handling("LH") == "merge" and fp.fdps_handling("HF") == "merge"   # 2026-12-03, from samples
+
+
+def test_lh_and_hf_merge_the_arrival_estimate_only_never_off():
+    t = time.time() - 600
+    for code in ("LH", "HF"):
+        p = parse_one(flight(code, rwy("actual", t) + "|" + rwy("estimated", t + 3600)))
+        assert p["source"] == code and p["actual_departure"] == iso(t)
+        assert fp._merge_fields(p) == {"arrival_time": fp._iso_epoch(iso(t + 3600))}
     assert fp.fdps_handling("NL") == "no_write" and fp.fdps_handling("HZ") == "heartbeat"
 
 

@@ -127,3 +127,39 @@ def test_no_proposal_without_a_route():
     _, known = ai.flight_facts("UAL1234", None, {"updated_at": NOW, "lat": 1.0}, None, None,
                                want_eta=False, now=NOW)
     assert known["available"] and ai.watch_proposal(known) is None
+
+
+# ── Ask P3 (2026-12-03): the flight card ────────────────────────────────────────
+
+def test_flight_card_rows_carry_what_the_lines_carry_and_nothing_more():
+    asg = {"fields": {"arrival_gate": {"value": "35", "status": "observed", "source": "SWIM TDES"}}}
+    lines, known = ai.flight_facts("UAL1234", PLAN, LEG, asg, None, want_eta=False, now=NOW)
+    card = known["card"]
+    assert card["kind"] == "flight" and card["title"] == "UAL1234" and card["available"]
+    blob = repr(card)
+    assert "a1b2c3" not in blob.lower() and "N00000" not in blob          # never a tail or hex
+    labels = [r["label"] for r in card["rows"]]
+    assert labels[:2] == ["Route", "Type"] and "Last position" in labels and "Arrival gate" in labels
+    assert "Arrival (FDPS)" not in labels                                   # no arrival time unless asked
+    gate = next(r for r in card["rows"] if r["label"] == "Arrival gate")
+    assert gate == {"label": "Arrival gate", "value": "35", "source": "SWIM TDES", "status": "observed"}
+    for r in card["rows"]:                                                  # every value is in the lines
+        assert r["value"].split(" (")[0].split(",")[0] in _all(lines) or r["label"] == "Route"
+
+
+def test_flight_card_eta_only_when_asked_and_a_fix_time_keeps_its_name():
+    wl = {"entries": [{"entry_type": "flight", "identifier": "UAL1234",
+                       "eta": {"label": "07:20Z (02:20 ET)", "source": "TBFM", "fix": "FRDMM"}}]}
+    _, without = ai.flight_facts("UAL1234", PLAN, None, None, wl, want_eta=False, now=NOW)
+    _, with_eta = ai.flight_facts("UAL1234", PLAN, None, None, wl, want_eta=True, now=NOW)
+    assert not any("Watch" in r["label"] or r["label"] == "ETA" for r in without["card"]["rows"])
+    fix = [r for r in with_eta["card"]["rows"] if r["label"].startswith("Watch")]
+    assert fix == [{"label": "Watch fix time at FRDMM", "value": "07:20Z (02:20 ET)", "source": "TBFM"}]
+
+
+def test_flight_card_withheld_and_unknown_are_identical():
+    miss_plan = {"callsign": "UAL1234", "confirmed": False, "source": "fdps"}
+    _, ka = ai.flight_facts("UAL1234", miss_plan, None, None, None, want_eta=True, now=NOW)
+    _, kb = ai.flight_facts("UAL1234", None, None, None, None, want_eta=True, now=NOW)
+    assert ka["card"] == kb["card"] == {"kind": "flight", "title": "UAL1234", "available": False, "rows": [],
+                                        "empty": "No aircraft available"}
