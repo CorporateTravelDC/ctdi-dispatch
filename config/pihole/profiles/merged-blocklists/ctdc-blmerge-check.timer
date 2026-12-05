@@ -2,8 +2,9 @@
 Description=Blocklist merge: hourly existence checks
 
 [Timer]
-OnCalendar=hourly
-RandomizedDelaySec=10min
+# 2026-12-03 (operator): off the top-of-hour stack (see the agent leak scan's timer). Was hourly + 10 min.
+OnCalendar=*-*-* *:52:00
+RandomizedDelaySec=5min
 Persistent=false
 
 [Install]

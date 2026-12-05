@@ -1,8 +1,11 @@
 [Unit]
 Description=Agent transcript leak scan, hourly
 [Timer]
-OnCalendar=hourly
-RandomizedDelaySec=300
+# 2026-12-03 (operator): off the top of the hour, where the hourly jobs (backup catch-up, ops brief,
+# second-brain RSS, the blocklist check) stacked and three of the day's LOCKDOWNs tripped (08:12,
+# 13:12, 16:12Z). Was OnCalendar=hourly with RandomizedDelaySec=300.
+OnCalendar=*-*-* *:45:00
+RandomizedDelaySec=120
 Persistent=true
 [Install]
 WantedBy=timers.target

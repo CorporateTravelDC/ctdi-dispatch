@@ -16,6 +16,10 @@ ingest containers are user-level Quadlets.
 
 **CURRENT DESIGN, 2026-10-13 (operator directive): a LOAD guard.**
   - Shed: only load1 >= THERMAL_GUARD_LOAD_LOCKDOWN (40) -> LOCKDOWN (whole stack except web).
+    2026-12-03 (operator): except web AND the watch authority chain, which stays up LIVE ONLY:
+    the four authority SWIM feeds (fdps, stdds, tfms, tbfm), the poller (it binds queued
+    watches) and the pusher (the watch alerts). LOCKDOWN sheds itws, notam, ingest-core and
+    the runner. See LOCKDOWN_KEEP_* below.
     Temperature never sheds anything (the 74C tier-1 and 79C LOCKDOWN trips are retired).
   - Resume, after THERMAL_GUARD_RESUME_DWELL_S (300 s): held only while load1 >
     THERMAL_GUARD_HOLD_LOAD (30) or the CPU is above THERMAL_GUARD_HOLD_TEMP_C (75C).
@@ -246,18 +250,32 @@ LOG_PREFIX = "thermal-ingest-guard:"
 # --user scope containers stopped alongside the feeds; web is
 # deliberately absent from this list.
 ALL_SWIM_FEEDS = ["fdps", "stdds", "tfms", "tbfm", "itws", "notam"]
-LOCKDOWN_USER_UNITS = ["corporatetraveldc-poller", "corporatetraveldc-pusher", "corporatetraveldc-runner"]
+# 2026-12-03 (operator): LOCKDOWN keeps the watch authority chain up, live only. On 12-03 the
+# guard locked down eight times (about five hours with no FDPS); each restore replayed the
+# broker backlog, which pushed load back to 40, and queued watches' plans arrived after their
+# aircraft had left. The kept feeds are never load-paused and write no stale unwatched position
+# reports (swim_client AUTHORITY_FEEDS / STALE_TRACK_SECONDS), so they stay light; watch pushes
+# that report something missing or late carry "possible false positive: SWIM catch-up in
+# progress" until FDPS is within 5 min (common.swim_catchup).
+LOCKDOWN_KEEP_FEEDS = ["fdps", "stdds", "tfms", "tbfm"]
+LOCKDOWN_SHED_FEEDS = [f for f in ALL_SWIM_FEEDS if f not in LOCKDOWN_KEEP_FEEDS]
+LOCKDOWN_KEEP_USER_UNITS = ["corporatetraveldc-poller", "corporatetraveldc-pusher"]
+LOCKDOWN_USER_UNITS = ["corporatetraveldc-runner"]
 # Restore order = boot order (stack-boot-ctl.sh ORDER / ingest-feed-ctl.sh
 # LIGHT_ORDER): SWIM feeds lightest-first, ingest-core, then the user units.
 # "unit:window" = that unit's minimum window, values from
 # serialized-rollout.sh's live run.
 LOCKDOWN_RESTORE_INGEST = [
     "corporatetraveldc-ingest-notam", "corporatetraveldc-ingest-itws",
-    "corporatetraveldc-ingest-tbfm", "corporatetraveldc-ingest-tfms",
-    "corporatetraveldc-ingest-stdds", "corporatetraveldc-ingest-fdps:90",
     "corporatetraveldc-ingest-core:90",
 ]
-LOCKDOWN_RESTORE_USER = ["corporatetraveldc-poller:180", "corporatetraveldc-pusher", "corporatetraveldc-runner:90"]
+LOCKDOWN_RESTORE_USER = ["corporatetraveldc-runner:90"]
+# Kept units are started (never restarted) on restore, and only if one is down for another reason.
+LOCKDOWN_RESTORE_KEPT = [
+    "corporatetraveldc-ingest-tbfm", "corporatetraveldc-ingest-tfms",
+    "corporatetraveldc-ingest-stdds", "corporatetraveldc-ingest-fdps:90",
+    "corporatetraveldc-poller:180", "corporatetraveldc-pusher",
+]
 
 
 def _parse_env_file(path):
@@ -461,7 +479,8 @@ def _user_unit_is_active(unit):
 
 def _lockdown_stop_stack():
     """LOCKDOWN, 2026-08-23 redesign: shed the entire stack except web --
-    all six real SWIM feeds, ingest-core, poller, pusher, runner. See the
+    all six real SWIM feeds, ingest-core, poller, pusher, runner (2026-12-03:
+    except the LOCKDOWN_KEEP_* authority chain, which stays up). See the
     module docstring's LOCKDOWN paragraph for the "only localhost
     survives" rationale.
 
@@ -477,7 +496,8 @@ def _lockdown_stop_stack():
     they are permanent, always-resident, and (hot especially) must
     survive exactly the kind of event LOCKDOWN responds to, not be shed
     by it."""
-    feed_ctl("stop", "all")   # 6 SWIM feeds: fdps,stdds,tfms,tbfm,itws,notam
+    # 2026-12-03: the authority feeds, poller and pusher stay up (LOCKDOWN_KEEP_*).
+    feed_ctl("stop", ",".join(LOCKDOWN_SHED_FEEDS))   # itws, notam
     feed_ctl("stop", "core")  # NWWS-OI / Amtrak / local airspace
     for unit in LOCKDOWN_USER_UNITS:
         _user_unit_ctl("stop", unit)
@@ -489,6 +509,9 @@ def _lockdown_start_stack(cfg):
     feed_ctl("restart","all") + feed_ctl("restart","core") + three flat
     starts. Same actions as before per unit -- restart for the ingest
     units, start for poller/pusher/runner -- one unit at a time."""
+    kept_down = [u for u in LOCKDOWN_RESTORE_KEPT if not _user_unit_is_active(u.split(":")[0])]
+    if kept_down:
+        _serial_bringup(cfg, "start", kept_down)
     _serial_bringup(cfg, "restart", LOCKDOWN_RESTORE_INGEST)
     _serial_bringup(cfg, "start", LOCKDOWN_RESTORE_USER)
 
@@ -502,7 +525,7 @@ def _lockdown_stack_down_list():
     down = [f"ingest-{f}" for f in ALL_SWIM_FEEDS if not _feed_is_active(f)]
     if not _feed_is_active("core"):
         down.append("ingest-core")
-    down += [u for u in LOCKDOWN_USER_UNITS if not _user_unit_is_active(u)]
+    down += [u for u in LOCKDOWN_KEEP_USER_UNITS + LOCKDOWN_USER_UNITS if not _user_unit_is_active(u)]
     return down
 
 
@@ -531,7 +554,8 @@ def _reconcile_stale_tier(tier, tier1_feeds, tier2_feeds):
         # old tier1_feeds+tier2_feeds pair. Checking only the old pair
         # here would let a stale tier=2 with a real ingest-notam or
         # ingest-core sitting active go undetected.
-        check_feeds = list(ALL_SWIM_FEEDS) + ["core"]
+        # 2026-12-03: only the SHED feeds -- the kept authority feeds run through a LOCKDOWN.
+        check_feeds = list(LOCKDOWN_SHED_FEEDS) + ["core"]
     # Fixed 2026-07-27: was all(...) -- required EVERY tier-implicated feed
     # to be running before treating the tier as stale. That silently broke
     # in exactly the case this function exists for: an external intervention
@@ -717,6 +741,23 @@ def main():
     temp2_trip = False
     temp1_trip = False
     load_lockdown_trip = load1 is not None and load1 >= load_lockdown
+    # 2026-12-03 (operator: root-cause the lockdowns): a LOCKDOWN on load needs load1 >= 40 on two
+    # cycles in a row (this timer runs every 120 s), or one reading at THERMAL_GUARD_LOAD_IMMEDIATE
+    # (52) or more. Five of the eight 12-03 trips came from a single reading after a sub-32 one
+    # (04:37Z 27 -> 45, 08:12Z 28 -> 46, 13:12Z 31 -> 40, 15:03Z 26 -> 42, 16:12Z 26 -> 40): one
+    # top-of-hour burst, then a ~45 min outage and a replay that set off the next trip.
+    load_immediate = _float(cfg.get("THERMAL_GUARD_LOAD_IMMEDIATE"), 52.0)
+    if tier < 2 and load_lockdown_trip and load1 < load_immediate:
+        first = state.get("load_over_since")
+        if first is None or now - float(first) > 2.5 * 120:
+            state["load_over_since"] = now
+            save_state(state)
+            print(f"{LOG_PREFIX} load1 {load_str} >= {load_lockdown:.0f} once -- LOCKDOWN only if the next "
+                  f"cycle reads it again (or {load_immediate:.0f}+ now)")
+            load_lockdown_trip = False
+    elif state.get("load_over_since") is not None and not load_lockdown_trip:
+        state["load_over_since"] = None
+        save_state(state)
 
     # Informational-only bands -- log for visibility, never shed anything.
     # Deliberately no ntfy push here: these bands cover this box's entire
@@ -758,8 +799,8 @@ def main():
                      "guard_label": guard_label})
         ntfy_alert(
             cfg,
-            f"LOCKDOWN: {reason} (fan {fan_str}) -- stopped the entire stack except web "
-            f"(all 6 SWIM feeds, ingest-core, poller, pusher, runner). "
+            f"LOCKDOWN: {reason} (fan {fan_str}) -- stopped itws, notam, ingest-core and the runner; "
+            f"FDPS, TBFM, TFMS, STDDS, the poller and the pusher stay up (live only) with web. "
             f"Resumes after {resume_dwell:.0f}s with load1 <= {hold_load:.0f} "
             f"(held while the CPU is above {hold_temp:.0f}C).",
             f"{guard_label} -- LOCKDOWN shed", priority=5,
@@ -829,7 +870,7 @@ def main():
                     restored_feeds = [f.strip() for f in tier1_feeds.split(",") if f.strip()]
                     failed = [f for f in restored_feeds if not _feed_is_active(f)]
                 else:
-                    restored_desc = "the whole stack (all 6 SWIM feeds, ingest-core, poller, pusher, runner)"
+                    restored_desc = "the shed units (itws, notam, ingest-core, runner; the authority feeds, poller and pusher stayed up)"
                     _lockdown_start_stack(cfg)
                     time.sleep(5)
                     failed = _lockdown_stack_down_list()

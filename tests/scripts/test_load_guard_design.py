@@ -48,7 +48,25 @@ def locked(box, since_s_ago=None):
 def test_only_load_40_sheds(guard, temp, load, shed):
     m, box = guard
     cycle(m, temp, load)
+    cycle(m, temp, load)            # 2026-12-03: a load trip needs two readings in a row
     assert box["shed"] is shed
+
+
+def test_one_reading_over_40_does_not_shed_but_two_do(guard):   # the 12-03 single-spike trips
+    m, box = guard
+    cycle(m, 60.0, 45.0)
+    assert not box["shed"] and box["state"].get("load_over_since")
+    cycle(m, 60.0, 30.0)
+    assert not box["shed"] and box["state"].get("load_over_since") is None
+    cycle(m, 60.0, 41.0)
+    cycle(m, 60.0, 40.5)
+    assert box["shed"]
+
+
+def test_one_reading_at_52_sheds_at_once(guard):
+    m, box = guard
+    cycle(m, 60.0, 52.0)
+    assert box["shed"]
 
 
 def test_resume_at_idle_temperature_after_a_load_trip(guard):       # the 10-13 22:05Z case

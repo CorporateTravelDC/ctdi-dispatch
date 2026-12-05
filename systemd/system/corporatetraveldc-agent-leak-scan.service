@@ -4,6 +4,13 @@ Description=Corporate Travel DC -- redact then scan every agent account's transc
 Type=oneshot
 Nice=19
 IOSchedulingClass=idle
+# 2026-12-03 (operator: root-cause the lockdowns): Nice orders processes inside ONE cgroup only. Under
+# cgroup v2 this unit competed with user.slice (all of production) at system.slice's default weight
+# 100, and took ~0.8 core for 13+ min of every hour. ctdcbatch.slice (weight 10) makes it yield. Its clean-file
+# cache (transcript_leak_scan.py CleanCache) lives in /var/lib/ctdc-leak-guard (root, 0700).
+Slice=ctdcbatch.slice
+StateDirectory=ctdc-leak-guard
+StateDirectoryMode=0700
 # Closed files are redacted in place (owner and mode kept); files written in the last 15 min are a
 # live session and are left for the next run. The scan then fails the unit if any closed file still
 # carries a value, so a leak that cannot be redacted shows up as a failed unit.

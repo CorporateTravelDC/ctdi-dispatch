@@ -205,7 +205,10 @@ def test_units_and_installer_rules():
     a = (D / "apply.sh").read_text()
     assert 'python3 "$HERE/' not in a and "(( EUID == 0 ))" in a
     assert "revert" in a[a.index("switch() {"):a.index("revert() {")]            # a switch that loads nothing undoes itself
-    assert "OnCalendar=hourly" in (D / "ctdc-blmerge-check.timer").read_text()
+    # 2026-12-03 (operator: fewer LOCKDOWNs): still hourly, at :52, off the top-of-hour stack
+    t = (D / "ctdc-blmerge-check.timer").read_text()
+    assert "OnCalendar=*-*-* *:52:00" in t and "OnCalendar=hourly" not in t
+    assert "Slice=ctdcbatch.slice" in chk
     src = (D / "blocklist_merge.py").read_text()
     assert "urlopen" not in src[src.index("def check("):src.index("def seen_pruned(")]  # the checker never fetches lists
 

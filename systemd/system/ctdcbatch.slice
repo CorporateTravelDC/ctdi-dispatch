@@ -1,0 +1,12 @@
+[Unit]
+Description=CTDI Dispatch -- root batch jobs that must yield to everything else (leak scan, blocklist checks)
+Documentation=man:systemd.slice(5)
+# 2026-12-03 (operator: root-cause the lockdowns). A TOP-LEVEL slice (no dash in the name: systemd
+# nests "a-b.slice" under "a.slice"), a sibling of system.slice and user.slice. Nice=19 only orders
+# processes inside one cgroup; under cgroup v2 the hourly root leak scan competed with all of
+# user.slice (production) at system.slice's weight 100 and took ~0.8 core for 13+ min an hour. At
+# weight 10 against 100 these jobs get about 5% of the CPU under contention and all of it when
+# the box is idle.
+[Slice]
+CPUWeight=10
+IOWeight=10

@@ -847,7 +847,7 @@ Temperature never sheds anything; it can only hold a restore. See
 | State | Condition (defaults) | Action |
 |---|---|---|
 | ~~Temp tier 1~~ | ~~`temp >= 74.0 C`~~ | ~~stop `THERMAL_GUARD_TIER1_FEEDS` (`tfms,stdds`)~~ (retired 2026-10-13: `temp1_trip` is hard-wired `False`) |
-| LOCKDOWN (tier 2) | ~~`temp >= 79.0 C` **or**~~ `load1 >= 40.0` (`THERMAL_GUARD_LOAD_LOCKDOWN`; the 79 C trip was retired 2026-10-13) | stop all six SWIM containers (`ALL_SWIM_FEEDS = fdps, stdds, tfms, tbfm, itws, notam`), `ingest-core`, and `LOCKDOWN_USER_UNITS` = `corporatetraveldc-poller`, `-pusher`, `-runner`. `web` stays up. No LLM unit is touched. |
+| LOCKDOWN (tier 2) | ~~`temp >= 79.0 C` **or**~~ `load1 >= 40.0` (`THERMAL_GUARD_LOAD_LOCKDOWN`; the 79 C trip was retired 2026-10-13) | ~~stop all six SWIM containers (`ALL_SWIM_FEEDS = fdps, stdds, tfms, tbfm, itws, notam`), `ingest-core`, and `LOCKDOWN_USER_UNITS` = `corporatetraveldc-poller`, `-pusher`, `-runner`.~~ (2026-12-03, operator: the watch authority chain stays up, see "Authority chain" below) stop `LOCKDOWN_SHED_FEEDS` = `itws, notam`, `ingest-core` and `corporatetraveldc-runner`; `fdps, stdds, tfms, tbfm`, the poller and the pusher keep running. `web` stays up. No LLM unit is touched. |
 | Informational | ~~`temp` 70–74 C;~~ `temp >= 75 C` at tier 0; `load1` 15–40; LLM-contention fallback count | log only, no push, no action |
 | Restore | ~~`temp < 65.0 C` and `load1 <` resume bar, held `THERMAL_GUARD_RESUME_DWELL_S` (300 s)~~ (corrected 2026-10-15) `load1 <= THERMAL_GUARD_HOLD_LOAD` (30) and no temperature hold, held for `THERMAL_GUARD_RESUME_DWELL_S` (300 s) | ~~resume bar = `THERMAL_GUARD_LOAD_LOCKDOWN × THERMAL_GUARD_RESUME_FRACTION` = 40 × 0.5 = **20** (re-measured 2026-10-03; was 15), unless `THERMAL_GUARD_RESUME_LOAD` is set. Dwell resets above resume + hysteresis (temp +1.0 C, load +3.0).~~ The 65 C resume bar is retired: the box idles at about 65 C with the stack shed, so the 2026-10-13 22:05Z load trip could not clear itself. A temperature hold engages only when the CPU goes above `THERMAL_GUARD_HOLD_TEMP_C` (75 C), and clears below 74 C (75 minus `THERMAL_GUARD_RESUME_TEMP_HYSTERESIS_C`, 1.0). The dwell resets on a temperature hold or on `load1 >= 33` (30 + `THERMAL_GUARD_RESUME_LOAD_HYSTERESIS`, 3.0). `RESUME_FRACTION`/`RESUME_LOAD` are still read but no longer gate the restore. |
 | Dormant | `THERMAL_GUARD_RESTORE_DORMANT_S` (600 s) after any restore | log only; ~~only `temp >= 79 C` can still trip~~ (corrected 2026-10-15: at `temp >=` `THERMAL_GUARD_TIER2_TEMP_C` (79) the cycle is evaluated normally instead, but since temperature never sheds, only the load trip can fire) |
@@ -872,6 +872,60 @@ defaults `[UNVERIFIED: the live dispatch.env was not read in this pass]`.)
 The LLM-contention signal
 (`/var/lib/corporatetraveldc/llm_load_fallback_events.jsonl`, written by
 `common/llm.py`) has been informational-only since 2026-08-27.
+
+### Authority chain through a LOCKDOWN (2026-12-03, operator)
+
+On 2026-12-03 the guard locked the stack down eight times, about five hours with no FDPS. Each
+restore replayed the broker backlog (about 93% FDPS position reports); the replay paused at
+load1 >= 30 (`SWIM_REPLAY_MAX_LOAD`) and then pushed load back to 40. Queued pre-departure watches
+got their plans after their aircraft had left (JIA5150 MHT-DCA: airborne about 17:44Z, plan stored
+17:58Z), and the poller that binds them was shed as well. Now:
+
+- **Authority feeds** (`swim_client.AUTHORITY_FEEDS`, `SWIM_AUTHORITY_FEEDS`, default
+  `fdps,tbfm,tfms,stdds`; STDDS carries TDES and TDLS) are never load-paused during a replay,
+  are never held by `priority=weather`, and stay up through a LOCKDOWN, as do the poller and the
+  pusher. A restore starts any kept unit that is down and never restarts a running one.
+- **Live only:** an FDPS position report (TH) older than `SWIM_STALE_TRACK_SECONDS` (120 s) is
+  written only for a watched flight. Plans, amendments, cancellations and OOOI are always
+  processed. Skips are logged every 5 min (`fdps: skipped N stale position report(s)`).
+- **Lag alarm** (`common/swim_catchup.py`, poller tick): one `ops-health` push when the newest FDPS
+  message is 5 min (`SWIM_LAG_ALARM_SECONDS`) or more behind, or no FDPS row was written in
+  15 min, and one when it is back under.
+- **Catch-up note:** while FDPS is 5 min or more behind, a watch push that reports something
+  missing or late (`ESCALATORY_TRIGGERS`: still awaiting tail, no plan before departure, departure
+  overdue, inferred arrival, approach alerts) ends "(possible false positive: SWIM catch-up in
+  progress)" and goes one priority lower. Real events (cancellation, filed plan, diversion,
+  SWIM OOOI) are unchanged. A watch is never expired for "no plan filed" while catching up.
+- **Second feed for a queued watch:** while the tail is still queued, a same-day TFMS row showing
+  this leg departed (under any identity the watch flies under; a regional partner's row only when
+  both airports agree) pushes "airborne as JIA5150 per TFMS (...); tail still queued" once
+  (`identity_tracked_swim`). It never supplies a tail.
+- **Operating carrier:** a flight watch push names the operating callsign when it differs from
+  the watched number: "AAL5150 (operated as JIA5150)". Only an airline callsign is shown, never a
+  tail.
+
+### Fewer LOCKDOWNs (2026-12-03, operator: root-cause the lockdowns)
+
+Measured 12-03 19:0xZ: 3.7 of 4 cores busy at load 22-34, so any burst crossed 40. Three causes:
+
+1. **Weights, not nice.** Every slice ran at the default CPU weight 100, and `Nice=` orders
+   processes inside one cgroup only. The hourly root leak scan (`Nice=19`) competed with all of
+   `user.slice` at `system.slice`'s weight, at about 0.8 core for 13+ min of every hour. The
+   operator's account weighed the same as each agent account, and `production.slice` the same as
+   `app.slice`. Now: `ctdcbatch.slice` (top level, weight 10) holds the leak scan and the
+   blocklist check; `production.slice` has `CPUWeight=1000`; the relay sets `user-1000.slice` and
+   `user@1000.service` to 1000 with `systemctl set-property`.
+2. **The top-of-hour stack.** The backup catch-up, ops brief, second-brain RSS, leak scan and
+   blocklist check all started at :00-:12. Three trips fell there (08:12, 13:12, 16:12Z). The leak
+   scan moved to :45 and the blocklist check to :52.
+3. **Single-reading trips.** Five of eight trips came from one reading over 40 after one under 32.
+   A load LOCKDOWN now needs two readings in a row (the guard runs every 120 s), or one at
+   `THERMAL_GUARD_LOAD_IMMEDIATE` (52) or more.
+
+The leak scan also stopped re-reading unchanged files. It read every agent transcript three times an
+hour; a file found clean is now remembered by inode, size and ctime under one fingerprint of the
+check set (root-only `/var/lib/ctdc-leak-guard/clean-cache.json`), and is re-read when it changes,
+when the check set changes, and at least daily.
 
 State file: `/var/lib/corporatetraveldc/thermal_ingest_guard_state.json`
 (`tier` 0/1/2, `shed_at`, `below_resume_since`, `restored_at`,
