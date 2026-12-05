@@ -13,6 +13,10 @@ User=unbound
 Group=unbound
 Nice=19
 IOSchedulingClass=idle
+# 2026-12-03 (operator: root-cause the lockdowns): Nice does not reach across cgroups; the batch
+# slice (systemd/system/ctdcbatch.slice, weight 10) makes this hourly check yield to production (it
+# ran 8 min at the top of the hour). Without that slice installed systemd creates it at weight 100.
+Slice=ctdcbatch.slice
 TimeoutStartSec=55min
 NoNewPrivileges=true
 PrivateTmp=true

@@ -114,7 +114,13 @@ Documentation=man:systemd.slice(5)
 # container carries its own Memory=/--memory-swap cap and hot/chat carry
 # their own MemoryMax, none of which was true on 2026-08-14.
 
+#
+# 2026-12-03 (operator: root-cause the lockdowns): CPUWeight=1000. Every slice ran at the default
+# weight 100, so under contention production got the same CPU share as app.slice and
+# background.slice beside it. The per-container CPUWeight=7500 only ranks production units against
+# each other. Measured 12-03 19:0xZ: 3.7 of 4 cores busy, load 22-34.
 [Slice]
+CPUWeight=1000
 MemoryLow=6144M
 MemoryHigh=13400M
 MemoryMax=13780M

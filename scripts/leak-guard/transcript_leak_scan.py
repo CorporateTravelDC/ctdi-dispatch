@@ -113,6 +113,7 @@ Output names the file, the secret's NAME and a count -- never a value.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -231,6 +232,97 @@ KEYED: dict[str, "pl.KeyedList"] = {}
 # value); not redacted and not an exit status of their own -- the review happens in the
 # public tripwire's --review, and the transcript is not the place to decide it.
 REVIEW: dict[Path, dict[str, int]] = {}
+
+# 2026-12-03 (operator: root-cause the lockdowns). The hourly root run read every agent transcript
+# three times (redact's scan + rescan, then the scan step): about 600 CPU-s and 13+ min of an hour,
+# overlapping the top-of-hour jobs that tipped load1 over 40 (08:12, 13:12, 16:12Z). A file found
+# CLEAN is now remembered by (inode, size, ctime): an agent can reset a file's mtime but not its
+# ctime, so any write, truncate, rename or utime makes it re-read. The memory is dropped whenever
+# the check set changes (secret values, LADD list, coords, keyed lists, token shapes, suspect
+# allowlist, or this code), and every file is re-read at least once per CLEAN_CACHE_MAX_AGE_S.
+# A file with any hit or suspect is never remembered. Root only (or LEAK_GUARD_CLEAN_CACHE for
+# tests): the cache holds paths and one combined SHA-256 of the check set, never a value.
+CLEAN_CACHE_MAX_AGE_S = 24 * 3600
+CLEAN_CACHE_ROOT_PATH = Path("/var/lib/ctdc-leak-guard/clean-cache.json")
+
+
+class CleanCache:
+    def __init__(self, path: Path, fingerprint: str, now: float | None = None):
+        self.path, self.fp = path, fingerprint
+        self.now = time.time() if now is None else now
+        self.entries: dict[str, list] = {}
+        self.skipped = 0
+        try:
+            d = json.loads(path.read_text())
+            if d.get("fingerprint") == fingerprint:
+                self.entries = {k: v for k, v in d.get("entries", {}).items()
+                                if self.now - float(v[3]) < CLEAN_CACHE_MAX_AGE_S}
+        except (OSError, ValueError, TypeError, IndexError, KeyError):
+            self.entries = {}
+
+    @staticmethod
+    def sig(st) -> list:
+        return [st.st_ino, st.st_size, st.st_ctime_ns]
+
+    def is_clean(self, key: str, sig: list) -> bool:
+        e = self.entries.get(key)
+        hit = bool(e) and e[:3] == sig
+        self.skipped += hit
+        return hit
+
+    def mark_clean(self, key: str, sig: list) -> None:
+        self.entries[key] = sig + [self.now]
+
+    def forget(self, key: str) -> None:
+        self.entries.pop(key, None)
+
+    def save(self) -> None:
+        try:
+            self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            fd, tmp = tempfile.mkstemp(dir=self.path.parent, prefix=".clean-cache-")
+            with os.fdopen(fd, "w") as fh:
+                json.dump({"fingerprint": self.fp, "entries": self.entries}, fh)
+            os.chmod(tmp, 0o600)
+            os.replace(tmp, self.path)
+        except OSError as e:
+            print(f"transcript-leak-scan: clean cache not saved ({e}); the next run reads every file")
+
+
+CACHE: "CleanCache | None" = None
+
+
+def check_fingerprint(secrets: dict[str, list[bytes]], ladd, coords, sallow) -> str:
+    """One SHA-256 over everything that decides whether a file is clean. Never stored apart."""
+    h = hashlib.sha256()
+    for name in sorted(secrets):
+        h.update(b"S" + name.encode() + b"\0")
+        for f in sorted(secrets[name]):
+            h.update(f + b"\0")
+    h.update(b"L-none" if ladd is None else b"L")
+    for x in sorted(ladd or ()):
+        h.update(x + b"\0")
+    h.update(b"C" + repr(sorted(coords) if coords is not None else None).encode())
+    for ind in sorted(KEYED):
+        kl = KEYED[ind]
+        h.update(b"K" + ind.encode() + kl.status.encode())
+        for kind in sorted(kl.entries or {}):
+            h.update(kind.encode() + b"\0")
+            for v in sorted(kl.entries[kind]):
+                h.update(v + b"\0")
+    for label, rx in TOKEN_PATTERNS:
+        h.update(b"T" + label.encode() + rx.pattern)
+    for a in sorted(sallow):
+        h.update(b"A" + a.encode())
+    for code in (Path(__file__), Path(pl.__file__)):
+        h.update(code.read_bytes())
+    return h.hexdigest()
+
+
+def _cache_path() -> Path | None:
+    env = os.environ.get("LEAK_GUARD_CLEAN_CACHE")
+    if env:
+        return Path(env)
+    return CLEAN_CACHE_ROOT_PATH if os.geteuid() == 0 else None
 
 
 def _industry_note(label: str) -> str:
@@ -651,7 +743,11 @@ def scan(roots: list[Path], secrets: dict[str, list[bytes]],
     sallow = pl.load_allow(pl.SUSPECT_ALLOW)
     for p in iter_files(roots):
         try:
-            if p.stat().st_size > MAX_FILE_BYTES:
+            st = p.stat()
+            if st.st_size > MAX_FILE_BYTES:
+                continue
+            sig = CleanCache.sig(st)
+            if CACHE is not None and CACHE.is_clean(str(p), sig):
                 continue
             blob = p.read_bytes()
             h = find(blob, secrets, ladd, coords)
@@ -665,6 +761,13 @@ def scan(roots: list[Path], secrets: dict[str, list[bytes]],
             sus[k] = sus.get(k, 0) + 1
         if sus:
             REVIEW[p] = sus
+        if CACHE is not None:
+            if h or sus:
+                CACHE.forget(str(p))
+            else:
+                CACHE.mark_clean(str(p), sig)
+    if CACHE is not None:
+        CACHE.save()
     return found
 
 
@@ -755,6 +858,12 @@ def main(argv=None) -> int:
     if coords is None:
         print(f"transcript-leak-scan: {'ERROR' if coords_rc else 'WARNING'} class '{COORD_LABEL}' NOT CHECKED: {cwhy}")
     ladd_rc = ladd_rc or coords_rc
+    global CACHE
+    CACHE = None
+    cpath = _cache_path()
+    if cpath is not None and ladd is not None and coords is not None:
+        # only a run that checked every class may remember a file as clean
+        CACHE = CleanCache(cpath, check_fingerprint(secrets, ladd, coords, pl.load_allow(pl.SUSPECT_ALLOW)))
     if a.cmd == "redact":
         rc = redact(roots, secrets, a.include_live, ladd, coords)
         if ladd is None:
@@ -790,7 +899,8 @@ def main(argv=None) -> int:
               f"{len(TOKEN_PATTERNS)} token shapes{checked}) -- " + "; ".join(skipped))
         return ladd_rc
     print(f"transcript-leak-scan: clean ({len(secrets)} secret value(s) + {len(TOKEN_PATTERNS)} token shapes "
-          f"+ LADD class checked + {COORD_LABEL} class checked)")
+          f"+ LADD class checked + {COORD_LABEL} class checked)"
+          + (f"; {CACHE.skipped} unchanged clean file(s) not re-read" if CACHE is not None else ""))
     return 0
 
 

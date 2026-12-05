@@ -641,6 +641,13 @@ class WatchlistSweep:
         already returns both, no tier filter).
         """
         import os as _os
+        # 2026-12-03 (operator): FDPS lag alarm -- one push at 5 min behind, one when caught up;
+        # every tick, watches or not.
+        try:
+            from common import swim_catchup
+            swim_catchup.check_lag_alarm()
+        except Exception as e:
+            log.debug("swim lag alarm: %s", e)
         try:
             from shared.watchlist import get_active_entries, watchlist_event_hit
             entries = get_active_entries(entry_type="flight")

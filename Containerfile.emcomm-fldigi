@@ -10,6 +10,9 @@
 # 2026-12-04: debian:trixie-slim ships no CA bundle, so apt inside it cannot verify snapshot.debian.org over
 # HTTPS (ra10, 12-04: every emcomm image build failed 'certificate verify failed'). The bundle comes from
 # the same pinned python base every other image uses (a named stage, so pin-base-images.py refreshes it).
+# 2026-12-05: flmsg 4.0.24 and flamp 2.2.14 call pthread_create in widgets/font_browser.cxx without including
+# <pthread.h>; older libstdc++ pulled it in through <string>, GCC 14 (trixie) doesn't, so the flmsg compile failed
+# (rfb, ra12 12-05 01:55Z). CXXFLAGS force-includes it for all three builds; fldigi already built and is unaffected.
 FROM docker.io/library/python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7 AS cacerts
 
 FROM docker.io/library/debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
@@ -30,7 +33,7 @@ ADD --checksum=sha256:93340798d0f9ccafc7cb8d19d1146cb67279c79723c436b1d25da27639
 ADD --checksum=sha256:db8f7dd481db7661c80d7afaa43b044360ee6072d3f3faa1f362b1043a421cb2 https://www.w1hkj.org/files/flamp/flamp-2.2.14.tar.gz /tmp/flamp.tar.gz
 RUN for p in fldigi flmsg flamp; do \
       mkdir -p /tmp/src/$p && tar -xzf /tmp/$p.tar.gz -C /tmp/src/$p --strip-components=1 \
-      && (cd /tmp/src/$p && ./configure --prefix=/opt/fl --disable-nls && make -j2 && make install) || exit 1; \
+      && (cd /tmp/src/$p && ./configure --prefix=/opt/fl --disable-nls CXXFLAGS='-O2 -include pthread.h' && make -j2 && make install) || exit 1; \
     done \
  && rm -rf /tmp/src /tmp/*.tar.gz
 COPY config/emcomm/fldigi-run.sh /usr/local/bin/fldigi-run.sh

@@ -223,12 +223,49 @@ def _plan_first_seen(plan: dict) -> float | None:
     return to_epoch(plan.get("first_seen_at")) or to_epoch(plan.get("updated_at"))
 
 
+def swim_tracked(entry: dict, now: float, get_ooooi=None) -> dict | None:
+    """2026-12-03 (operator): a second SWIM feed for every watched aircraft. While the tail is
+    queued, TFMS can still say THIS leg has departed: the newest TFMS OOOI row under any identity
+    the watch flies under (operating carrier, codeshares, regional partners), on a route that does
+    not contradict the watch, with TFMS's own status departed and an airline OFF (else OUT) time on
+    the watch's ET date. Returns {"state", "text", "callsign"} or None. Position and milestone
+    only: a tail never comes from here. Never raises."""
+    from common import flight_instance as fi
+    try:
+        if get_ooooi is None:
+            from common import db
+            get_ooooi = db.get_recent_flight_ooooi
+        start, end = fi.watch_day_start(entry), fi.watch_day_end(entry)
+        from common.fdps_predeparture import FALLBACK, candidate_identities
+        for cs, rel in candidate_identities(entry.get("identifier"), entry.get("origin"),
+                                            entry.get("destination")):
+            r = get_ooooi(cs)
+            if not r or not fi.tfms_status_departed(r.get("flight_status")):
+                continue
+            agree = (fi.airports_agree(entry.get("origin"), r.get("origin")),
+                     fi.airports_agree(entry.get("destination"), r.get("destination")))
+            if False in agree or (rel in FALLBACK and agree != (True, True)):
+                continue    # a regional partner's row counts only when both airports agree
+            for key, state, verb in (("airline_off_time", "tracked_off", "airborne"),
+                                     ("airline_out_time", "tracked_out", "out of the gate")):
+                t = fi.to_epoch(r.get(key))
+                if t is not None and start <= t < end and t <= now + 600:
+                    op = "" if cs == (entry.get("identifier") or "").upper() else f" as {cs}"
+                    return {"state": state, "callsign": cs,
+                            "text": f"{verb}{op} per TFMS ({_utc_et(t)})"}
+    except Exception as ex:  # noqa: BLE001
+        log.debug("pending_identity %s: TFMS tracking check: %s", entry.get("id"), ex)
+    return None
+
+
 def sweep(entries: list[dict], now: float | None = None) -> dict:
     """Pre-departure checks for pending-identity flight watches. Returns counts."""
     from common import db
     from shared.watchlist import watchlist_event_hit
     now = time.time() if now is None else float(now)
     out = {"pending": 0, "still_pending": 0, "expired": 0, "plan_filed": 0}
+    from common import swim_catchup
+    catching_up = swim_catchup.catching_up(now)
     for e in entries:
         if identity_state(e) != PENDING:
             continue
@@ -237,6 +274,11 @@ def sweep(entries: list[dict], now: float | None = None) -> dict:
         ident = e.get("identifier")
         try:
             if now >= _day_end(e, now):
+                if catching_up:
+                    # 2026-12-03 (operator): never expire a watch for "no plan filed" while FDPS
+                    # is catching up -- the plan may still be in the replay queue.
+                    out["expiry_held"] = out.get("expiry_held", 0) + 1
+                    continue
                 if not _has_occurrence_plan(e):
                     watchlist_event_hit(
                         e["id"],
@@ -267,6 +309,17 @@ def sweep(entries: list[dict], now: float | None = None) -> dict:
                     priority=3,
                 )
                 out["plan_filed"] = out.get("plan_filed", 0) + 1
+            tracked = swim_tracked(e, now)
+            if tracked:
+                watchlist_event_hit(
+                    e["id"],
+                    f"{ident} {_route(e)} {_date_label(occ)}: {tracked['text']}; tail still queued",
+                    {"watchlist_trigger": "identity_tracked_swim", "state": tracked["state"],
+                     "occurrence": occ, "callsign": tracked["callsign"], "source": "TFMS"},
+                    priority=3,
+                )
+                out["tracked"] = out.get("tracked", 0) + 1
+                continue        # departed: "still awaiting tail" would only repeat what this says
             sched = _sched_epoch(e)
             label = "scheduled departure"
             if sched is None and proposed is not None:

@@ -725,6 +725,30 @@ def extend_auto_remove_for_delay(entry: dict, actual_off_iso: str,
                   entry.get("id"), e)
 
 
+def _operated_as(entry: dict, detail: dict) -> str | None:
+    """The operating callsign of a flight watch when it is not the watched number itself, else
+    None: the callsign on the triggering message, else this leg's plan under every identity the
+    watch can fly under (common.fdps_predeparture.leg_plan). Never raises."""
+    from common.flight_instance import parse_flight_ident
+    ident = (entry.get("identifier") or "").upper().strip()
+    cs = str(detail.get("operating_callsign") or detail.get("callsign") or "").upper().strip()
+    if not cs:
+        try:
+            from common.fdps_predeparture import leg_plan
+            leg = leg_plan(entry, ident)
+            cs = (leg[0] if leg else "").upper()
+        except Exception:  # noqa: BLE001
+            cs = ""
+    if not cs or cs == ident:
+        return None
+    a, b = parse_flight_ident(ident), parse_flight_ident(cs)
+    if b is None:
+        return None          # only an airline callsign is shown, never a tail or private callsign
+    if a is not None and a == b:
+        return None          # the same flight spelled two ways (AA5150 / AAL5150)
+    return cs
+
+
 def watchlist_event_hit(entry_id: str, event_summary: str,
                         event_detail: dict,
                         priority: int = 3) -> None:
@@ -760,6 +784,12 @@ def watchlist_event_hit(entry_id: str, event_summary: str,
         return
     event_detail = {**event_detail, "push_policy": decision.as_dict()}
     priority = decision.priority if decision.fire else priority
+    # 2026-12-03 (operator): a "something is missing or late" push fired while FDPS is catching
+    # up after a lockdown says so and goes one priority lower (common.swim_catchup).
+    from common import swim_catchup
+    event_summary, priority, catchup = swim_catchup.tag_escalatory(event_type, event_summary, priority)
+    if catchup:
+        event_detail = {**event_detail, "swim_catchup": True}
 
     fired_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     ident = entry["identifier"]
@@ -774,8 +804,11 @@ def watchlist_event_hit(entry_id: str, event_summary: str,
         origin = entry.get("origin") or ""
         dest = entry.get("destination") or ""
         route = f"{origin}→{dest}" if origin or dest else ""
-        detail_body = f"{ident} {route}\n{event_summary}"
-        dispatch_body = f"Flight {ident}: {event_summary}"
+        # 2026-12-03 (operator): name the operating carrier when it differs (AAL5150 flown by JIA).
+        op = _operated_as(entry, event_detail)
+        shown = f"{ident} (operated as {op})" if op else ident
+        detail_body = f"{shown} {route}\n{event_summary}"
+        dispatch_body = f"Flight {shown}: {event_summary}"
         # 2026-08-22: append a click-through tracking URL when the caller
         # provided one (identity_resolved from resolve_flight_identity
         # above; any future alert type that has one) -- appended as its
@@ -825,7 +858,7 @@ def watchlist_event_hit(entry_id: str, event_summary: str,
     # failed with "Invalid ... character(s) in header value"). Collapse to
     # single-line BEFORE truncating, not after.
     title_summary = " ".join(event_summary.split())
-    title = title_prefix + ident + ": " + title_summary[:60]
+    title = title_prefix + (shown if etype == "flight" else ident) + ": " + title_summary[:60]
 
     if decision.fire:
         _fire_ntfy_dual(domain_topic, title, detail_body, dispatch_body, priority)

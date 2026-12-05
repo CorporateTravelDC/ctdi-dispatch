@@ -271,3 +271,11 @@ def test_render_refuses_without_the_secrets_file(tmp_path):
     r = _run(tmp_path, "render", "pat")
     assert r.returncode == 1 and "missing" in r.stderr
     assert not (tmp_path / "run/pat/config.json").exists()
+
+
+def test_fldigi_build_includes_pthread_header():
+    # 2026-12-05: flmsg 4.0.24 / flamp 2.2.14 use pthread_create in widgets/font_browser.cxx without #include
+    # <pthread.h>; GCC 14's libstdc++ no longer pulls it in, so the image build failed at flmsg. Keep the force-include.
+    cf = (REPO / "Containerfile.emcomm-fldigi").read_text()
+    assert "-include pthread.h" in cf
+    assert "CXXFLAGS=" in cf and "./configure" in cf

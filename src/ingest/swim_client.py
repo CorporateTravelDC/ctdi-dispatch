@@ -100,6 +100,29 @@ REPLAY_MAX_PAUSE_SECONDS = float(os.getenv("SWIM_REPLAY_MAX_PAUSE_SECONDS", "900
 REPLAY_LOAD_CHECK_SECONDS = 2.0
 REPLAY_PAUSE_STEP_SECONDS = 5.0
 
+# Authority feeds (operator 2026-12-03). The SWIM feeds in the watch authority chain -- FDPS
+# (plans, tails), TBFM (arrival times), TFMS (OOOI, schedule) and STDDS (TDES clearances, TDLS
+# datalink) -- are never load-paused during a backlog replay and never held by the
+# priority=weather tier, and the thermal guard keeps them running (live) through a LOCKDOWN.
+# On 12-03 the guard locked down eight times; each restore's replay paused at load1 >= 30 and a
+# queued watch's plan reached the database after its aircraft had departed (JIA5150 MHT-DCA:
+# airborne ~17:44Z, plan stored 17:58Z). What keeps their replay light instead is
+# STALE_TRACK_SECONDS: an FDPS position report (TH) older than that is not written unless the
+# flight is watched (only the newest position matters, and the 12-03 replays were ~93% TH).
+# Plans, amendments, cancellations and OOOI are always processed, whatever their age.
+AUTHORITY_FEEDS = frozenset(
+    f.strip() for f in os.getenv("SWIM_AUTHORITY_FEEDS", "fdps,tbfm,tfms,stdds").lower().split(",")
+    if f.strip())
+STALE_TRACK_SECONDS = float(os.getenv("SWIM_STALE_TRACK_SECONDS", "120"))
+
+# Age (s) of the message the current handler call is processing, from its sender timestamp;
+# None when the broker gave none. Per thread: each feed session runs its own receive thread.
+_MSG_AGE = threading.local()
+
+
+def current_message_age() -> float | None:
+    return getattr(_MSG_AGE, "s", None)
+
 
 def _read_load1(path: str = "/proc/loadavg") -> float | None:
     """Host load1 (the load average is not namespaced; containers see the host's)."""
@@ -365,7 +388,8 @@ def _stamp_down(feed_name: str, error: str) -> None:
 # separate REST fetchers in the poller container, not ingest, and aren't
 # part of ingest's contention footprint.
 _HIGH_PRIORITY_FEEDS: frozenset[str] = frozenset({"fdps", "tfms"})
-_LOW_PRIORITY_FEEDS: frozenset[str] = frozenset({"stdds", "tbfm", "itws", "fns", "tfdm"})
+# 2026-12-03 (operator): stdds and tbfm are authority feeds (AUTHORITY_FEEDS) and left this tier.
+_LOW_PRIORITY_FEEDS: frozenset[str] = frozenset({"itws", "fns", "tfdm"}) - AUTHORITY_FEEDS
 
 
 def _current_bandwidth_priority_label() -> str:
@@ -413,7 +437,9 @@ def _bandwidth_priority_says_pause(feed_name: str) -> bool:
     the single largest bandwidth consumer -- those two feeds are exactly
     what this platform exists to surface, so backpressure has to come out
     of the other four, not out of the ones the user is most likely to be
-    checking against.
+    checking against. 2026-12-03 (operator): the same now holds for every
+    authority feed (AUTHORITY_FEEDS: fdps, tbfm, tfms, stdds), so the weather
+    tier pauses itws, fns and tfdm only.
     """
     try:
         state = _db.get_bandwidth_priority()
@@ -653,7 +679,8 @@ class _NmsFeedSession:
         # existing heartbeat cadence below.
         last_priority_check = time.monotonic()
         PRIORITY_CHECK_INTERVAL = 5.0
-        replay_gate = _ReplayGate()
+        # 2026-12-03 (operator): an authority feed is never load-paused (max_load 0 = disabled).
+        replay_gate = _ReplayGate(max_load=0.0) if feed_name in AUTHORITY_FEEDS else _ReplayGate()
         replay_pause_logged = False
         try:
             while not stop_ev.is_set():
@@ -733,6 +760,7 @@ class _NmsFeedSession:
 
                             process_this = True
                             sender_ts_ms = None
+                            _MSG_AGE.s = None
                             try:
                                 sender_ts_ms = msg.get_sender_timestamp()
                             except Exception:
@@ -742,6 +770,7 @@ class _NmsFeedSession:
                                 now_ms = time.time() * 1000.0
                                 age_seconds = (now_ms - sender_ts_ms) / 1000.0
                                 replay_gate.observe(age_seconds)
+                                _MSG_AGE.s = age_seconds
 
                                 if backlog_start_ts_ms is None:
                                     # First message on this connection -- decide
@@ -913,6 +942,36 @@ def _census_wrap(feed: str, fn):
     return wrapper
 
 
+_stale_skip = {"n": 0, "since": time.monotonic()}
+
+
+def _note_stale_track_skipped() -> None:
+    _stale_skip["n"] += 1
+    now = time.monotonic()
+    if now - _stale_skip["since"] >= 300:
+        log.info("fdps: skipped %d stale position report(s) (older than %.0fs, flight not watched) "
+                 "in the last %.0fs", _stale_skip["n"], STALE_TRACK_SECONDS, now - _stale_skip["since"])
+        _stale_skip.update(n=0, since=now)
+
+
+def _fdps_watched(parsed: dict) -> bool:
+    """True when this FDPS record is about a flight on an active watch (the same cached lookup
+    and matcher as check_fdps_watchlist). An unreadable watchlist counts as watched: never drop
+    a record on an unknown."""
+    callsign = (parsed.get("callsign") or "").upper().strip()
+    if not callsign:
+        return False
+    try:
+        from shared.watchlist import get_active_entries
+        from common.flight_instance import match_watch_entry
+        entries = get_active_entries(entry_type="flight", cached=True)
+        return match_watch_entry(entries, callsign, origin=parsed.get("origin"),
+                                 destination=parsed.get("destination"),
+                                 diversion_without_sched=True) is not None
+    except Exception:  # noqa: BLE001
+        return True
+
+
 def _handle_fdps_message(payload: bytes, headers: dict | None = None) -> bool:
     # 2026-08-30 (SWIM audit): switched from parse_fdps_message() (first
     # message only) to the batch-aware parse_fdps_messages() -- real FIXM
@@ -928,6 +987,8 @@ def _handle_fdps_message(payload: bytes, headers: dict | None = None) -> bool:
     # headers (JMS destination, spec 11.0) are received for the ERAM host-status decoder (step 4); unused today.
     accepted = False
     n_parsed = 0
+    age = current_message_age()
+    stale = age is not None and age > STALE_TRACK_SECONDS
     for parsed in parse_fdps_messages(payload):
         n_parsed += 1
         source = parsed.get("source", "")
@@ -935,6 +996,11 @@ def _handle_fdps_message(payload: bytes, headers: dict | None = None) -> bool:
         _census.record("fdps", source, mode != "unwritten")
         if source in FDPS_SAMPLE_SOURCES:
             _census.sample("fdps", source, payload)   # mapping not yet confirmed on real traffic
+        if age is not None:
+            parsed["_msg_age_s"] = age
+        if stale and source == "TH" and not _fdps_watched(parsed):
+            _note_stale_track_skipped()     # 2026-12-03: an old position of an unwatched flight
+            continue
         if mode == "full":
             if write_flight_event(parsed):
                 accepted = True

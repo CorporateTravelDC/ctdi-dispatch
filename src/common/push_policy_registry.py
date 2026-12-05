@@ -129,6 +129,9 @@ KINDS: dict[tuple[str, str], Rule] = {
     # queued. One push per watch and occurrence, carrying the proposed departure.
     ("aviation", "identity_plan_filed"): _S(identity=("state", "occurrence")),
     ("aviation", "identity_expired_no_plan"): _S(identity=("state", "occurrence")),
+    # 2026-12-03 (operator): a second SWIM feed for every watched aircraft -- TFMS says this queued
+    # leg has departed while its tail is still queued. Awareness, once per watch and occurrence.
+    ("aviation", "identity_tracked_swim"): _S(identity=("state", "occurrence")),
     ("aviation", "identity_mismatch"): _SG(),
     ("aviation", "identity_mismatch_reg"): _SG(),
     ("aviation", "atc_callsign_relink"): _SG(),
