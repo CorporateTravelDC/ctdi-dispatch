@@ -69,7 +69,9 @@
 # the healthy p90: it still holds a bring-up during a genuine storm (the
 # 2026-09-06 restart storm peaked at 40) and lets it proceed at baseline.
 # dispatch.env overrides as before.
-SERIAL_BRINGUP_LOAD_MAX=${SERIAL_BRINGUP_LOAD_MAX:-18}
+# 2026-12-06 (load budget): the box now idles at 25-29 with the local model resident, so a fixed 18 made every unit
+# wait out its 300 s cap. Default: max(18, 24 h median + 4), never above 34 (scripts/load-baseline.py).
+SERIAL_BRINGUP_LOAD_MAX=${SERIAL_BRINGUP_LOAD_MAX:-$(python3 "$(dirname "${BASH_SOURCE[0]}")/../load-baseline.py" gate 18 4 34 2>/dev/null || echo 18)}
 SERIAL_BRINGUP_MIN_WINDOW_S=${SERIAL_BRINGUP_MIN_WINDOW_S:-60}
 SERIAL_BRINGUP_MAX_WAIT_S=${SERIAL_BRINGUP_MAX_WAIT_S:-300}
 SERIAL_BRINGUP_SAMPLE_S=${SERIAL_BRINGUP_SAMPLE_S:-10}

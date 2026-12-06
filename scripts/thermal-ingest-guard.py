@@ -293,6 +293,24 @@ def _parse_env_file(path):
     return out
 
 
+LOAD_BASELINE_STATE = os.environ.get("LOAD_BASELINE_STATE", "/var/lib/corporatetraveldc/load-baseline.json")
+
+
+def _baseline_resume(fraction_bar, load_lockdown, hysteresis, now=None):
+    """The resume bar from the measured baseline (scripts/load-baseline.py): max(fraction bar, median_24h + 3),
+    capped at lockdown - hysteresis - 1. Missing, stale (> 2 h) or thin (< 12 samples) baseline -> the fraction bar."""
+    try:
+        with open(LOAD_BASELINE_STATE) as f:
+            st = json.load(f)
+        med = st.get("median_24h")
+        age = (now if now is not None else time.time()) - float(st.get("updated_at", 0))
+        if med is None or age > 7200 or int(st.get("count", 0)) < 12:
+            return fraction_bar
+        return min(load_lockdown - hysteresis - 1.0, max(fraction_bar, float(med) + 3.0))
+    except (OSError, ValueError, TypeError):
+        return fraction_bar
+
+
 def _cfg():
     env = {}
     env.update(_parse_env_file(DISPATCH_ENV))
@@ -666,7 +684,12 @@ def main():
     # 15 sat below the median of healthy operation (see the threshold
     # rationale in the module docstring), so a trip could not self-clear.
     resume_fraction = _float(cfg.get("THERMAL_GUARD_RESUME_FRACTION"), 0.5)
-    resume_load = _float(cfg.get("THERMAL_GUARD_RESUME_LOAD"), load_lockdown * resume_fraction)
+    # 2026-12-06 (load budget): the fraction alone (0.5 x 40 = 20) sat below this box's normal load (25-29 with the
+    # local model resident), so a lockdown's shed units waited for a quiet that never came. The default is now
+    # max(fraction bar, 24 h median + 3), never closer than hysteresis + 1 below the lockdown line.
+    resume_load_hysteresis_cfg = _float(cfg.get("THERMAL_GUARD_RESUME_LOAD_HYSTERESIS"), 3.0)
+    resume_load = _float(cfg.get("THERMAL_GUARD_RESUME_LOAD"),
+                         _baseline_resume(load_lockdown * resume_fraction, load_lockdown, resume_load_hysteresis_cfg))
     resume_dwell = _float(cfg.get("THERMAL_GUARD_RESUME_DWELL_S"), 300)
     # 2026-10-13: the only resume holds (see the module docstring's CURRENT DESIGN).
     hold_load = _float(cfg.get("THERMAL_GUARD_HOLD_LOAD"), 30.0)

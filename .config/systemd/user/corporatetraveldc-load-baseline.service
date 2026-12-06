@@ -1,0 +1,8 @@
+[Unit]
+Description=Sample load1 into the 24 h load baseline that the relay, bring-up and guard-resume gates follow (2026-12-06)
+
+[Service]
+Type=oneshot
+Nice=10
+CPUWeight=10
+ExecStart=/usr/bin/python3 /opt/corporatetraveldc/private/ctdi-dispatch-internal/scripts/load-baseline.py sample

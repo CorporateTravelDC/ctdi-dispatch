@@ -86,7 +86,9 @@ Slice=production.slice
 # pool does. Not a flag the code can raise. High CPUWeight keeps the two
 # cores it is allowed responsive under contention (a human or an alert
 # is usually waiting) -- weight never exceeds quota.
-CPUQuota=200%
+# 2026-12-06 (load budget): 200% -> 150%. Measured 1.54 cores in steady use (12-06), so replies are not slowed;
+# only bursts are clipped, leaving the other 2.5 cores to ingest, the panel and the databases.
+CPUQuota=150%
 CPUWeight=9000
 
 # Memory: 2.38 GB weights (mmap, up from phi3-mini's 2.18 GB) + ~2.4 GB

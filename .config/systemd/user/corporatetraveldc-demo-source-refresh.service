@@ -34,6 +34,9 @@ OnFailure=corporatetraveldc-unit-failure-notify@%n.service
 Type=oneshot
 Nice=19
 IOSchedulingClass=idle
+# 2026-12-06 (load budget): batch work yields to everything live. Nice only ranks threads inside one cgroup;
+# CPUWeight ranks this cgroup against the others (the default is 100).
+CPUWeight=10
 # Bounded: a stuck run must not hold both credentials all day (the load wait
 # is at most 1 h; a normal nightly refresh is minutes).
 TimeoutStartSec=4h

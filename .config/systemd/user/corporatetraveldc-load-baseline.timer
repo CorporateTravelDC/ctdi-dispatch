@@ -1,0 +1,11 @@
+[Unit]
+Description=Every 5 min -- sample load1 for the 24 h load baseline (scripts/load-baseline.py)
+# no Requires=/Wants= on the service (docs/BOOT_STORM_TIMER_REQUIRES.md)
+
+[Timer]
+OnCalendar=*:00/5
+RandomizedDelaySec=30s
+Persistent=false
+
+[Install]
+WantedBy=timers.target

@@ -53,7 +53,13 @@ AutoUpdate=local
 Volume=/var/lib/corporatetraveldc:/var/lib/corporatetraveldc:z
 Volume=corporatetraveldc-pgsql-sock:/var/run/postgresql
 
+# 2026-12-06 (load budget): give the panel 20 s to exit cleanly when the guard sheds it.
+StopTimeout=20
+
 [Service]
+# 2026-12-06: a stop that still ends in SIGKILL (137) or SIGTERM (143) is a stop, not a crash: the 05:34Z lockdown
+# left the runner 'failed', drift read it as a crash loop and held the next relay.
+SuccessExitStatus=137 143
 # 2026-08-06: dedicated slice, separate from app.slice (where the
 # interactive desktop session -- Brave/Claude Desktop -- lives). Lets
 # app.slice carry its own memory ceiling without also capping

@@ -162,8 +162,27 @@ if ! "${REPO_DIR}/scripts/verify-manifest.sh" >/dev/null 2>&1; then
     _tree_unsigned=1
 fi
 
+# 2026-12-06 (load budget): the thermal guard's LOCKDOWN sheds the runner and ingest-core/itws/notam on purpose; a shed
+# stop that ended in SIGKILL left the runner "failed" and this check held the next relay as a crash loop. A unit is
+# skipped ONLY if it is one the guard sheds AND the guard is in lockdown now or restored within the last 30 min
+# (its own state file says so); outside that window every failure is reported as before.
+_GUARD_STATE="${THERMAL_GUARD_STATE_FILE:-/var/lib/corporatetraveldc/thermal_ingest_guard_state.json}"
+_SHED_UNITS="corporatetraveldc-runner corporatetraveldc-ingest-core corporatetraveldc-ingest-itws corporatetraveldc-ingest-notam"
+_shed_window=0
+if [[ -r "${_GUARD_STATE}" ]] && python3 - "${_GUARD_STATE}" <<'PYEOF' >/dev/null 2>&1
+import json, sys, time
+st = json.load(open(sys.argv[1]))
+tier = int(st.get("tier") or 0)
+restored = float(st.get("restored_at") or 0)
+sys.exit(0 if tier >= 2 or time.time() - restored <= 1800 else 1)
+PYEOF
+then
+    _shed_window=1
+fi
+
 if [[ -n "${FAILED}" ]]; then
     _integrity_skipped=0
+    _shed_skipped=0
     while IFS= read -r u; do
         [[ -z "${u}" ]] && continue
         if [[ ${_tree_unsigned} -eq 1 ]] \
@@ -172,8 +191,15 @@ if [[ -n "${FAILED}" ]]; then
             _integrity_skipped=$((_integrity_skipped + 1))
             continue
         fi
+        if [[ ${_shed_window} -eq 1 && " ${_SHED_UNITS} " == *" ${u} "* ]]; then
+            _shed_skipped=$((_shed_skipped + 1))
+            continue
+        fi
         grep -qF "${u}" "${DOC}" || drift "unit ${u} is failed/crash-looping and is absent from ${DOC}'s Known bad section"
     done <<< "${FAILED}"
+    if [[ ${_shed_skipped} -gt 0 ]]; then
+        warn "${_shed_skipped} unit(s) shed by the thermal guard's lockdown (in lockdown or restored < 30 min ago) -- not counted as drift"
+    fi
     if [[ ${_integrity_skipped} -gt 0 ]]; then
         warn "${_integrity_skipped} unit(s) failed only on the signed-manifest gate against an unsigned tree -- not counted as drift; they clear once scripts/sign-manifest.sh runs"
     fi

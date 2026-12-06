@@ -7,13 +7,16 @@
 # (load1 >= 40, whole stack shed) twice. Relays now wait instead: every heavy
 # step is preceded by this script (relay-lint enforces it).
 #
-#   RELAY_MAX_LOAD          wait while load1 >= this (default 24; lockdown is 40)
+#   RELAY_MAX_LOAD          wait while load1 >= this (default: max(24, baseline + 6), capped at 34; lockdown is 40)
 #   RELAY_LOAD_POLL_S       seconds between checks (default 15)
 #   RELAY_LOAD_WAIT_MAX_S   give up after this long, exit 1 (default 3600); a
 #                           rerun of the relay picks up where it stopped
 #   LOADAVG_FILE            test hook (default /proc/loadavg)
 set -uo pipefail
-MAX="${RELAY_MAX_LOAD:-24}"
+# 2026-12-06 (load budget): the default follows the measured baseline: max(24, 24 h median + 6), never above 34
+# (lockdown is 40). RELAY_MAX_LOAD still overrides. scripts/load-baseline.py.
+MAX="${RELAY_MAX_LOAD:-$(python3 "$(dirname "${BASH_SOURCE[0]}")/load-baseline.py" gate 24 6 34 2>/dev/null || echo 24)}"
+[[ "$MAX" =~ ^[0-9]+(\.[0-9]+)?$ ]] || MAX=24
 POLL="${RELAY_LOAD_POLL_S:-15}"
 LIMIT="${RELAY_LOAD_WAIT_MAX_S:-3600}"
 SRC="${LOADAVG_FILE:-/proc/loadavg}"
