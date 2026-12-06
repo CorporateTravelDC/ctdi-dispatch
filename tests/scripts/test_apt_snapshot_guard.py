@@ -143,8 +143,10 @@ def test_generated_relay_passes_relay_lint(tmp_path):
     relay = next(drop.glob("aptsnap-*/aptsnap.relay"))
     # the drop path of a test run sits under pytest's tmp dir, whose name relay-lint would read as a
     # pytest step; lint the relay with the drop path it has in production
-    text = "\n".join("PATCH=/srv/ctdc-handoff/aptsnap-x-from-corporatetraveldc/aptsnap-x.patch"
-                     if ln.startswith("PATCH=") else ln for ln in relay.read_text().splitlines()) + "\n"
+    prod = {"PATCH=": "PATCH=/srv/ctdc-handoff/aptsnap-x-from-corporatetraveldc/aptsnap-x.patch",
+            "THIS=": "THIS=/srv/ctdc-handoff/aptsnap-x-from-corporatetraveldc/aptsnap.relay"}
+    text = "\n".join(next((v for k, v in prod.items() if ln.startswith(k)), ln)
+                     for ln in relay.read_text().splitlines()) + "\n"
     linted = tmp_path / "aptsnap.relay"
     linted.write_text(text)
     lint = subprocess.run([sys.executable, str(ROOT / "scripts/relay-lint.py"), str(linted)],
@@ -230,10 +232,147 @@ def test_serialized_rollout_calls_the_guard_before_building():
 def test_units_and_template_shape():
     timer = (ROOT / ".config/systemd/user/corporatetraveldc-apt-snapshot-guard.timer").read_text()
     svc = (ROOT / ".config/systemd/user/corporatetraveldc-apt-snapshot-guard.service").read_text()
-    assert "Persistent=true" in timer and "RandomizedDelaySec=" in timer and "00/6" in timer
+    assert "Persistent=true" in timer and "RandomizedDelaySec=" in timer and "OnCalendar=*-*-* *:17:00" in timer
     assert "Requires=" not in timer.split("[Timer]")[0].replace("Requires=/Wants=", "")
     assert "apt-snapshot-guard.py" in svc and "Type=oneshot" in svc
     t = TEMPLATE.read_text()
-    for token in ("@@OLD@@", "@@NEW@@", "@@PATCH@@", "@@SHA@@", "@@BASE@@", "@@COUNT@@"):
+    for token in ("@@OLD@@", "@@NEW@@", "@@PATCH@@", "@@SHA@@", "@@BASE@@", "@@COUNT@@", "@@RELAY@@"):
         assert token in t
     assert "RELAY_DONE=1" in t and "set -euo pipefail" in t
+    # the handover to a fresher prepared pin comes before sudo and before anything is applied
+    i = t.index("--freshest")
+    assert i < t.index("git apply")
+    # sudo is warmed beforehand like the ssh/gpg caches (operator 2026-12-06): checked first, never prompted for
+    assert "sudo -v </dev/tty" not in t
+    assert t.index("sudo -n true") < i
+
+
+# --- 2026-12-06: hourly refresh, --pending/--freshest, quiet hours, timer watchdog -------------------
+def _cand(now):
+    return datetime.fromtimestamp(now, timezone.utc).replace(minute=0, second=0).strftime("%Y%m%dT%H%M%SZ")
+
+
+def _state(st):
+    return json.loads((st / "state.json").read_text())
+
+
+def test_hourly_refresh_replaces_only_for_a_real_gain(tmp_path):
+    fx = tmp_path / "fx"
+    _fixture(fx, PIN, SEC_EXPIRY, UPD_EXPIRY)
+    first = NOW + 6 * 86400                                      # valid 6 d from NOW
+    _fixture(fx, _cand(NOW), first, first + 3600)
+    repo = _repo(tmp_path)
+    r, st, drop = _run(tmp_path, repo=repo)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert _state(st)["prepared"][PIN]["candidate"] == _cand(NOW)
+    # an hour later Debian has re-signed, but only 1 h later: kept
+    _fixture(fx, _cand(NOW + 3600), first + 3600, first + 7200)
+    r2, st, _ = _run(tmp_path, repo=repo, now=NOW + 3600)
+    assert "gain 1.0 h" in r2.stdout or "would gain 1.0 h" in r2.stdout
+    assert _state(st)["prepared"][PIN]["candidate"] == _cand(NOW)
+    # two hours later a snapshot valid 13 h longer: replaced, the old drop stays on disk
+    _fixture(fx, _cand(NOW + 7200), first + 13 * 3600, first + 14 * 3600)
+    r3, st, _ = _run(tmp_path, repo=repo, now=NOW + 7200)
+    p = _state(st)["prepared"][PIN]
+    assert p["candidate"] == _cand(NOW + 7200) and p["replaces"] == _cand(NOW), r3.stdout
+    assert "replacing" in r3.stdout and "+13.0 h" in r3.stdout
+    assert (drop / f"aptsnap-{_cand(NOW)}-from-corporatetraveldc" / "aptsnap.relay").is_file()
+    relay = (drop / f"aptsnap-{_cand(NOW + 7200)}-from-corporatetraveldc" / "aptsnap.relay").read_text()
+    assert f"THIS={drop}/aptsnap-{_cand(NOW + 7200)}-from-corporatetraveldc/aptsnap.relay" in relay
+
+
+def test_prepared_patch_that_no_longer_applies_is_reprepared(tmp_path):
+    fx = tmp_path / "fx"
+    _fixture(fx, PIN, SEC_EXPIRY, UPD_EXPIRY)
+    _fixture(fx, _cand(NOW), NOW + 7 * 86400, NOW + 7 * 86400)
+    repo = _repo(tmp_path)
+    _run(tmp_path, repo=repo)
+    # a later commit edits the line next to the pin, so the prepared hunk no longer applies
+    cf = repo / "Containerfile.ingest"
+    cf.write_text(cf.read_text().replace("RUN true", "RUN false"))
+    env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t.invalid",
+               GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t.invalid")
+    subprocess.run(["git", "-c", "commit.gpgsign=false", "commit", "-qam", "edit", "--no-verify"],
+                   cwd=repo, check=True, env=env, capture_output=True)
+    _fixture(fx, _cand(NOW + 3600), NOW + 7 * 86400, NOW + 7 * 86400)   # no gain at all
+    r, st, _ = _run(tmp_path, repo=repo, now=NOW + 3600)
+    assert "no longer applies" in r.stdout
+    p = _state(st)["prepared"][PIN]
+    assert p["candidate"] == _cand(NOW + 3600)
+    patch = Path(p["relay"]).parent / f"aptsnap-{p['candidate']}.patch"
+    assert "RUN false" in patch.read_text()
+
+
+def test_pending_is_quiet_until_24h_then_prints_only_the_relay(tmp_path):
+    fx = tmp_path / "fx"
+    _fixture(fx, PIN, SEC_EXPIRY, UPD_EXPIRY)
+    repo = _repo(tmp_path)
+    early = SEC_EXPIRY - 30 * 3600
+    _fixture(fx, _cand(early), early + 7 * 86400, early + 7 * 86400)
+    r, _, _ = _run(tmp_path, "--pending", repo=repo, now=early)
+    assert r.returncode == 1 and r.stdout == "" and "not due" in r.stderr
+    late = SEC_EXPIRY - 20 * 3600
+    _fixture(fx, _cand(late), late + 7 * 86400, late + 7 * 86400)
+    r2, st, _ = _run(tmp_path, "--pending", repo=repo, now=late)
+    assert r2.returncode == 0, r2.stderr
+    assert r2.stdout.strip() == _state(st)["prepared"][PIN]["relay"]
+    assert r2.stdout.strip().endswith("aptsnap.relay") and len(r2.stdout.splitlines()) == 1
+
+
+def test_pending_due_but_nothing_preparable_exits_3(tmp_path):
+    _fixture(tmp_path / "fx", PIN, SEC_EXPIRY, UPD_EXPIRY)
+    r, _, _ = _run(tmp_path, "--pending", now=SEC_EXPIRY - 20 * 3600)
+    assert r.returncode == 3 and r.stdout == "" and "not fetchable" in r.stderr
+
+
+def test_freshest_ignores_the_window(tmp_path):
+    fx = tmp_path / "fx"
+    _fixture(fx, PIN, SEC_EXPIRY, UPD_EXPIRY)
+    early = SEC_EXPIRY - 40 * 3600
+    _fixture(fx, _cand(early), early + 7 * 86400, early + 7 * 86400)
+    r, _, _ = _run(tmp_path, "--freshest", now=early)
+    assert r.returncode == 0 and r.stdout.strip().endswith("aptsnap.relay"), r.stderr
+
+
+def test_prefetch_starts_at_48h_and_alerts_failures_only_once_due(tmp_path):
+    fx = tmp_path / "fx"
+    _fixture(fx, PIN, SEC_EXPIRY, UPD_EXPIRY)
+    repo = _repo(tmp_path)
+    at40 = SEC_EXPIRY - 40 * 3600
+    r, _, drop = _run(tmp_path, repo=repo, now=at40)              # no candidate published: logged only
+    assert r.returncode == 0 and "not fetchable" in r.stdout
+    assert [x["title"] for x in _alerts(tmp_path)] == ["Debian snapshot pin expires within 48 h"]
+    at39 = at40 + 3600
+    _fixture(fx, _cand(at39), at39 + 7 * 86400, at39 + 7 * 86400)
+    r2, _, drop = _run(tmp_path, repo=repo, now=at39)
+    assert r2.returncode == 0 and any(drop.glob("aptsnap-*/aptsnap.relay"))
+    assert len(_alerts(tmp_path)) == 1                            # the 48 h alert is not repeated
+
+
+def test_quiet_hours_skip_the_network_outside_the_window(tmp_path):
+    fx = tmp_path / "fx"
+    _fixture(fx, PIN, SEC_EXPIRY, UPD_EXPIRY)
+    repo = _repo(tmp_path)
+    t0 = SEC_EXPIRY - 5 * 86400
+    _run(tmp_path, repo=repo, now=t0)
+    empty = tmp_path / "nofx"
+    empty.mkdir()
+    r, st, _ = _run(tmp_path, repo=repo, fixtures=empty, now=t0 + 3 * 3600)   # would fail if it fetched
+    s = _state(st)
+    assert r.returncode == 0 and s["verified"] is True and "fetch_error" not in s
+    assert s["last_run_epoch"] == t0 + 3 * 3600 and s["checked_epoch"] == t0
+    r2, st, _ = _run(tmp_path, repo=repo, fixtures=empty, now=t0 + 7 * 3600)  # 7 h: checks again
+    assert _state(st)["verified"] is False
+
+
+def test_check_rollout_flags_a_stopped_timer_and_a_due_repin(tmp_path):
+    fx = tmp_path / "fx"
+    _fixture(fx, PIN, SEC_EXPIRY, UPD_EXPIRY)
+    _fixture(fx, _cand(NOW), NOW + 7 * 86400, NOW + 7 * 86400)
+    repo = _repo(tmp_path)
+    _run(tmp_path, repo=repo)                                      # timer run at NOW (22 h left)
+    r, _, _ = _run(tmp_path, "--check-rollout", repo=repo, now=NOW + 3600)
+    assert r.returncode == 0 and "repin due" in r.stdout and "aptsnap.relay" in r.stdout
+    assert "has not run since" not in r.stdout
+    r2, _, _ = _run(tmp_path, "--check-rollout", repo=repo, now=NOW + 13 * 3600)
+    assert r2.returncode == 0 and "has not run since" in r2.stdout

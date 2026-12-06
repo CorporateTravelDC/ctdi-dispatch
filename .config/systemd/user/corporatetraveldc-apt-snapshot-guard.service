@@ -1,5 +1,5 @@
 [Unit]
-Description=Debian snapshot pin expiry guard: alert at 48 h, prepare the next pin + relay at 24 h (2026-11-18)
+Description=Debian snapshot pin expiry guard: prepare + refresh the next pin from 48 h, repin due at 24 h (2026-11-18, 2026-12-06)
 
 [Service]
 Type=oneshot

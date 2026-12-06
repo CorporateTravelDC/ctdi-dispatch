@@ -14,10 +14,31 @@ PATCH_SHA=@@SHA@@
 BASE=@@BASE@@
 NEW=@@NEW@@
 COUNT=@@COUNT@@
+THIS=@@RELAY@@
 cd "$REPO"
 
-echo "== sudo: authenticate once; kept fresh until the relay ends"
-sudo -v </dev/tty
+# 2026-12-06 (operator): sudo is warmed beforehand like the ssh and gpg caches; a relay never prompts for it (an
+# unattended chain stalled at a prompt and timed out). Cold sudo stops here, before anything runs.
+if ! sudo -n true </dev/null 2>/dev/null; then
+  echo "!! sudo is not warm. Warm it (as you warm the ssh and gpg caches), then rerun: bash ${THIS}"
+  echo "   nothing was run"
+  exit 1
+fi
+
+# 2026-12-06: the guard keeps the prepared pin fresh (hourly); if a fresher one was prepared after this
+# relay was written, hand over to it before anything is applied (that relay checks again and runs as is).
+echo "== 0. Freshest prepared pin"
+if [[ -z "$(git status --porcelain)" ]] && grep -qE "^ARG APT_SNAPSHOT=@@OLD@@$" Containerfile.ingest; then
+  FRESH="$(python3 scripts/build/apt-snapshot-guard.py --freshest </dev/null || true)"
+  if [[ -n "$FRESH" && "$FRESH" != "$THIS" ]]; then
+    echo "   a fresher pin is prepared; handing over to: bash $FRESH"
+    bash "$FRESH"
+    exit 0
+  fi
+  echo "   this relay's pin ${NEW} is the freshest prepared"
+fi
+
+echo "== sudo: warm (checked above); kept fresh until the relay ends"
 ( while kill -0 "$$" 2>/dev/null; do
     sleep 60
     sudo -n -v </dev/null 2>/dev/null || printf '\a\n!!! RELAY NEEDS SUDO: run `sudo -v` in another window !!!\n\a' >&2

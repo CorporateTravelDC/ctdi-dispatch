@@ -1,11 +1,14 @@
 [Unit]
-Description=Every 6 h -- check the Debian snapshot pin's Valid-Until; prepare the next pin before it lapses
+Description=Hourly -- check the Debian snapshot pin's Valid-Until; prepare and keep fresh the next pin before it lapses
 # no Requires=/Wants= on the service (docs/BOOT_STORM_TIMER_REQUIRES.md)
 
 [Timer]
-OnCalendar=*-*-* 00/6:17:00
-RandomizedDelaySec=20min
-# Persistent=true: a missed 6-hourly check after downtime is worth one catch-up run; the check is a
+# 2026-12-06: hourly (was 00/6). Outside the 48 h window the guard reuses a verified check of the same pin for
+# 6 h without any network request, so the fetch load is unchanged; inside it, it re-checks for a fresher
+# snapshot every hour (Debian re-signs trixie-updates/-security every few hours, each valid exactly 7 days).
+OnCalendar=*-*-* *:17:00
+RandomizedDelaySec=10min
+# Persistent=true: a missed hourly check after downtime is worth one catch-up run; the check is a
 # few small HTTPS requests, so it adds no meaningful boot load.
 Persistent=true
 
