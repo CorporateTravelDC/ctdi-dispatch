@@ -984,7 +984,13 @@ def _handle_fdps_message(payload: bytes, headers: dict | None = None) -> bool:
         write_flight_event_if_newer, fdps_handling,
         check_marine_one, check_fdps_watchlist,
     )
-    # headers (JMS destination, spec 11.0) are received for the ERAM host-status decoder (step 4); unused today.
+    # 2026-12-05 (NAS tripwire Phase 1 part B, spec v4 11.3): ERAM host status (topic ERGMP) has no <flight>, so
+    # parse_fdps_messages() found nothing and the census counted it as noparse. Decode it first, by the JMS
+    # destination (spec 11.0, DEST_HEADER) or the document root, and store its transitions (common.nas_status).
+    from ingest.parsers import eram_status_parser as _eram
+    dest = (headers or {}).get(DEST_HEADER)
+    if _eram.is_ergmp(dest, payload) and _eram.handle(payload, dest):
+        return True
     accepted = False
     n_parsed = 0
     age = current_message_age()
