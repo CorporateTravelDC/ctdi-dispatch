@@ -112,7 +112,9 @@ KINDS: dict[tuple[str, str], Rule] = {
     ("aviation", "acars_*"): _SG(),
     # ── aviation: cancellations, diversions, tails ───────────────────────────
     ("aviation", "fdps_cancelled"): _M(),
-    ("aviation", "tfms_flight_plan_cancellation"): _M(),
+    # 2026-12-06 (operator): a TFMS cancel for a leg FDPS shows flying is held to p3 (held_flying); a
+    # later cancel without that evidence is a new identity and still pages p4.
+    ("aviation", "tfms_flight_plan_cancellation"): _M(identity=("held_flying",), downgrade_if=("held_flying",)),
     ("aviation", "diversion"): _M(identity=("destination", "new_destination", "alternate")),
     ("aviation", "fdps_destination_change"): _M(identity=("destination", "new_destination")),
     ("aviation", "*_tail_change"): _M(identity=("new_hex",)),
@@ -223,6 +225,9 @@ KINDS: dict[tuple[str, str], Rule] = {
     ("platform_ops", "gateway_relink_due"): _S(first=4, identity=("slug", "key")),
     ("platform_ops", "gateway_hold_missing"): _S(first=2, identity=("slug", "key")),
     ("platform_ops", "gateway_link_quiet"): _S(first=3, identity=("slug", "key")),
+    # 2026-12-06 (operator): a SWIM message carrying a watch's own identity rejected on airports, or
+    # FDPS/TFMS/TBFM disagreeing on the destination (common.flight_mismatch). Once per watch and occurrence.
+    ("platform_ops", "flight_match_mismatch"): _S(first=3, identity=("state", "occurrence")),
 }
 
 

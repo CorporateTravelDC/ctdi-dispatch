@@ -165,25 +165,77 @@ def resolve_for_watch(entry: dict) -> WatchEta | None:
     return None
 
 
+# 2026-12-06 (operator): a TBFM time counts only for the watch's own destination. tbfm_sequences
+# stores no airport, so a stored row is tied to its destination through the same callsign's
+# current FDPS plan; a parsed sequence carries its own `apt`. Unknown is never agreement.
+FDPS_DEST_MAX_AGE_S = 3 * 3600
+
+
+def fdps_destination(callsign: str | None, now: float | None = None) -> str | None:
+    """The destination of this callsign's current FDPS plan (rows updated in the last 3 h), or
+    None when there is none or the fresh rows disagree. A failed read is None."""
+    from common import db
+    from common.flight_instance import norm_airport
+    m = _ICAO_CALLSIGN_RE.match((callsign or "").strip().upper())
+    if not m:
+        return None
+    now = time.time() if now is None else now
+    try:
+        with db.conn() as c:
+            rows = c.execute(
+                "SELECT destination FROM flight_events WHERE airline = ? AND flight_num = ? "
+                "AND updated_at > ? AND destination IS NOT NULL ORDER BY updated_at DESC LIMIT 5",
+                (m.group(1), m.group(2), now - FDPS_DEST_MAX_AGE_S)).fetchall()
+    except Exception as e:  # noqa: BLE001
+        log.debug("watch_eta: fdps destination read failed for %s: %s", callsign, e)
+        return None
+    dests = {norm_airport(dict(r).get("destination")) for r in rows} - {None}
+    # TBFM here meters DC-area arrivals only: among a reused number's fresh legs, the covered one
+    covered = {d for d in dests if tbfm_covers(d)}
+    pick = covered or dests
+    return next(iter(pick)) if len(pick) == 1 else None
+
+
+def tbfm_destination_ok(destination: str | None, seq: dict, plan_destination: str | None) -> bool:
+    """True only when this TBFM sequence is positively for `destination`: its own `apt` when it
+    carries one, else the callsign's FDPS plan destination."""
+    from common.flight_instance import airports_agree
+    apt = seq.get("apt")
+    return airports_agree(destination, apt if apt else plan_destination) is True
+
+
 def resolve(callsign: str, destination: str | None, *, now: float | None = None,
             tbfm_seqs: list[dict] | None = None, tfms_row: dict | None = None,
-            fdps_row: dict | None = None, fix_resolver=None, lookup: bool = True) -> WatchEta | None:
+            fdps_row: dict | None = None, fix_resolver=None, lookup: bool = True,
+            plan_destination: str | None = None) -> WatchEta | None:
     """The watch ETA for one flight leg, or None when no SWIM source has one.
     Pass rows to resolve from given data; with lookup=True missing ones are read
-    from the database. A failed read falls through to the next tier."""
+    from the database. A failed read falls through to the next tier.
+    plan_destination: the callsign's FDPS plan destination (read when lookup=True and not
+    given); TBFM rows apply only where it, or the row's own apt, agrees with the destination."""
     from common import db
     now = time.time() if now is None else now
     cs = (callsign or "").strip().upper()
     if not cs:
         return None
 
-    if tbfm_covers(destination):
+    if plan_destination is None and lookup and (not destination or tbfm_covers(destination)):
+        plan_destination = fdps_destination(cs, now)
+    # 2026-12-06 (operator): a watch with no destination takes its FDPS plan's for the TBFM tier
+    tbfm_dest = destination or plan_destination
+    if tbfm_covers(tbfm_dest):
         seqs = tbfm_seqs
         if seqs is None and lookup:
             try:
                 seqs = db.get_tbfm_sequences_for_flight(cs)
             except Exception as e:
                 log.debug("watch_eta: tbfm read failed for %s: %s", cs, e)
+        if seqs:
+            kept = [s for s in seqs if tbfm_destination_ok(tbfm_dest, s, plan_destination)]
+            if len(kept) != len(seqs):
+                log.debug("watch_eta: %d of %d TBFM rows for %s not positively for %s -- skipped",
+                          len(seqs) - len(kept), len(seqs), cs, tbfm_dest)
+            seqs = kept
         if seqs:
             res = fix_resolver
             if res is None and lookup:
@@ -192,7 +244,7 @@ def resolve(callsign: str, destination: str | None, *, now: float | None = None,
                 def res(name):
                     f = cifp_lookup.resolve_fix(name)
                     return (f["lat"], f["lon"]) if f else None
-            got = _from_tbfm(seqs, destination, res)
+            got = _from_tbfm(seqs, tbfm_dest, res)
             if got:
                 return got
 

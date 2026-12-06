@@ -424,3 +424,75 @@ def test_a_diversion_is_still_this_leg(fdb):
     # without a route, an arrival elsewhere is still not this leg
     assert fi.match_watch_surface_event([w], "ZZZ100", airport="KMKE", event="on",
                                         event_time="2026-10-14T13:30:00Z") is None
+
+
+# ── 2026-12-06 (operator): shadow match score ─────────────────────────────────
+# Identifiers from docs/SYNTHETIC_FIXTURES.md: UAL9999, QQQ123, hex 000001/000002, tail N000TS,
+# the AAA01234-... GUFI family.
+
+_SW = {"id": "wl-flight-ual9999-20261206", "identifier": "UAL9999", "origin": "KORD",
+       "destination": "KIAD", "scheduled_departure": "2026-12-06T15:00:00Z", "hex_id": "000001",
+       "registration": "N000TS", "gufi": "AAA01234-5678-9abc-def0-000000000001"}
+_SC = {"callsign": "UAL9999", "origin": "KORD", "destination": "KIAD",
+       "departure_time": _ep("2026-12-06T15:20:00Z"), "hex": "000001", "registration": "N000TS",
+       "gufi": "AAA01234-5678-9abc-def0-000000000001"}
+
+
+def test_match_score_full_match_is_100():
+    score, parts = fi.match_score(_SW, _SC, aliases=())
+    assert score == 100.0 and parts["zero"] is None
+    assert {k: parts[k] for k in fi.MATCH_WEIGHTS} == fi.MATCH_WEIGHTS
+
+
+def test_match_score_missing_values_count_half():
+    bare = {"callsign": None, "origin": None, "destination": None}
+    score, parts = fi.match_score({"identifier": "UAL9999"}, bare, aliases=(),
+                                  now_epoch=_ep("2026-12-06T12:00:00Z"))
+    assert score == 50.0
+    assert parts["occurrence_why"] == "missing" and parts["airframe"] == 5.0 and parts["gufi"] == 2.5
+
+
+def test_match_score_operating_callsign_counts_as_identity():
+    score, parts = fi.match_score(_SW, {**_SC, "callsign": "QQQ123"}, aliases=("QQQ123",))
+    assert parts["identity"] == 30.0 and score == 100.0
+    score, parts = fi.match_score(_SW, {**_SC, "callsign": "QQQ123"}, aliases=())
+    assert parts["identity"] == 0.0 and score == 70.0
+
+
+@pytest.mark.parametrize("change,zero", [
+    ({"origin": "KBOS"}, "origin_contradiction"),
+    ({"destination": "KDCA"}, "destination_contradiction"),
+    ({"departure_time": _ep("2026-12-05T15:00:00Z")}, "other_day"),
+])
+def test_match_score_contradiction_or_other_day_is_zero(change, zero):
+    score, parts = fi.match_score(_SW, {**_SC, **change}, aliases=())
+    assert score == 0.0 and parts["zero"] == zero
+
+
+def test_match_score_same_day_outside_3h_loses_only_the_occurrence_part():
+    score, parts = fi.match_score(_SW, {**_SC, "departure_time": _ep("2026-12-06T19:30:00Z")}, aliases=())
+    assert parts["occurrence_why"] == "outside_3h" and score == 85.0
+
+
+def test_match_score_other_airframe_and_gufi_score_nothing_for_those_parts():
+    cand = {**_SC, "hex": "000002", "registration": None, "gufi": "AAA01234-5678-9abc-def0-000000000002"}
+    score, parts = fi.match_score(_SW, cand, aliases=())
+    assert (parts["airframe"], parts["gufi"], score) == (0.0, 0.0, 85.0)
+
+
+def test_match_score_without_schedule_rejects_another_day_by_the_watch_date():
+    w = {k: v for k, v in _SW.items() if k != "scheduled_departure"}
+    _s, parts = fi.match_score(w, {**_SC, "departure_time": _ep("2026-12-07T12:00:00Z")}, aliases=())
+    assert parts["zero"] == "other_day"
+    # 21:00 ET the evening before is inside the overnight grace, so not another day (half weight)
+    s2, parts2 = fi.match_score(w, {**_SC, "departure_time": _ep("2026-12-06T02:00:00Z")}, aliases=())
+    assert parts2["zero"] is None and parts2["occurrence"] == 7.5 and s2 == 92.5
+
+
+def test_match_score_is_shadow_only():
+    """No binding path reads the score: it is only logged and recorded (2026-12-06)."""
+    import inspect
+    from common import fdps_predeparture as fp
+    src = inspect.getsource(fp.leg_plan)
+    assert "_shadow_score(entry, cs, p, now)" in src and "return cs, rel, p" in src
+    assert fi.MATCH_THRESHOLD == 95.0

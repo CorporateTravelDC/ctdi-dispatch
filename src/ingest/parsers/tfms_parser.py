@@ -393,7 +393,50 @@ def _match_watchlist_flight(identifier: str | None, origin: str | None = None,
         return None
     from common.flight_instance import match_watch_entry
     return match_watch_entry(entries, identifier, origin=origin, destination=destination,
-                             sched_dep=sched_dep, hex_id=hex_id)
+                             sched_dep=sched_dep, hex_id=hex_id, mismatch_source="tfms")
+
+
+# 2026-12-06 (operator): TFMS carries no flight status on a removal, only fdTrigger. Before a
+# cancellation pages a watch, flight_events (FDPS) is asked whether the flight is flying.
+_TFMS_CANCEL_EVIDENCE_MAX_AGE_S = 6 * 3600
+
+
+def _fdps_shows_flying(callsign: str | None, gufi: str | None, origin: str | None,
+                       destination: str | None) -> str | None:
+    """Why flight_events says this leg is active or airborne, or None. Rows are this GUFI's,
+    else the callsign's updated in the last 6 h on a route that does not contradict the
+    message. Evidence: an actual OFF time, a position, or FDPS status active."""
+    from common.flight_instance import airports_agree, parse_flight_ident
+    rows: list[dict] = []
+    try:
+        cutoff = _time_now() - _TFMS_CANCEL_EVIDENCE_MAX_AGE_S
+        with db.conn() as c:
+            if gufi:
+                rows = [dict(r) for r in c.execute(
+                    "SELECT * FROM flight_events WHERE flight_id = ?", (gufi,)).fetchall()]
+            p = parse_flight_ident(callsign)
+            if not rows and p:
+                rows = [dict(r) for r in c.execute(
+                    "SELECT * FROM flight_events WHERE airline = ? AND flight_num = ? AND updated_at > ?"
+                    " ORDER BY updated_at DESC LIMIT 5", (p[0], p[1], cutoff)).fetchall()]
+    except Exception as e:  # noqa: BLE001 -- unknown evidence never holds a page
+        log.debug("tfms: flight_events check for %s failed (non-fatal): %s", callsign, e)
+        return None
+    for r in rows:
+        if airports_agree(origin, r.get("origin")) is False or \
+                airports_agree(destination, r.get("destination")) is False:
+            continue
+        if r.get("actual_off_at"):
+            return "FDPS has an actual OFF time"
+        if r.get("position_lat") is not None and r.get("position_lon") is not None:
+            return "FDPS has a position for it"
+        if (r.get("status") or "").lower() == "active":
+            return "FDPS shows the plan active"
+    return None
+
+
+def _time_now() -> float:
+    return time.time()
 
 
 def _fire_tfms_watchlist_hit(entry: dict, summary: str, detail: dict, priority: int = 3) -> None:
@@ -2915,7 +2958,15 @@ def _handle_flight_plan_cancellation(fltd_message: ET.Element) -> None:
     if entry is None:
         return
 
-    if kind == "cancellation":
+    flying = _fdps_shows_flying(acid, gufi, dep_arpt, arr_arpt) if kind == "cancellation" else None
+    if flying:
+        # 2026-12-06 (operator): the page is held -- FDPS says the leg is active or airborne.
+        # Kept as a p3 watch note so the removal is still on record.
+        summary = (f"Flight plan removed by TFMS (cancel trigger), but {flying}: "
+                   f"{callsign or entry['identifier']} ({dep_arpt or '?'} -> {arr_arpt or '?'})")
+        priority = 3
+        log.info("tfms: cancellation page held for watch %s (%s)", entry.get("id"), flying)
+    elif kind == "cancellation":
         summary = f"Flight plan cancelled: {callsign or entry['identifier']} ({dep_arpt or '?'} -> {arr_arpt or '?'})"
         priority = 4
     else:
@@ -2932,6 +2983,7 @@ def _handle_flight_plan_cancellation(fltd_message: ET.Element) -> None:
         "gufi": gufi, "origin": dep_arpt, "destination": arr_arpt,
         "fd_trigger": trigger,
         "removal_kind": kind,
+        "held_flying": flying,
         "source_facility": fltd_message.get("sourceFacility"),
     }
     _fire_tfms_watchlist_hit(entry, summary, detail, priority=priority)

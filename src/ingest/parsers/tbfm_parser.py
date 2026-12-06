@@ -531,7 +531,8 @@ def _match_watchlist_flight(identifier: str | None, origin: str | None = None,
         log.error("tbfm: watchlist lookup failed: %s", e)
         return None
     from common.flight_instance import match_watch_entry
-    return match_watch_entry(entries, identifier, origin=origin, destination=destination)
+    return match_watch_entry(entries, identifier, origin=origin, destination=destination,
+                             mismatch_source="tbfm")
 
 
 _TBFM_WATCHLIST_DEDUP = PushDedup("tbfm_watchlist", dedup_secs=1800)
@@ -560,6 +561,29 @@ def _eta_is_past(eta: str | None, now_epoch: float) -> bool:
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=timezone.utc)
     return dt.timestamp() < now_epoch - _PAST_ETA_GRACE_S
+
+
+def _tbfm_destination_matches(entry: dict, seq: dict) -> bool:
+    """2026-12-06 (operator): a TBFM sequence reaches a watch only when its metered airport
+    positively agrees with the watch's destination (the callsign's FDPS plan destination when the
+    watch has none). Unknown is not agreement. When the watch's destination, the FDPS plan and
+    TBFM do not all agree, one ops-health mismatch alert per watch occurrence."""
+    from common import watch_eta
+    from common.flight_instance import airports_agree
+    apt = seq.get("apt")
+    plan_dest = watch_eta.fdps_destination(seq.get("flight_id"), _now_epoch())
+    dest = entry.get("destination") or plan_dest
+    ok = airports_agree(dest, apt) is True
+    if airports_agree(plan_dest, apt) is False or airports_agree(entry.get("destination"), apt) is False:
+        from common import flight_mismatch
+        flight_mismatch.report(entry, source="tbfm", reason="destination_disagrees",
+                               callsign=seq.get("flight_id"), destination=apt,
+                               note=f"TBFM meters {apt}; FDPS plan {plan_dest or 'unknown'}; "
+                                    f"watch {entry.get('destination') or 'none'}")
+    if not ok:
+        log.debug("tbfm: sequence for watch %s not applied (apt %s, destination %s)",
+                  entry.get("id"), apt, dest)
+    return ok
 
 
 def _check_tbfm_watchlist_hits(sequences: list[dict]) -> None:
@@ -597,6 +621,8 @@ def _check_tbfm_watchlist_hits(sequences: list[dict]) -> None:
         entry = _match_watchlist_flight(s.get("flight_id"), origin=s.get("dap"),
                                         destination=s.get("apt"))
         if entry is None:
+            continue
+        if not _tbfm_destination_matches(entry, s):
             continue
         fix = s.get("meter_fix") or "?"
         eta = s.get("eta") or ""

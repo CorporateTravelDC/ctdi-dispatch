@@ -1572,6 +1572,36 @@ def _check_fdps_predeparture(entry: dict, ident: str) -> None:
         log.warning("fdps pre-departure guard %s: %s", entry.get("id"), e)
 
 
+def _shadow_match_score(entry: dict, plan: dict) -> tuple[float | None, dict | None]:
+    """(score, parts) of flight_instance.match_score for a plan this watch binds to, logged once
+    here (2026-12-06, operator: shadow mode, calibration only). (None, None) on any failure."""
+    try:
+        from common import flight_instance as fi
+        cs = f"{plan.get('airline') or ''}{plan.get('flight_num') or ''}" or None
+        score, parts = fi.match_score(entry, {**plan, "callsign": cs, "gufi": plan.get("flight_id")})
+    except Exception as e:  # noqa: BLE001
+        log.debug("shadow match score %s: %s", entry.get("id"), e)
+        return None, None
+    log.info("flight_match shadow: watch %s plan %s score %.1f (threshold %.0f, not enforced)",
+             entry.get("id"), plan.get("flight_id"), score, fi.MATCH_THRESHOLD)
+    return score, parts
+
+
+def _cancel_contradicted(entry: dict, plan: dict) -> str | None:
+    """Why a "cancelled" FDPS plan row is not a cancellation of this leg, or None (2026-12-06,
+    operator): the watch already passed OFF (or later), the plan row carries an actual OFF
+    time, or it carries a position (FDPS tracks only a flying aircraft; a CL no longer erases
+    it). The plan has already passed the origin and same-occurrence gates."""
+    phase = (entry.get("oooi_phase") or "").lower()
+    if phase in ("off", "on", "in"):
+        return f"watch phase is {phase}"
+    if plan.get("actual_off_at"):
+        return "plan has an actual OFF time"
+    if plan.get("position_lat") is not None and plan.get("position_lon") is not None:
+        return "plan has a live position"
+    return None
+
+
 def _check_flight_fdps_cache(entry: dict, ident: str) -> None:
     """Check FAA FDPS (SWIM/SFDPS FIXM feed, see ingest/parsers/fdps_parser.py)
     for a confirmed flight plan matching this callsign. Fires on a
@@ -1696,7 +1726,12 @@ def _check_flight_fdps_cache(entry: dict, ident: str) -> None:
         last_status = (entry.get("last_fdps_status") or "").lower()
         now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
-        if status == "cancelled" and last_status != "cancelled":
+        held = _cancel_contradicted(entry, plan) if status == "cancelled" else None
+        if held:
+            # 2026-12-06 (operator): an OFF time was seen or a live position exists -- the flight
+            # is flying, so a "cancelled" plan row is a closed centre copy, not a cancellation.
+            log.info("fdps cache %s: plan says cancelled but %s -- no cancel push", entry.get("id"), held)
+        elif status == "cancelled" and last_status != "cancelled":
             watchlist_event_hit(
                 entry["id"], f"{ident} FDPS: flight plan CANCELLED",
                 {"watchlist_trigger": "fdps_cancelled", "identifier": ident},
@@ -1736,6 +1771,9 @@ def _check_flight_fdps_cache(entry: dict, ident: str) -> None:
                     # rather than writing registration=None over the old one
                     from common.flight_instance import registration_for_hex
                     new_reg = registration_for_hex(new_hex)
+                # 2026-12-06 (operator): shadow match score of the plan this watch now binds to,
+                # recorded in the history row for calibration; it decides nothing.
+                score, parts = _shadow_match_score(entry, plan)
                 watchlist_event_hit(
                     entry["id"],
                     f"{ident} FDPS: TAIL CHANGE {prior_hex}/{entry.get('registration') or '?'} "
@@ -1743,7 +1781,8 @@ def _check_flight_fdps_cache(entry: dict, ident: str) -> None:
                     {"watchlist_trigger": "fdps_tail_change", "identifier": ident,
                      "prior_hex": prior_hex, "new_hex": new_hex,
                      "prior_registration": entry.get("registration"),
-                     "new_registration": new_reg, "reason": decision.reason},
+                     "new_registration": new_reg, "reason": decision.reason,
+                     "match_score": score, "match_parts": parts},
                     priority=4,
                 )
                 db.update_watchlist_hex_registration(entry["id"], new_hex, new_reg)
@@ -1765,7 +1804,9 @@ def _check_flight_fdps_cache(entry: dict, ident: str) -> None:
                     _TAIL_GUARD_DEDUP.record(slot, ck)
 
         prior_dest = entry.get("destination")
-        if dest and prior_dest and dest.upper() != prior_dest.upper():
+        # 2026-12-06: compared as airports (IAD == KIAD); the raw compare read every FAA/ICAO
+        # spelling difference as a confirmed diversion.
+        if dest and prior_dest and airports_agree(prior_dest, dest) is False:
             # 2026-08-10: an FDPS-confirmed flight-plan destination change
             # is itself a CONFIRMED diversion (this is the authoritative
             # source, not an ADS-B inference -- see the "diversion"
@@ -1785,7 +1826,7 @@ def _check_flight_fdps_cache(entry: dict, ident: str) -> None:
             db.update_watchlist_fdps_status(entry["id"], status, now_iso)
             return
 
-        if status and status != last_status:
+        if status and status != last_status and not held:
             watchlist_event_hit(
                 entry["id"], f"{ident} FDPS: {status}",
                 {"watchlist_trigger": "fdps_status", "status": status,

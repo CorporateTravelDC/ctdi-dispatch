@@ -698,12 +698,17 @@ def match_watch_entry(entries: Iterable[dict], identifier: str | None, *,
                       origin: str | None = None, destination: str | None = None,
                       hex_id: str | None = None, sched_dep=None,
                       tolerance_h: float = WATCH_SCHED_TOLERANCE_H,
-                      diversion_without_sched: bool = False) -> dict | None:
+                      diversion_without_sched: bool = False,
+                      mismatch_source: str | None = None,
+                      gufi: str | None = None) -> dict | None:
     """First flight watch that (a) answers to this identifier -- exactly, by
     ICAO normalization, through a route-filtered codeshare_map operating
     callsign, or by hex -- AND (b) is not contradicted by the message's
     departure/arrival airports or scheduled departure (leg_rejection). A
-    same-number shuttle's other leg fails (b) and never advances the watch."""
+    same-number shuttle's other leg fails (b) and never advances the watch.
+    mismatch_source (2026-12-06, operator): the feed name; when given, an airport rejection of a
+    message carrying the watch's own identifier (or bound GUFI) goes to
+    common.flight_mismatch (one ops-health push per watch occurrence)."""
     ident_upper = (identifier or "").upper().strip() or None
     hx = (hex_id or "").lower().strip() or None
     if not ident_upper and not hx:
@@ -721,9 +726,103 @@ def match_watch_entry(entries: Iterable[dict], identifier: str | None, *,
         if why:
             log.debug("watch %s: %s matched by %s but rejected (%s; msg %s-%s sched %s)",
                       entry.get("id"), ident_upper or hx, how, why, origin, destination, sched_dep)
+            if mismatch_source and why in ("origin_mismatch", "destination_mismatch"):
+                from common import flight_mismatch
+                flight_mismatch.note_rejection(entry, source=mismatch_source, why=why, how=how,
+                                               callsign=ident_upper, origin=origin,
+                                               destination=destination, gufi=gufi,
+                                               sched_dep=sched_dep, tolerance_h=tolerance_h)
             continue
         return entry
     return None
+
+
+# ── Shadow match score (2026-12-06, operator work order of 12-03) ────────────
+# SHADOW MODE ONLY: computed and recorded where a watch binds today, never used to bind. The
+# operator calibrates the 95 threshold from watchlist_history before any binding change.
+MATCH_WEIGHTS = {"identity": 30.0, "origin": 20.0, "destination": 20.0, "occurrence": 15.0,
+                 "airframe": 10.0, "gufi": 5.0}
+MATCH_THRESHOLD = 95.0          # proposed; not enforced
+_OCC_BEFORE_S = 4 * 3600        # a watch without a schedule: its ET date from 20:00 the evening before
+_OCC_AFTER_S = 2 * 3600         # ... to 02:00 the morning after (the overnight grace)
+
+
+def _occurrence_part(watch: dict, cand: dict, now_epoch: float | None) -> tuple[float | None, str]:
+    """(points, why) for the dated-leg part; None points = another day's occurrence."""
+    w = MATCH_WEIGHTS["occurrence"]
+    s = to_epoch(watch.get("scheduled_departure"))
+    dep = to_epoch(cand.get("departure_time") if cand.get("departure_time") not in (None, "")
+                   else cand.get("sched_dep"))
+    if s is not None and dep is not None:
+        if not same_occurrence_day(s, dep):
+            return None, "other_day"
+        return (w, "within_3h") if abs(dep - s) <= FDPS_OCCURRENCE_WINDOW_H * 3600 else (0.0, "outside_3h")
+    if dep is not None:
+        start, end = watch_day_start(watch, now_epoch), watch_day_end(watch, now_epoch)
+        if dep < start - _OCC_BEFORE_S or dep >= end + _OCC_AFTER_S:
+            return None, "other_day"
+    return w / 2, "missing"
+
+
+def match_score(watch: dict, candidate: dict, *, aliases: Iterable[str] | None = None,
+                now_epoch: float | None = None) -> tuple[float, dict]:
+    """(score 0-100, parts) for how well a candidate leg (an FDPS plan row or message) fits a
+    flight watch. identity 30 (exact or an operating callsign), origin 20, destination 20,
+    scheduled departure within 3 h on the same dated leg 15, hex or registration 10, GUFI equal
+    to the watch's bound GUFI 5. A value missing on either side counts half. Any airport
+    contradiction or another day's occurrence scores 0 (parts["zero"] says which).
+    candidate keys: callsign, origin, destination, departure_time (or sched_dep), hex,
+    registration, gufi (or flight_id). aliases: the watch's operating callsigns (read through
+    watch_operating_aliases when not given)."""
+    W = MATCH_WEIGHTS
+    parts: dict = {"zero": None}
+
+    cs = (candidate.get("callsign") or "").upper().strip() or None
+    if not cs:
+        parts["identity"] = W["identity"] / 2
+    else:
+        ident = (watch.get("identifier") or "").upper().strip()
+        same = cs == ident or (parse_flight_ident(cs) is not None
+                               and parse_flight_ident(cs) == parse_flight_ident(ident))
+        if not same:
+            if aliases is None:
+                try:
+                    aliases = watch_operating_aliases(watch)
+                except Exception as e:  # noqa: BLE001
+                    log.debug("match_score: aliases for %s: %s", watch.get("id"), e)
+                    aliases = ()
+            same = cs in {a.upper() for a in aliases}
+        parts["identity"] = W["identity"] if same else 0.0
+
+    for side in ("origin", "destination"):
+        ok = airports_agree(watch.get(side), candidate.get(side))
+        if ok is False:
+            parts[side] = 0.0
+            parts["zero"] = parts["zero"] or f"{side}_contradiction"
+        else:
+            parts[side] = W[side] if ok else W[side] / 2
+
+    occ, occ_why = _occurrence_part(watch, candidate, now_epoch)
+    parts["occurrence"] = occ or 0.0
+    parts["occurrence_why"] = occ_why
+    if occ is None:
+        parts["zero"] = parts["zero"] or "other_day"
+
+    pairs = [((watch.get("hex_id") or "").lower().strip(), (candidate.get("hex") or "").lower().strip()),
+             ((watch.get("registration") or "").upper().strip(),
+              (candidate.get("registration") or "").upper().strip())]
+    known = [(a, b) for a, b in pairs if a and b]
+    if not known:
+        parts["airframe"] = W["airframe"] / 2
+    else:
+        parts["airframe"] = W["airframe"] if any(a == b for a, b in known) else 0.0
+
+    wg = (watch.get("gufi") or watch.get("bound_gufi") or "").strip()
+    cg = (candidate.get("gufi") or candidate.get("flight_id") or "").strip()
+    parts["gufi"] = (W["gufi"] / 2) if not (wg and cg) else (W["gufi"] if wg == cg else 0.0)
+
+    score = 0.0 if parts["zero"] else sum(parts[k] for k in W)
+    return round(score, 1), parts
 
 
 SURFACE_DEPARTURE_EVENTS = ("spotout", "off")

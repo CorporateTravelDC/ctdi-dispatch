@@ -94,14 +94,30 @@ def test_th_and_ah_carry_position_or_route_fields_real():
         "TH_sample_21.xml: parsed no position/telemetry fields at all from a real TH message"
 
 
-def test_cl_source_forces_cancelled_status_real():
-    """fdps_parser.py hardcodes flight_status='CANCELLED' when source=='CL'
-    -- verify that actually fires against a real captured CL message, not
-    just a synthetic one."""
-    from ingest.parsers.fdps_parser import parse_fdps_message
+def test_cl_keeps_its_own_active_status_real():
+    """2026-12-06 (operator): a CL no longer forces flight_status='CANCELLED'. The real CL sample
+    is an airborne flight (departure actual) whose fdpsFlightStatus is ACTIVE: it stays ACTIVE and
+    is not a cancellation. (Was test_cl_source_forces_cancelled_status_real.)"""
+    from ingest.parsers.fdps_parser import parse_fdps_message, cl_is_cancellation
     parsed = parse_fdps_message(_load("CL_sample_24.xml"))
     assert parsed is not None
-    assert parsed["flight_status"] == "CANCELLED"
+    assert parsed["source"] == "CL"
+    assert parsed["flight_status"] == "ACTIVE"
+    assert parsed["actual_departure"]            # airborne: the departure actual is on the CL
+    assert not cl_is_cancellation(parsed)
+
+
+def test_cl_with_a_non_active_status_is_still_a_cancellation_real_shape():
+    """The same real CL with its status rewritten (DROPPED, or no flightStatus at all) is a
+    cancellation: stored CANCELLED, the value the cancellation counts read."""
+    from ingest.parsers.fdps_parser import parse_fdps_message, cl_is_cancellation, cl_status
+    raw = _load("CL_sample_24.xml")
+    for xml in (raw.replace(b'fdpsFlightStatus="ACTIVE"', b'fdpsFlightStatus="DROPPED"'),
+                raw.replace(b'fdpsFlightStatus="ACTIVE"', b'')):
+        parsed = parse_fdps_message(xml)
+        assert parsed["flight_status"] == "CANCELLED"
+        assert cl_is_cancellation(parsed)
+    assert cl_status("active") == "ACTIVE" and cl_status(None) == "CANCELLED"
 
 
 def test_write_flight_event_consumes_real_parsed_shape_without_exception():

@@ -283,7 +283,7 @@ def test_tbfm_watchlist_status_includes_runway_eta_estimate(cifp_db, monkeypatch
     captured = {}
 
     def fake_match(flight_id, **_leg):
-        return {"id": "watch-entry-1"}
+        return {"id": "watch-entry-1", "destination": "IAD"}   # 2026-12-06: TBFM needs the destination to agree
 
     def fake_update_status(entry_id, status, now_iso):
         captured["status"] = status
@@ -315,7 +315,7 @@ def test_tbfm_watchlist_status_includes_runway_eta_estimate(cifp_db, monkeypatch
 def test_tbfm_watchlist_status_omits_estimate_for_unresolved_fix(cifp_db, monkeypatch):
     captured = {}
     monkeypatch.setattr("ingest.parsers.tbfm_parser._match_watchlist_flight",
-                        lambda fid, **_leg: {"id": "watch-entry-2"})
+                        lambda fid, **_leg: {"id": "watch-entry-2", "destination": "IAD"})
     monkeypatch.setattr(db, "update_watchlist_tbfm_status",
                         lambda *a, **k: captured.update(status=a[1]))
     import shared.watchlist as wl
@@ -340,7 +340,8 @@ def test_tbfm_watchlist_interleaved_fixes_push_once_each(cifp_db, monkeypatch, t
     from common.push_dedup import PushDedup
     monkeypatch.setattr("common.config.state_dir", lambda: str(tmp_path))
     monkeypatch.setattr(tbfm_parser, "_TBFM_WATCHLIST_DEDUP", PushDedup("tbfm_watchlist_test", 1800))
-    monkeypatch.setattr(tbfm_parser, "_match_watchlist_flight", lambda fid, **_leg: {"id": "watch-entry-3"})
+    monkeypatch.setattr(tbfm_parser, "_match_watchlist_flight", lambda fid, **_leg: {"id": "watch-entry-3",
+                                                                                   "destination": "DCA"})
     monkeypatch.setattr(db, "update_watchlist_tbfm_status", lambda *a, **k: None)
     fired = []
     import shared.watchlist as wl
@@ -425,7 +426,8 @@ def test_tbfm_watchlist_skips_past_eta_but_pushes_future(cifp_db, monkeypatch, t
     from common.push_dedup import PushDedup
     monkeypatch.setattr("common.config.state_dir", lambda: str(tmp_path))
     monkeypatch.setattr(tbfm_parser, "_TBFM_WATCHLIST_DEDUP", PushDedup("tbfm_watchlist_past", 1800))
-    monkeypatch.setattr(tbfm_parser, "_match_watchlist_flight", lambda fid, **_leg: {"id": "watch-entry-q"})
+    monkeypatch.setattr(tbfm_parser, "_match_watchlist_flight", lambda fid, **_leg: {"id": "watch-entry-q",
+                                                                                   "destination": "DCA"})
     monkeypatch.setattr(db, "update_watchlist_tbfm_status", lambda *a, **k: None)
     now = datetime(2026, 9, 5, 12, 0, tzinfo=timezone.utc).timestamp()
     monkeypatch.setattr(tbfm_parser, "_now_epoch", lambda: now)

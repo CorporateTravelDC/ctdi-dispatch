@@ -25,7 +25,54 @@ def _go(**kw):
     kw.setdefault("now", NOW)
     kw.setdefault("lookup", False)
     kw.setdefault("fix_resolver", FIX.get)
+    # 2026-12-06: a stored TBFM row (no apt) applies only when the callsign's FDPS plan goes to the
+    # watch's destination; these tests are about tiers and labels, so the plan agrees.
+    kw.setdefault("plan_destination", "KIAD")
     return we.resolve("UAL1742", kw.pop("dest", "KIAD"), **kw)
+
+
+# ── 2026-12-06 (operator): TBFM only when the destination matches ─────────────
+
+def test_tbfm_rows_for_another_destination_never_give_the_eta():
+    # the callsign's FDPS plan goes to DCA; the watch is for IAD: TBFM is skipped, TFMS answers
+    w = _go(tbfm_seqs=[_seq("CAVLR", "rwy", T(3600))], tfms_row=_tfms(T(4000)), plan_destination="KDCA")
+    assert w.source == "tfms"
+
+
+def test_tbfm_rows_with_unknown_plan_destination_are_not_agreement():
+    w = _go(tbfm_seqs=[_seq("CAVLR", "rwy", T(3600))], tfms_row=_tfms(T(4000)), plan_destination=None)
+    assert w.source == "tfms"
+
+
+def test_tbfm_row_own_apt_decides_and_wrong_apt_rows_are_filtered():
+    rows = [{**_seq("CAVLR", "rwy", T(3600)), "apt": "DCA"}, {**_seq("SWANN", "rwy", T(4200)), "apt": "IAD"}]
+    w = _go(tbfm_seqs=rows, plan_destination=None)
+    assert (w.source, w.fix) == ("tbfm", "SWANN")
+
+
+def test_watch_without_destination_uses_the_fdps_plan_destination():
+    w = _go(dest=None, tbfm_seqs=[_seq("CAVLR", "rwy", T(3600))], plan_destination="KIAD")
+    assert (w.source, w.tier) == ("tbfm", 1)
+    assert _go(dest=None, tbfm_seqs=[_seq("CAVLR", "rwy", T(3600))], plan_destination=None) is None
+
+
+def test_fdps_destination_reads_fresh_rows_and_refuses_disagreement(tmp_path, monkeypatch):
+    from common import db
+    monkeypatch.setattr(db, "_db_path", lambda: tmp_path / "eta.db")
+    db.init_db_all()
+
+    def row(fid, dest):
+        db.upsert_flight_event(flight_id=fid, airline="UAL", flight_num="9999", origin="KORD",
+                               destination=dest, aircraft_type=None, departure_time=None,
+                               arrival_time=None, status="active", position_lat=None, position_lon=None,
+                               altitude_ft=None, ground_speed_kt=None, raw_json="{}")
+    assert we.fdps_destination("UAL9999") is None
+    row("AAA01234-5678-9abc-def0-000000000001", "KIAD")
+    assert we.fdps_destination("UAL9999") == "IAD"
+    row("AAA01234-5678-9abc-def0-000000000002", "KDEN")      # a non-DC leg: TBFM covers only the DC one
+    assert we.fdps_destination("UAL9999") == "IAD"
+    row("AAA01234-5678-9abc-def0-000000000003", "KDCA")      # two DC legs fresh: cannot tell
+    assert we.fdps_destination("UAL9999") is None
 
 
 def test_tbfm_runway_beats_tfms_and_fdps():

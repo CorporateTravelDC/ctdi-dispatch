@@ -24,9 +24,14 @@ def watches(monkeypatch):
     fi.clear_alias_cache()
     entries = [dict(MORNING)]
     import shared.watchlist as wl
-    monkeypatch.setattr(wl, "get_active_entries", lambda entry_type=None: entries)
+    # 2026-12-06: accepts cached= (tfms_parser passes it since 11-27; the old lambda made two tests
+    # fail on 7d21b9e1 with "unexpected keyword argument 'cached'")
+    monkeypatch.setattr(wl, "get_active_entries", lambda entry_type=None, cached=False: entries)
+    from common import flight_mismatch
+    flight_mismatch.clear()
     yield entries
     fi.clear_alias_cache()
+    flight_mismatch.clear()
 
 
 def _fltd(msg_type, callsign, dep, arr, igtd=None, body="ncsmFlightCreate"):

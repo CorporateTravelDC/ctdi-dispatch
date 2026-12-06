@@ -64,6 +64,21 @@ def test_stale_marketing_plan_never_hides_the_operating_partners_plan(no_links):
     assert leg[2]["flight_id"] == "t"
 
 
+def test_leg_plan_records_the_shadow_score_once_and_binds_as_before(no_links, caplog):
+    """2026-12-06 (operator): the shadow match score is logged once per (watch, plan) where the
+    plan binds; the returned leg is unchanged (shadow mode)."""
+    import logging
+    g._scored.clear()
+    with caplog.at_level(logging.INFO, logger="common.fdps_predeparture"):
+        for _ in range(3):
+            leg = g.leg_plan(ENTRY, now=NOW, get_plan=plans(DAL9001=STALE, EDV9001=TODAY_EDV))
+    assert leg[0] == "EDV9001" and leg[2]["flight_id"] == "t"
+    lines = [r.getMessage() for r in caplog.records if "flight_match shadow" in r.getMessage()]
+    assert len(lines) == 1 and f"watch {ENTRY['id']} plan t score 92.5" in lines[0]
+    assert "not enforced" in lines[0]
+    g._scored.clear()
+
+
 def test_same_day_plan_under_the_number_itself_wins_first(no_links):
     today_dal = {**TODAY_EDV, "airline": "DAL", "flight_id": "d"}
     leg = g.leg_plan(ENTRY, now=NOW, get_plan=plans(DAL9001=today_dal, EDV9001=TODAY_EDV))

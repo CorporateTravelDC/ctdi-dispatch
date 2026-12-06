@@ -904,6 +904,30 @@ got their plans after their aircraft had left (JIA5150 MHT-DCA: airborne about 1
   the watched number: "AAL5150 (operated as JIA5150)". Only an airline callsign is shown, never a
   tail.
 
+### Flight matching (2026-12-06, operator work order of 12-03)
+
+- **CL keeps its own status:** an FDPS CL whose `fdpsFlightStatus` is ACTIVE is a centre closing
+  its copy of a live plan (the real CL sample is airborne). It is stored ACTIVE and only logged
+  for a watch; a CL with any other status (or none) is still CANCELLED and pages p4. A CL never
+  erases a stored position (`upsert_flight_event(keep_position=True)`).
+- **No cancel page for a flight that is flying:** the poller's FDPS check sends no cancel push when
+  the watch is past OFF or the plan row has an actual OFF time or a position; a TFMS
+  cancellation (`FD_FLIGHT_CANCEL_MSG`) goes out as a p3 note instead of a p4 page when
+  `flight_events` shows the leg active or airborne.
+- **TBFM only for the watch's destination:** a TBFM sequence reaches a watch, and the watch ETA,
+  only when its metered airport positively agrees with the watch's destination (the callsign's
+  current FDPS plan destination when the watch has none; `tbfm_sequences` stores no airport, so a
+  stored row is tied through that plan). Unknown is not agreement.
+- **Mismatch alert** (`common/flight_mismatch.py`, kind `flight_match_mismatch`): a message for
+  the watch's own identifier rejected on airports (not the return leg, another time of day, or
+  the legs before and after on a through flight), or FDPS / TBFM / the watch disagreeing on the
+  destination: one `ops-health` p3 per watch and occurrence. Nothing is applied to the watch.
+- **Shadow scorer** (`flight_instance.match_score`): identity 30, origin 20, destination 20,
+  same dated leg within 3 h 15, hex or registration 10, bound GUFI 5; a missing value counts
+  half; an airport contradiction or another day's occurrence scores 0. Shadow only: logged once
+  per watch and plan when `fdps_predeparture.leg_plan` binds, and recorded in the FDPS tail-change
+  history row. It changes no binding until the 95 threshold is calibrated.
+
 ### Fewer LOCKDOWNs (2026-12-03, operator: root-cause the lockdowns)
 
 Measured 12-03 19:0xZ: 3.7 of 4 cores busy at load 22-34, so any burst crossed 40. Three causes:

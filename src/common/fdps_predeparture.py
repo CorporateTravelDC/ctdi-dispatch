@@ -138,8 +138,33 @@ def leg_plan(entry: dict, ident: str | None = None, now: float | None = None,
                 fi.airports_agree(p.get("destination"), entry.get("destination")) is False:
             continue
         if fi.fdps_plan_occurrence_rejection(entry, p, now_epoch=now) is None:
+            _shadow_score(entry, cs, p, now)
             return cs, rel, p
     return None
+
+
+# 2026-12-06 (operator): shadow scorer, recorded once per (watch, plan) where a plan binds. Changes
+# nothing; the log line is what the operator calibrates the 95 threshold against.
+_SCORED_MAX = 5000
+_scored: set = set()
+
+
+def _shadow_score(entry: dict, cs: str, plan: dict, now: float | None) -> None:
+    key = (entry.get("id"), plan.get("flight_id"))
+    if key in _scored:
+        return
+    try:
+        cand = {**plan, "callsign": cs, "gufi": plan.get("flight_id")}
+        score, parts = fi.match_score(entry, cand, aliases=[cs], now_epoch=now)
+    except Exception as e:  # noqa: BLE001 -- shadow only, never in the way
+        log.debug("leg_plan: shadow score failed (non-fatal): %s", e)
+        return
+    if len(_scored) >= _SCORED_MAX:
+        _scored.clear()
+    _scored.add(key)
+    log.info("flight_match shadow: watch %s plan %s score %.1f (threshold %.0f, not enforced) %s",
+             entry.get("id"), plan.get("flight_id"), score, fi.MATCH_THRESHOLD,
+             {k: v for k, v in parts.items() if v is not None})
 
 
 def _route_matches(row: dict | None, entry: dict) -> bool:

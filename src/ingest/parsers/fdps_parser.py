@@ -228,6 +228,21 @@ def fdps_handling(source: str | None) -> str:
     return FDPS_HANDLING.get((source or "").upper(), ("unwritten", ""))[0]
 
 
+def cl_status(fdps_status: str | None) -> str:
+    """The stored status of a CL record (2026-12-06, operator). A CL carrying fdpsFlightStatus
+    ACTIVE is one centre closing its copy of a live plan, not a cancellation: it stays ACTIVE. Any
+    other status, or none at all, is a cancellation and stays "CANCELLED" (what the cancellation
+    counts and flight_expiry read)."""
+    s = (fdps_status or "").strip().upper()
+    return "ACTIVE" if s == "ACTIVE" else "CANCELLED"
+
+
+def cl_is_cancellation(parsed: dict) -> bool:
+    """True when this parsed record is a CL that really cancels the flight (status not ACTIVE)."""
+    return (parsed.get("source") or "").upper() == "CL" and \
+        (parsed.get("flight_status") or "").upper() != "ACTIVE"
+
+
 def _detect_fixm_version(xml_bytes: bytes) -> str:
     """
     Cheap pre-parse version sniff -- string containment on the namespace
@@ -804,8 +819,11 @@ def _parse_fixm30_flight_element(flight: ET.Element, raw_xml: str) -> dict | Non
 
     status_elem = _find_local30(flight, "flightStatus")
     flight_status = status_elem.get("fdpsFlightStatus") if status_elem is not None else None
+    # 2026-12-06 (operator): a CL keeps the message's own fdpsFlightStatus. CL_sample_24 is an
+    # airborne flight (departure actual, ACTIVE) whose plan one centre closed; only a CL whose
+    # status is not ACTIVE is a cancellation (cl_status).
     if source == "CL":
-        flight_status = "CANCELLED"
+        flight_status = cl_status(flight_status)
     elif flight_status is None and source in ("FH", "TH", "AH", "HU"):
         flight_status = "ACTIVE"
 
@@ -1029,7 +1047,7 @@ def _parse_fdps_message_fixm42_legacy(xml_bytes: bytes) -> dict | None:
     flight_status = (_text(nas_info, "flightStatus")
                      or _attr(flight, "flightStatus"))
     if source == "CL":
-        flight_status = "CANCELLED"
+        flight_status = cl_status(flight_status)     # 2026-12-06 (operator): see the 3.0 parser
     elif flight_status is None and source in ("FH", "TH"):
         flight_status = "ACTIVE"
 
@@ -1832,6 +1850,8 @@ def write_flight_event(parsed: dict) -> bool:
         altitude_ft=int(parsed["altitude_ft"]) if parsed.get("altitude_ft") else None,
         ground_speed_kt=parsed.get("ground_speed"),
         raw_json=parsed.get("raw_xml", ""),
+        # 2026-12-06 (operator): a CL never erases a stored position (it carries none).
+        keep_position=(parsed.get("source") or "").upper() == "CL",
     )
 
     # 2026-08-30 (SWIM audit, SCHEMA_SWIM_V41): persist the three fields
@@ -2168,7 +2188,8 @@ def check_fdps_watchlist(parsed: dict) -> None:
     for entry in entries:
         if not callsign or match_watch_entry([entry], callsign, origin=parsed.get("origin"),
                                              destination=parsed.get("destination"),
-                                             diversion_without_sched=True) is None:
+                                             diversion_without_sched=True,
+                                             mismatch_source="fdps", gufi=parsed.get("gufi")) is None:
             continue
 
         try:
@@ -2185,6 +2206,12 @@ def check_fdps_watchlist(parsed: dict) -> None:
             elif source == "TH":
                 _maybe_alert_on_approach(entry, parsed)
                 _maybe_alert_on_meter_fix_approach(entry, parsed)
+
+            elif source == "CL" and not cl_is_cancellation(parsed):
+                # 2026-12-06 (operator): a CL that still says ACTIVE is a centre closing its copy
+                # of a live plan (CL_sample_24: airborne). Logged, never paged.
+                log.info("fdps: CL with status ACTIVE for watch %s -- not a cancellation, no push",
+                         entry.get("id"))
 
             elif source == "CL":
                 summary = f"{callsign} cancelled (FDPS CL)"

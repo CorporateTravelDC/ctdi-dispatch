@@ -3295,8 +3295,13 @@ def upsert_flight_event(flight_id: str, airline: str | None,
                         status: str | None, position_lat: float | None,
                         position_lon: float | None, altitude_ft: int | None,
                         ground_speed_kt: int | None, raw_json: str,
-                        message_time: float | None = None) -> None:
+                        message_time: float | None = None,
+                        keep_position: bool = False) -> None:
     """Upsert one FDPS flight_events row.
+
+    keep_position (2026-12-06, operator): a CL record carries no position; with this set a NULL
+    position, altitude or ground speed keeps the stored value instead of erasing it (the
+    fdps_parser passes it for CL only).
 
     departure_time (2026-10-23): was COALESCE(existing, new) -- first filing
     ever stored won. Rows are keyed by callsign when FDPS sends no gufi, so
@@ -3315,6 +3320,16 @@ def upsert_flight_event(flight_id: str, airline: str | None,
     else:
         dep_newer = "? >= COALESCE(flight_events.updated_at, 0)"
         extra = (float(message_time),)
+    if keep_position:
+        pos = ("position_lat=COALESCE(excluded.position_lat, flight_events.position_lat),\n"
+               "                position_lon=COALESCE(excluded.position_lon, flight_events.position_lon),\n"
+               "                altitude_ft=COALESCE(excluded.altitude_ft, flight_events.altitude_ft),\n"
+               "                ground_speed_kt=COALESCE(excluded.ground_speed_kt, flight_events.ground_speed_kt),")
+    else:
+        pos = ("position_lat=excluded.position_lat,\n"
+               "                position_lon=excluded.position_lon,\n"
+               "                altitude_ft=excluded.altitude_ft,\n"
+               "                ground_speed_kt=excluded.ground_speed_kt,")
     with conn() as c:
         c.execute("""
             INSERT INTO flight_events
@@ -3336,10 +3351,7 @@ def upsert_flight_event(flight_id: str, airline: str | None,
                     ELSE flight_events.departure_time END,
                 arrival_time=excluded.arrival_time,
                 status=excluded.status,
-                position_lat=excluded.position_lat,
-                position_lon=excluded.position_lon,
-                altitude_ft=excluded.altitude_ft,
-                ground_speed_kt=excluded.ground_speed_kt,
+                """ + pos + """
                 raw_json=excluded.raw_json,
                 updated_at=unixepoch()
         """, (flight_id, airline, flight_num, origin, destination,

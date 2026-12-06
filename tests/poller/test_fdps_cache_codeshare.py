@@ -147,3 +147,44 @@ def test_unrelated_same_day_flight_number_reuse_does_not_collide():
     finally:
         db._db_path = orig_db_path
         Path(tmp_name).unlink(missing_ok=True)
+
+
+# ── 2026-12-06 (operator): no cancel push for a flight that is flying ─────────
+# Identifier from docs/SYNTHETIC_FIXTURES.md (UAL9999).
+
+import pytest  # noqa: E402
+
+
+@pytest.mark.parametrize("lat,phase,pushed", [
+    (None, None, True),          # no flying evidence: the cancel push goes out (p4)
+    (39.1, None, False),         # the plan row has a position
+    (None, "off", False),        # the watch is already past OFF
+])
+def test_cancelled_plan_pushes_only_without_flying_evidence(lat, phase, pushed):
+    orig_db_path, tmp_name = _isolated_db()
+    try:
+        entry = {**_make_entry("UAL9999", "ORD", "IAD"), "oooi_phase": phase}
+        db.upsert_watchlist_entry(_make_entry("UAL9999", "ORD", "IAD"))
+        db.upsert_flight_event(
+            flight_id="AAA01234-5678-9abc-def0-000000000001", airline="UAL", flight_num="9999",
+            origin="KORD", destination="KIAD", aircraft_type=None, departure_time=None,
+            arrival_time=None, status="cancelled", position_lat=lat,
+            position_lon=-77.2 if lat else None, altitude_ft=None, ground_speed_kt=None, raw_json="{}")
+        hits = []
+        with patch("shared.watchlist.watchlist_event_hit",
+                   side_effect=lambda eid, s, d, priority=3: hits.append((d["watchlist_trigger"], priority))):
+            from poller.main import _check_flight_fdps_cache
+            _check_flight_fdps_cache(entry, "UAL9999")
+        if pushed:
+            assert hits == [("fdps_cancelled", 4)]
+        else:
+            assert hits == []        # neither the cancel page nor a "FDPS: cancelled" status note
+    finally:
+        db._db_path = orig_db_path
+        Path(tmp_name).unlink(missing_ok=True)
+
+
+def test_cancel_contradicted_reads_the_plan_off_time():
+    from poller.main import _cancel_contradicted
+    assert _cancel_contradicted({}, {"actual_off_at": 1_790_000_000.0}) == "plan has an actual OFF time"
+    assert _cancel_contradicted({"oooi_phase": "pre_departure"}, {}) is None
