@@ -81,6 +81,11 @@ heavy_lock_acquire "stack refresh" 7200 || { echo "stack refresh: heavy-work tur
 authhdr() { local -n _ah="$1"; [[ -n "${_AUTHHDR_FD:-}" ]] && exec {_AUTHHDR_FD}<&-; exec {_AUTHHDR_FD}<<<"Authorization: Bearer $2"; _ah=(-H "@/dev/fd/${_AUTHHDR_FD}"); }
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# sovereign sibling repos whose tracked quadlets the audit accepts (2026-12-05; a named list, never a glob)
+SIBLING_QUADLET_DIRS=(
+  "/opt/corporatetraveldc/private/csexecutiveservices-website/.config/containers/systemd"
+  "/opt/corporatetraveldc/private/executivestandard-website/.config/containers/systemd"
+)
 cd "${REPO_ROOT}" || exit 1
 ENV_FILE=/etc/corporatetraveldc/dispatch.env
 SECRETS_FILE=/etc/corporatetraveldc/dispatch-secrets.env
@@ -314,8 +319,16 @@ while read -r cname cimg; do
   # 2026-12-03: quadlets also live in subfolders of that folder; quadlet reads them there too. Checking the top
   # folder only flagged a running subfolder container as untracked and held one of ra7's relays. (No app names
   # here: tests/scripts/test_office_skeletons.py keeps the office apps out of the stack scripts.)
-  [[ -n "$(find "${REPO_ROOT}/.config/containers/systemd" -name "${unit}.container" -print -quit 2>/dev/null)" ]] \
-    || AUDIT+=("container ${cname} has no tracked quadlet")
+  # 2026-12-05: since the 12-02 repo split the two website containers' quadlets are tracked in their own repos
+  # (csexec-contact, the execstandard verifier); the audit only read this repo and held rsw2 at 07:01Z on
+  # csexec-contact. It now also reads EXACTLY those two sibling repos' quadlet folders -- a named list, never a glob,
+  # so a container no repo tracks still holds the update.
+  tracked=""
+  for qdir in "${REPO_ROOT}/.config/containers/systemd" "${SIBLING_QUADLET_DIRS[@]}"; do
+    tracked="$(find "$qdir" -name "${unit}.container" -print -quit 2>/dev/null)"
+    [[ -n "$tracked" ]] && break
+  done
+  [[ -n "$tracked" ]] || AUDIT+=("container ${cname} has no tracked quadlet")
   if [[ "$cimg" == localhost/corporatetraveldc-* ]]; then
     running_id=$(podman inspect "$cname" --format '{{.Image}}' 2>/dev/null | cut -c1-12)
     # 2026-10-06: a oneshot that exits between `podman ps` and this inspect

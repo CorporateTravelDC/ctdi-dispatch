@@ -277,3 +277,16 @@ class PromotionOutage20261006(unittest.TestCase):
         code = self._code(ROLLOUT)
         guard, restart = code.find('podman image exists "$image"'), code.find('systemctl --user restart "$unit.service"')
         self.assertGreater(guard, 0); self.assertGreater(restart, guard)
+
+
+def test_audit_reads_exactly_the_two_sibling_quadlet_dirs():
+    """2026-12-05: website containers are tracked in their own repos since the 12-02 split; the audit accepts those
+    two named folders and nothing broader (no glob over /opt), so an untracked container still holds."""
+    src = (Path(__file__).resolve().parents[2] / "scripts" / "stack-refresh.sh").read_text()
+    block = src.split("SIBLING_QUADLET_DIRS=(", 1)[1].split(")", 1)[0]
+    dirs = [l.strip().strip('"') for l in block.splitlines() if l.strip()]
+    assert dirs == ["/opt/corporatetraveldc/private/csexecutiveservices-website/.config/containers/systemd",
+                    "/opt/corporatetraveldc/private/executivestandard-website/.config/containers/systemd"]
+    assert "*" not in block
+    assert 'AUDIT+=("container ${cname} has no tracked quadlet")' in src
+    assert '"${REPO_ROOT}/.config/containers/systemd" "${SIBLING_QUADLET_DIRS[@]}"' in src
