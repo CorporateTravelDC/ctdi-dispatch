@@ -1,0 +1,12 @@
+[Unit]
+Description=Weekly -- next Fedora / Debian release watch (scripts/release-watch.py)
+# no Requires=/Wants= on the service (docs/BOOT_STORM_TIMER_REQUIRES.md)
+
+[Timer]
+OnCalendar=Mon *-*-* 13:23:00
+RandomizedDelaySec=20min
+# a missed weekly run after downtime is worth one catch-up; it is a few small HTTPS reads
+Persistent=true
+
+[Install]
+WantedBy=timers.target

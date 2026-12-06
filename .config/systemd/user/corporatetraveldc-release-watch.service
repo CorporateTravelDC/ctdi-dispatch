@@ -1,0 +1,9 @@
+[Unit]
+Description=Watch the next Fedora and Debian releases; open an upgrade-test window early (docs/RELEASE_WATCH.md, 2026-12-06)
+
+[Service]
+Type=oneshot
+Nice=10
+CPUWeight=10
+TimeoutStartSec=20min
+ExecStart=/usr/bin/python3 /opt/corporatetraveldc/private/ctdi-dispatch-internal/scripts/release-watch.py run
