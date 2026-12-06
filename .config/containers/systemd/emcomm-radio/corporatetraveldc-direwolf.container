@@ -23,7 +23,9 @@ AddDevice=/dev/snd/controlC3:/dev/snd/controlC3
 AddDevice=/dev/snd/pcmC3D0c:/dev/snd/pcmC3D0c
 GroupAdd=keep-groups
 Environment=DIREWOLF_MODE=radio
-Volume=%t/ctdc-emcomm/direwolf:/run/emcomm:ro
+# 2026-12-06 (Fedora 45): Z relabels this rendered runtime file for THIS container only. Without it SELinux denies
+# container_t opening user_tmp_t under %t, and the unit restart-loops (pat: 161 restarts, 154 AVC denials after the upgrade).
+Volume=%t/ctdc-emcomm/direwolf:/run/emcomm:ro,Z
 Memory=96m
 NoNewPrivileges=true
 DropCapability=ALL
