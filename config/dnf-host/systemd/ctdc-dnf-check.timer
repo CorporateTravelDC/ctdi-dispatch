@@ -1,0 +1,10 @@
+[Unit]
+Description=Every 6 h -- download pending host updates (no install)
+
+[Timer]
+OnCalendar=*-*-* 00/6:41:00
+RandomizedDelaySec=15min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,12 @@
+[Unit]
+Description=Host packages: install updates, unless a relay, rollout, lockdown or high load holds it (docs/DNF_HOST.md)
+After=network-online.target
+
+[Service]
+Type=oneshot
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=2h
+# exit 1 from `hold` = skip this run (not a failure); the 6-day watchdog in `maintain` catches long holds
+ExecCondition=/usr/bin/python3 /usr/local/libexec/ctdc/ctdc-dnf-host.py hold
+ExecStart=/usr/bin/python3 /usr/local/libexec/ctdc/ctdc-dnf-host.py apply

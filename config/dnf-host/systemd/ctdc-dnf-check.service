@@ -1,0 +1,10 @@
+[Unit]
+Description=Host packages: download pending updates and count security updates (docs/DNF_HOST.md, 2026-12-06)
+After=network-online.target
+
+[Service]
+Type=oneshot
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=1h
+ExecStart=/usr/bin/python3 /usr/local/libexec/ctdc/ctdc-dnf-host.py check

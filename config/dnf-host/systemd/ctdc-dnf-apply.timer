@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily -- install host updates (held during relays, rollouts, lockdown and high load)
+
+[Timer]
+OnCalendar=*-*-* 06:20:00
+RandomizedDelaySec=30min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

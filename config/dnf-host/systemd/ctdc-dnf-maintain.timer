@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily -- host package watchdog, kernel retention and reboot notice
+
+[Timer]
+OnCalendar=*-*-* 07:50:00
+RandomizedDelaySec=20min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

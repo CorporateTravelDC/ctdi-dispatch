@@ -1,0 +1,10 @@
+[Unit]
+Description=Host packages: 6-day apply watchdog, rescue-kernel retention, reboot-needed notice (docs/DNF_HOST.md)
+After=network-online.target
+
+[Service]
+Type=oneshot
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=2h
+ExecStart=/usr/bin/python3 /usr/local/libexec/ctdc/ctdc-dnf-host.py maintain
