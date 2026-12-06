@@ -1,0 +1,10 @@
+#!/bin/bash
+# /etc/NetworkManager/dispatcher.d/97-ctdc-ts-control-check -- installed by config/tailscale-watchdog/apply.sh
+# (2026-12-04). When an uplink comes up or goes down, check Tailscale's control connection 60 s later instead of
+# waiting for the 2-minute timer. A restart still needs 3 minutes offline across 2 readings. Does nothing else.
+IFACE="$1"; ACTION="$2"
+case "$ACTION" in up|down) ;; *) exit 0 ;; esac
+case "$IFACE" in lo|tailscale*|podman*|veth*) exit 0 ;; esac
+systemd-run --quiet --on-active=60 --unit="ctdc-ts-control-check-$(date +%s)" \
+  /usr/bin/systemctl start --no-block ctdc-ts-control-watchdog.service >/dev/null 2>&1 || true
+exit 0

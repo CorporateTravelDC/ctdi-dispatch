@@ -1,0 +1,19 @@
+[Unit]
+Description=Tailscale control watchdog: restart tailscaled if the box has lost its control connection (config/tailscale-watchdog, 2026-12-04)
+After=network-online.target tailscaled.service
+Wants=network-online.target
+OnFailure=ctdc-ts-control-notify.service
+
+[Service]
+Type=oneshot
+StateDirectory=ctdc-ts-watchdog
+StateDirectoryMode=0755
+Environment=TS_WATCHDOG_STATE=/var/lib/ctdc-ts-watchdog/state.json
+ExecStart=/usr/bin/python3 /usr/local/libexec/ctdc-ts-watchdog/ts_control_watchdog.py
+SuccessExitStatus=0
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/ctdc-ts-watchdog
+TimeoutStartSec=150

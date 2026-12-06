@@ -1,0 +1,10 @@
+[Unit]
+Description=Tailscale control watchdog, 3 min after boot and every 2 min (config/tailscale-watchdog)
+
+[Timer]
+OnBootSec=3min
+OnUnitActiveSec=2min
+AccuracySec=15s
+
+[Install]
+WantedBy=timers.target
