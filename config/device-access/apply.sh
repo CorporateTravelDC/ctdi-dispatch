@@ -10,7 +10,7 @@
 #   signers FILE             pin the approval signers (allowed_signers lines, public keys) the ledger re-verifies
 #                            signed unlock / thaw / pass receipts against; make FILE with: device-release-gate.sh signers
 #   edge-token               store the Tailscale API token for EDGE_EXPIRE (typed blind; root 0600; never echoed)
-#   release HOST | thaw      drop a lock / the lockdown from the root ledger by hand (sudo is the factor)
+#   release HOST|TAG | thaw  drop a lock or a re-login hold (2026-12-06) / the lockdown from the root ledger by hand (sudo)
 #   rebind                   after a deliberate move to new hardware: bind the ledger to this box
 #   status                   units and the last pass's report
 #   remove                   stop the units and DELETE the table and the boot table (config, ledger, state kept)

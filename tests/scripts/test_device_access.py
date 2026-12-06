@@ -27,7 +27,8 @@ def conf(tmp_path, extra=""):
     """Every path under tmp_path (the defaults are root's /etc and /var/lib)."""
     return da.parse_conf(f"STATE_DIR={tmp_path}/s\nLOCK_DIR={tmp_path}/l\nPINS={tmp_path}/p\nREPORT={tmp_path}/r.json\n"
                          f"LEDGER={tmp_path}/ledger.json\nSIGNERS={tmp_path}/signers\nBOOT_TABLE={tmp_path}/boot.nft\n"
-                         f"TS_API_TOKEN_FILE={tmp_path}/token\nLOCK_PIN={tmp_path}/no-pin\n" + extra)
+                         f"TS_API_TOKEN_FILE={tmp_path}/token\nLOCK_PIN={tmp_path}/no-pin\n"
+                         f"TS_LOGIN_LIST={tmp_path}/no-login-list\n" + extra)
 
 
 def st(**kw):
@@ -416,6 +417,25 @@ def test_root_release_ends_a_relogin_hold(tmp_path):
     assert _go(c, peers_run=_peers_run("nodekey:a-relogin"))["gate"] == 0
 
 
+def test_root_release_ends_a_relogin_hold_with_no_lock(tmp_path, capsys):
+    # 2026-12-06 (operator): the 12-03 outage case -- a re-login hold and NO lock; release used to search locks only
+    c = _bind_setup(tmp_path)
+    _go(c)
+    sent = []
+    _go(c, peers_run=_peers_run("nodekey:a-relogin"), notify=lambda c_, t: sent.append(t))
+    led = da.load_ledger(c)
+    assert "asus" in led["rebind"] and not led.get("locks")
+    tag = da.tag_of("mkey:a1", path=c["TAG_KEY_FILE"])
+    assert any(f"apply.sh release {tag}" in t for t in sent)                 # the push names the tag ...
+    (tmp_path / "devaccess.conf").write_text("\n".join(f"{k}={v}" for k, v in c.items() if k in da.KEYS) + "\n")
+    assert da.main(["release", tag, "--conf", str(tmp_path / "devaccess.conf")]) == 0   # ... and that command works
+    out = capsys.readouterr().out
+    assert "re-login hold" in out and "asus" not in out and "mkey" not in out
+    assert not da.load_ledger(c)["rebind"] and not (tmp_path / "s/rebind/asus").exists()
+    assert _go(c, peers_run=_peers_run("nodekey:a-relogin"))["gate"] == 0
+    assert da.main(["release", tag, "--conf", str(tmp_path / "devaccess.conf")]) == 1   # nothing left to release
+
+
 def test_reauth_is_no_longer_a_pass_by_default():
     assert da.DEFAULTS["REAUTH_PASSES"] == "no"
     assert "REAUTH_PASSES=no" in (REPO / "config/device-access/devaccess.conf.example").read_text()
@@ -438,3 +458,35 @@ def test_a_lock_under_any_name_of_a_node_cuts_the_node():
     for locked_name in ("phone-a", "phone-b"):
         d = da.decide({"pins": pins, "locked": [locked_name], "passes": [], "lockdown": None}, peers, allowlist=False)
         assert d["cut"] == ["100.64.0.12"], locked_name
+
+
+def test_gate_only_devices_reach_the_tailscale_login_hosts_and_nothing_else(tmp_path):
+    # 2026-12-06 (operator): E-prep for REAUTH_ON_RETURN -- the login allow set is accepted after the cut drops and
+    # ahead of the gate-only forward drop, both families; never in the input chain (that stays SSH-to-the-gate only)
+    c = conf(tmp_path)
+    ld = {"start": 1, "nodekeys": {"asus": "nodekey:a-old", "phone": "nodekey:p-old", "desk": "nodekey:x"}}
+    d = da.decide(st(lockdown=ld, locked=["phone"]), PEERS, allowlist=False)
+    t = da.render(c, d, login=(["203.0.113.5"], ["2001:db8::5"]))
+    assert "set tslogin4 { type ipv4_addr; elements = { 203.0.113.5 }; }" in t
+    assert "set tslogin6 { type ipv6_addr; elements = { 2001:db8::5 }; }" in t
+    fwd = t[t.index("chain forward_main"):]
+    a4 = fwd.index('ip saddr @gate4 ip daddr @tslogin4 tcp dport { 80, 443 } accept')
+    a6 = fwd.index('ip6 saddr @gate6 ip6 daddr @tslogin6 tcp dport { 80, 443 } accept')
+    assert fwd.index("ip saddr @cut4 counter drop") < a4 < fwd.index("ip saddr @gate4 counter drop")
+    assert fwd.index("ip6 saddr @cut6 counter drop") < a6 < fwd.index("ip6 saddr @gate6 counter drop")
+    assert "tslogin" not in t[t.index("chain input_main"):t.index("chain forward_main")]
+    assert "set tslogin4 { type ipv4_addr; }" in da.render(c, d, login=([], []))        # empty: still valid
+
+
+def test_login_list_is_read_from_the_leak_watch_file_never_local_entries(tmp_path):
+    f = tmp_path / "tailscale-login.txt"
+    f.write_text("# written by dns_leak_watch.py refresh-resolvers\n203.0.113.5\n2001:db8::5\n192.168.1.1\n100.64.0.5\n"
+                 "10.x.x.x/8\nfe80::1\nnot-an-address\n")
+    assert da.login_addrs(str(f)) == (["203.0.113.5"], ["2001:db8::5"])
+    assert da.login_addrs(str(tmp_path / "missing")) == ([], [])
+    c = conf(tmp_path, f"TS_LOGIN_LIST={f}\n")
+    assert "elements = { 203.0.113.5 }" in da.render(c, da.decide(st(), PEERS, allowlist=False))
+    assert da.DEFAULTS["TS_LOGIN_LIST"] == "/etc/ctdc-dnsleak/tailscale-login.txt"
+    assert "TS_LOGIN_LIST=/etc/ctdc-dnsleak/tailscale-login.txt" in (REPO / "config/device-access/devaccess.conf.example").read_text()
+    with pytest.raises(da.ConfError):
+        conf(tmp_path, "TS_LOGIN_LIST=relative.txt\n")

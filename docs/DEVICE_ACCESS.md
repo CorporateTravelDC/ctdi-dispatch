@@ -92,6 +92,7 @@ Root's own hand steps (`sudo` is the factor; for when a receipt cannot verify):
 
 ```
 sudo config/device-access/apply.sh release <host>   # drop a ledger lock (the gate's own lock must be gone too)
+                                                    # or a re-login hold (2026-12-06: name or tag, lock or not)
 sudo config/device-access/apply.sh thaw             # drop the ledger lockdown
 sudo config/device-access/apply.sh rebind           # after a DELIBERATE move to new hardware
 sudo config/device-access/apply.sh signers FILE     # FILE from: scripts/device-release-gate.sh signers

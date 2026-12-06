@@ -34,7 +34,10 @@ digest. The first run is a silent baseline.
                                                       resolvers, the Tailscale relay list, ECH-capable names
   dns_leak_watch.py load-sets --conf FILE             load the blocked-resolver nft sets (BLOCK=yes; the fw unit runs it)
   dns_leak_watch.py check-resolvers --file FILE
-  dns_leak_watch.py release --conf FILE --host NAME|--all     lift a connection-check quarantine
+  dns_leak_watch.py release --conf FILE --host NAME | --all   lift a connection-check quarantine (2026-12-06: --all
+                                                      is its own flag; `--host --all` read as two options)
+  dns_leak_watch.py audit --conf FILE                 read-only per-device DNS audit: one row per dev-<tag> to
+                                                      OUT_DIR/device-audit.tsv (0640), a tags-only summary line
   dns_leak_watch.py diagnose --conf FILE [--seconds N]  which client addresses Pi-hole logs while the device is active
 """
 from __future__ import annotations
@@ -65,7 +68,7 @@ CONTEXT = ("infra", "media")      # known infrastructure (Tailscale relays) and 
 KEYS = {"CLIENTS", "TAILNET", "PROXY_CLIENTS", "IFACE", "CHECK_WINDOW_MIN", "QUARANTINE", "QUARANTINE_GRACE_MIN",
         "DEVICE_SSH_CHECK", "DEVICE_SSH_USER", "QUARANTINE_EXEMPT", "EXEMPT_REAUTH_DAYS", "REAUTH_ON_RETURN",
         "ALWAYS_ON_HOSTS", "ROUTED_RECENT_MIN", "OFF_TUNNEL_ALERT_MIN", "NTFY_P5_TOPICS", "CAPTIVE_MIN_HOLD_MIN", "RELEASE_GRACE_MIN",
-        "HOLD_NOTICE_TOPIC", "HOLD_NOTICE_PRIORITY",
+        "HOLD_NOTICE_TOPIC", "HOLD_NOTICE_PRIORITY", "TS_LOGIN_HOSTS",
         "RELEASE_APPROVAL_CMD", "RELEASE_APPROVAL_USER", "TAG_KEY_FILE", "PIHOLE_LOG", "OUT_DIR", "READ_GROUP", "SET_TIMEOUT", "INDEX_HOURS", "RDNS",
         "RESOLVER_LIST", "RESOLVER_LIST_URL", "RESOLVER_EXTRA_URLS", "RESOLVER_DOMAINS_URL", "RESOLVER_MIN",
         "INFRA_LIST", "INFRA_URL", "INFRA_CHECK_URL", "INFRA_SEED", "LEARNED_DAYS", "BLOCK", "ECH_NAMES", "ECH_PROBE_MAX", "METERED_IFACES", "DNSLOCK_COUNTER", "NTFY_URL", "NTFY_TOPIC", "NTFY_TOKEN_FILE"}
@@ -89,7 +92,8 @@ DEFAULTS = {"PIHOLE_LOG": "/var/log/pihole/pihole.log", "OUT_DIR": "/var/lib/ctd
             "DEVICE_SSH_CHECK": "no", "DEVICE_SSH_USER": "",
             "ALWAYS_ON_HOSTS": "", "ROUTED_RECENT_MIN": "30", "OFF_TUNNEL_ALERT_MIN": "5", "NTFY_P5_TOPICS": "",
             "CAPTIVE_MIN_HOLD_MIN": "10", "RELEASE_GRACE_MIN": "30", "TAG_KEY_FILE": "/var/lib/ctdc-dnsleak/hold-tag.key", "RELEASE_APPROVAL_CMD": "", "RELEASE_APPROVAL_USER": "",
-            "HOLD_NOTICE_TOPIC": "", "HOLD_NOTICE_PRIORITY": "1"}
+            "HOLD_NOTICE_TOPIC": "", "HOLD_NOTICE_PRIORITY": "1",
+            "TS_LOGIN_HOSTS": "controlplane.tailscale.com login.tailscale.com accounts.google.com accounts.youtube.com ssl.gstatic.com www.gstatic.com fonts.gstatic.com fonts.googleapis.com apis.google.com"}
 # Tailscale's own address ranges: the only networks wider than 65536 addresses CLIENTS accepts (TAILNET=yes = both).
 TAILNET_RANGES = ("100.64.0.0/10", "fd7a:115c:a1e0::/48")
 ANS = re.compile(r"\b(?:reply|cached|cached-stale)\s+(\S+)\s+is\s+(\S+)")
@@ -240,6 +244,12 @@ def parse_conf(text: str) -> dict:
     if any(not re.fullmatch(r"[a-z0-9]([a-z0-9-]{0,62}\.)+[a-z]{2,63}", x) for x in ech):
         raise ConfError("ECH_NAMES: domain names, space-separated")
     c["ECH_NAMES"] = ech
+    # 2026-12-06 (operator): Tailscale's login/control hosts, resolved by the daily refresh into tailscale-login.txt
+    # (both families) and accepted ahead of the quarantine drops, so a held device can still re-authenticate
+    ts = [x.lower().rstrip(".") for x in re.split(r"[\s,]+", c["TS_LOGIN_HOSTS"].strip()) if x]
+    if len(ts) > 16 or any(not re.fullmatch(r"[a-z0-9]([a-z0-9-]{0,62}\.)+[a-z]{2,63}", x) for x in ts):
+        raise ConfError("TS_LOGIN_HOSTS: up to 16 domain names, space-separated, or empty")
+    c["TS_LOGIN_HOSTS"] = ts
     if not re.fullmatch(r"\d{1,5}", c["RESOLVER_MIN"]) or int(c["RESOLVER_MIN"]) < 1:
         raise ConfError("RESOLVER_MIN: a positive number")
     c["RESOLVER_MIN"] = int(c["RESOLVER_MIN"])
@@ -287,6 +297,8 @@ table inet {TABLE} {{
     set resolvers6 {{ type ipv6_addr; flags interval; auto-merge; comment "blocked encrypted resolvers (load-sets)"; }}
     set quar4 {{ type ipv4_addr; comment "quarantined devices (QUARANTINE=alert-then-quarantine)"; }}
     set quar6 {{ type ipv6_addr; comment "quarantined devices (QUARANTINE=alert-then-quarantine)"; }}
+    set tslogin4 {{ type ipv4_addr; flags interval; auto-merge; comment "Tailscale login/control hosts (load-sets)"; }}
+    set tslogin6 {{ type ipv6_addr; flags interval; auto-merge; comment "Tailscale login/control hosts (load-sets)"; }}
     counter c_new {{ }}
     counter c_dns53 {{ }}
     counter c_dot {{ }}
@@ -307,6 +319,10 @@ table inet {TABLE} {{
         iifname "{c['IFACE']}" ct state new meta l4proto {{ tcp, udp }} jump record_new{block}
         # quarantine AFTER the watch records the attempt, so a quarantined device's traffic still counts toward the
         # PASS that releases it; only forwarded traffic is dropped (DNS to this host and Tailscale itself are not)
+        # 2026-12-06 (operator): Tailscale's login/control hosts are accepted first, so a held device can re-authenticate
+        # (REAUTH_ON_RETURN would otherwise deadlock: held until it re-auths, unable to reach the login page)
+        iifname "{c['IFACE']}" ip daddr @tslogin4 tcp dport {{ 80, 443 }} accept
+        iifname "{c['IFACE']}" ip6 daddr @tslogin6 tcp dport {{ 80, 443 }} accept
         iifname "{c['IFACE']}" ip saddr @quar4 ip daddr != {TAILNET_RANGES[0]} counter drop
         iifname "{c['IFACE']}" ip6 saddr @quar6 ip6 daddr != {TAILNET_RANGES[1]} counter drop
     }}
@@ -717,12 +733,68 @@ def load_sets(c: dict, runner=None) -> int:
         print("dns-leak-watch: BLOCK=no: blocked-resolver sets left empty (detection only)")
         script = f"flush set inet {TABLE} resolvers4\nflush set inet {TABLE} resolvers6\n"
         v4, v6 = [], []
+    l4, l6 = login_addrs(c)                                # 2026-12-06: always, BLOCK or not (same transaction)
+    script += f"flush set inet {TABLE} tslogin4\nflush set inet {TABLE} tslogin6\n"
+    script += "".join(f"add element inet {TABLE} {s} {{ {', '.join(xs)} }}\n" for s, xs in (("tslogin4", l4), ("tslogin6", l6)) if xs)
     r = (runner or (lambda sc: subprocess.run(["nft", "-f", "-"], input=sc, capture_output=True, text=True, timeout=60)))(script)
     if getattr(r, "returncode", 1) != 0:
         print(f"dns-leak-watch: load-sets FAILED: {(getattr(r, 'stderr', '') or '').strip()[:200]}")
         return 1
-    print(f"dns-leak-watch: blocked-resolver sets loaded: {len(v4)} IPv4, {len(v6)} IPv6 entries")
+    print(f"dns-leak-watch: blocked-resolver sets loaded: {len(v4)} IPv4, {len(v6)} IPv6 entries; "
+          f"Tailscale login allow set: {len(l4)} IPv4, {len(l6)} IPv6")
     return 0
+
+
+# ------------------------------------------------------------------------------ Tailscale login allow set --
+# 2026-12-06 (operator): a held device (quarantine here, gate-only in device-access) must still reach Tailscale's
+# login/control hosts, or turning REAUTH_ON_RETURN on deadlocks it: held until it re-authenticates, and unable to
+# reach the page that re-authenticates it. The daily refresh resolves TS_LOGIN_HOSTS (IPv4 and IPv6) into
+# tailscale-login.txt beside RESOLVER_LIST; load-sets fills tslogin4/6 here and device-access renders the same file
+# into its own table. A failed resolution keeps the last good file. A browser login through an identity provider
+# also needs that provider's hosts: add them to TS_LOGIN_HOSTS.
+# 2026-12-06 (operator signs in to Tailscale with Google): the default includes the hosts a browser uses for Google
+# sign-in (accounts, the youtube cookie check, gstatic/fonts assets, apis). Google rotates addresses; the daily
+# resolver refresh follows them, and `systemctl start ctdc-dnsleak-resolvers.service` refreshes on demand.
+def login_addrs(c: dict) -> tuple[list, list]:
+    """(IPv4, IPv6) host addresses from tailscale-login.txt; never a local, tailnet or non-host entry."""
+    try:
+        nets, _ = parse_resolvers(side_file(c, "tailscale-login.txt").read_text())
+    except OSError:
+        nets = []
+    ok = [n for n in dict.fromkeys(nets) if n.num_addresses == 1 and blockable(str(n.network_address), [])]
+    return ([str(n.network_address) for n in ok if n.version == 4], [str(n.network_address) for n in ok if n.version == 6])
+
+
+def refresh_login(c: dict, resolve=None) -> str:
+    """Resolve TS_LOGIN_HOSTS (both families) into tailscale-login.txt. resolve(host) -> [addresses] (tests)."""
+    hosts = c["TS_LOGIN_HOSTS"]
+    if not hosts:
+        return "Tailscale login allow set: off (TS_LOGIN_HOSTS empty)"
+    if resolve is None:
+        import socket
+        def resolve(h):
+            out = []
+            for fam in (socket.AF_INET, socket.AF_INET6):
+                with contextlib.suppress(OSError):
+                    out += [ai[4][0] for ai in socket.getaddrinfo(h, 443, fam, socket.SOCK_STREAM)]
+            return out
+    addrs, failed = [], 0
+    for h in hosts:
+        try:
+            got = [a for a in (resolve(h) or []) if blockable(a, [])]
+        except Exception:
+            got = []
+        failed += not got
+        addrs += got
+    if failed and addrs:                                   # a host that did not resolve keeps its last good addresses
+        addrs += [*login_addrs(c)[0], *login_addrs(c)[1]]
+    addrs = sorted(set(addrs), key=lambda a: (":" in a, a))
+    if not addrs:
+        return f"Tailscale login allow set: no address resolved for {len(hosts)} host(s); last good list kept"
+    _write_list(side_file(c, "tailscale-login.txt"), addrs, "TS_LOGIN_HOSTS resolved by refresh-resolvers")
+    v6 = sum(1 for a in addrs if ":" in a)
+    return (f"Tailscale login allow set: {len(addrs) - v6} IPv4, {v6} IPv6 from {len(hosts)} host(s)"
+            + (f" ({failed} did not resolve)" if failed else ""))
 
 
 # ------------------------------------------------------------------------------ per-device connection check --
@@ -1799,7 +1871,7 @@ def ech_probe(names, limit: int, resolver=None) -> list:
     return out
 
 
-def refresh_resolvers(c: dict, fetch=None, iface=None, prober=None, loader=None) -> int:
+def refresh_resolvers(c: dict, fetch=None, iface=None, prober=None, loader=None, resolve=None) -> int:
     """The daily refresh (its own timer, root). Skips entirely on a metered default route (METERED_IFACES).
       1 encrypted resolvers, KNOWN: RESOLVER_LIST_URL + RESOLVER_EXTRA_URLS (DoH/DoT/DoQ address lists), each with a
         last-good copy; fewer than RESOLVER_MIN merged entries is refused and the old list kept.
@@ -1809,16 +1881,22 @@ def refresh_resolvers(c: dict, fetch=None, iface=None, prober=None, loader=None)
       RESOLVER_LIST = known + learned (detection). blocked-resolvers.txt = the part BLOCK=yes may reject: never a
       non-global, tailnet or Tailscale-relay address, nor one Pi-hole also answered for ordinary names (shared).
       3 the infra list (refresh_infra).   4 ECH-capable names (ech_probe).   5 BLOCK=yes: reload the nft sets.
+      0 (2026-12-06, first, even on a metered route: a few DNS lookups) the Tailscale login allow set (refresh_login),
+        reloaded into the live table at once.
     Returns 0 updated / unchanged / skipped, 1 a known-list source failed or was refused (last good kept)."""
     import hashlib
     dest = Path(c["RESOLVER_LIST"])
     out = Path(c["OUT_DIR"])
     cache = out / "sources"
     iface = default_iface() if iface is None else iface
+    table_up = loader or (lambda: counter_packets(f"inet {TABLE} c_blocked") is not None)
+    print(f"dns-leak-watch: {refresh_login(c, resolve)}")
     metered = {x for x in re.split(r"[ ,]+", c["METERED_IFACES"]) if x}
     if iface and iface in metered:
         print(f"dns-leak-watch: resolver refresh skipped: the default route ({iface}) is metered; lists kept")
         seed_infra(c)                                      # local file only: no network on a metered route
+        if c["TS_LOGIN_HOSTS"] and table_up():
+            load_sets(c)                                   # the login allow set (resolver sets: the last list)
         return 0
     rc, known, bad = 0, [], 0
     for url in [c["RESOLVER_LIST_URL"]] + c["RESOLVER_EXTRA_URLS"]:
@@ -1892,12 +1970,175 @@ def refresh_resolvers(c: dict, fetch=None, iface=None, prober=None, loader=None)
           f"{len(blockset)} blockable known, sha256 {sha[:16]}")
     print(f"dns-leak-watch: {infra_msg}")
     print(f"dns-leak-watch: ECH-capable names: {len(ech)}")
-    if c["BLOCK"] == "yes":
-        if (loader or (lambda: counter_packets(f"inet {TABLE} c_blocked") is not None))():
-            load_sets(c)
+    if c["BLOCK"] == "yes" or c["TS_LOGIN_HOSTS"]:
+        if table_up():
+            load_sets(c)                                   # blocked resolvers (BLOCK=yes) and the login allow set
         else:
-            print("dns-leak-watch: BLOCK=yes but the table is not loaded; sets load with the fw unit")
+            print("dns-leak-watch: the table is not loaded; sets load with the fw unit")
     return rc
+
+
+# --------------------------------------------------------------------------------------- per-device audit --
+# 2026-12-06 (operator): a read-only, device-by-device answer to "who resolves through the box". It joins what the
+# box already keeps -- this watch's device state (state.json / root-state.json, its Pi-hole index), the device-access
+# report (pins and holds, by the same dev-<tag>), Pi-hole FTL's network tables (opened read-only) and the live
+# dnsdst4/6 sets (DNS sent straight to an outside resolver) -- into one row per device. Nothing is changed, pushed or
+# loaded. Rows and the summary carry tags only: never a name, an address or a hardware address.
+AUDIT_COLS = ("tag", "source", "pinned", "via_box", "bypass", "last_lookup_utc", "hold")
+FTL_DB = "/etc/pihole/pihole-FTL.db"
+DEVACCESS_CONF = "/etc/ctdc-devaccess/devaccess.conf"
+DEVACCESS_REPORT = "/var/lib/corporatetraveldc/device-access-firewall.json"
+
+
+def read_ftl(db: str = FTL_DB):
+    """[(hwaddr, ip, lastQuery, numQueries)] from Pi-hole FTL's network tables, opened read-only; None if unreadable.
+    (Root reads it directly; dns-anomaly-watch.py, a user service, goes through `sg pihole` for the same access.)"""
+    import sqlite3
+    try:
+        con = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=5)
+        try:
+            return [(str(h or ""), str(ip or ""), float(lq or 0), int(nq or 0)) for h, ip, lq, nq in con.execute(
+                "SELECT n.hwaddr, a.ip, n.lastQuery, n.numQueries FROM network n JOIN network_addresses a ON a.network_id = n.id")]
+        finally:
+            con.close()
+    except Exception:
+        return None
+
+
+def devaccess_report_path(conf: str = DEVACCESS_CONF) -> str:
+    """The device-access REPORT key (its config is key=value, read, never sourced), else its default."""
+    try:
+        for line in Path(conf).read_text().splitlines():
+            k, _, v = line.strip().partition("=")
+            if k.strip() == "REPORT" and v.strip().startswith("/") and ".." not in v.strip().split("/"):
+                return v.strip()
+    except OSError:
+        pass
+    return DEVACCESS_REPORT
+
+
+def _da_hold(state: str) -> str:
+    s = state or ""
+    if s.startswith("LOCKED"):
+        return "devaccess-locked"
+    if s.startswith("HELD"):
+        return "devaccess-relogin"
+    if "dropped" in s:
+        return "devaccess-dropped"
+    if s.startswith("gate-only"):
+        return "devaccess-gate-only"
+    return ""
+
+
+def audit(c: dict, now: float | None = None, ftl="read", dnsdst="read", devaccess="read", local=None) -> tuple[list, str]:
+    """(rows, summary). Each row: AUDIT_COLS. ftl / dnsdst / devaccess: injected in tests; "read" = the live sources,
+    None = unavailable (columns that depend on it say so)."""
+    now = now or time.time()
+    out = Path(c["OUT_DIR"])
+    _TAG_KEY["key"] = load_tag_key(c)
+    rd = lambda p: json.loads(p.read_text()) if p.exists() else {}
+    state, root = rd(out / "state.json"), rd(out / "root-state.json")
+    devs, rdev = state.get("devices", {}), root.get("devices", {})
+    idx = Index(root.get("index"))
+    if ftl == "read":
+        ftl = read_ftl()
+    if dnsdst == "read":
+        dnsdst = []
+        for s_ in ("dnsdst4", "dnsdst6"):
+            with contextlib.suppress(Exception):
+                dnsdst += parse_set_json(nft_json("list", "set", "inet", TABLE, s_))
+    if devaccess == "read":
+        try:
+            devaccess = json.loads(Path(devaccess_report_path()).read_text())
+        except (OSError, ValueError):
+            devaccess = None
+    local = local_addresses() if local is None else local
+    cut = now - c["INDEX_HOURS"] * 3600
+    q_last: dict = {}                                      # client address -> last Pi-hole query (this watch's index)
+    for clients in idx.queries.values():
+        for cl, t in clients.items():
+            q_last[cl] = max(q_last.get(cl, 0), t)
+    ftl_ip: dict = {}
+    for hw, ip, lq, nq in ftl or []:
+        if ip and nq > 0:
+            ftl_ip[ip] = max(ftl_ip.get(ip, 0), lq)
+    dd_src: dict = {}
+    for src, dest, proto, port, cnt in dnsdst or []:
+        dd_src.setdefault(src, set()).add(f"{dest}|{proto}|{port}")
+    da_peers = {p.get("tag"): p for p in (devaccess or {}).get("peers", []) if p.get("tag")}
+    fmt = lambda t: dt.datetime.fromtimestamp(t, dt.timezone.utc).strftime("%Y-%m-%dT%H:%MZ") if t else "-"
+    rows, tailnet_addrs = [], set()
+    for h, d in sorted(devs.items()):
+        tag = d.get("tag") or tag_of(h)
+        addrs = (rdev.get(h) or {}).get("addrs") or []
+        tailnet_addrs |= set(addrs)
+        names = {(d.get("host") or h).lower(), *(n.lower() for n in d.get("names") or [])}
+        last = max([q_last.get(a, 0) for a in addrs] + [ftl_ip.get(a, 0) for a in addrs] + [0])
+        ev = {}
+        n_dd = len(set().union(*(dd_src.get(a, set()) for a in addrs))) if addrs else 0
+        n_dd += sum(1 for v in state.get("dnsdst", {}).values() if any(k.lower() in names for k in v.get("hosts", {})))
+        if n_dd:
+            ev["dnsdst"] = n_dd
+        for v in state.get("seen", {}).values():
+            if v.get("class") in BYPASS and (v.get("host") or "").lower() in names and v.get("last", v["first"]) >= cut:
+                ev[v["class"]] = ev.get(v["class"], 0) + 1
+        byp = " ".join(f"{k}:{n}" for k, n in sorted(ev.items())) or "none"
+        # "no": DNS that LEFT the box (a forwarded dns53/dot/doq/doh connection) or a FAIL verdict. dnsdst alone is
+        # an attempt: port 53 there was redirected to Pi-hole by dns-lock (it shows in the bypass column only)
+        if set(ev) & set(BYPASS) or d.get("verdict") == "FAIL":
+            via = "no"
+        elif d.get("verdict") == "PASS" or last >= cut:
+            via = "yes"
+        else:
+            via = "unknown"
+        hold = [w for w, on in (("quarantine", d.get("quarantined")), ("captive", d.get("captive_quarantine")),
+                                ("off-tunnel", d.get("off_tunnel")), ("reauth-wait", d.get("reauth_wait"))) if on]
+        dp = da_peers.pop(tag, None)
+        if dp and _da_hold(dp.get("state", "")):
+            hold.append(_da_hold(dp["state"]))
+        pinned = "?" if devaccess is None else ("y" if dp and dp.get("pinned_as") else "n")
+        rows.append((tag, "tailnet", pinned, via, byp, fmt(last), "+".join(hold) or "none"))
+    for tag, dp in sorted(da_peers.items()):               # on the device-access report, not watched here
+        rows.append((tag, "tailnet", "y" if dp.get("pinned_as") else "n", "unknown", "unwatched", "-",
+                     _da_hold(dp.get("state", "")) or "none"))
+    lan: dict = {}                                         # Pi-hole clients that are neither tailnet nor this box
+    for hw, ip, lq, nq in ftl or []:
+        if not ip or nq <= 0 or ip in tailnet_addrs or ip in local or lq < now - STALE_HORIZON_DAYS * 86400:
+            continue
+        try:
+            a = ipaddress.ip_address(ip)
+        except ValueError:
+            continue
+        if a.is_loopback or a.is_unspecified or in_nets(ip, [ipaddress.ip_network(r) for r in TAILNET_RANGES]):
+            continue
+        e = lan.setdefault(tag_of("lan:" + (hw or ip).lower()), {"last": 0, "dd": set()})
+        e["last"] = max(e["last"], lq)
+        e["dd"] |= dd_src.get(ip, set())
+    for tag, e in sorted(lan.items()):
+        via = "yes" if e["last"] >= cut else "unknown"
+        rows.append((tag, "lan", "n", via, f"dnsdst:{len(e['dd'])}" if e["dd"] else "none", fmt(e["last"]), "none"))
+    cnt = lambda col, val: sum(1 for r in rows if r[AUDIT_COLS.index(col)] == val)
+    def tags(pred, n=12):
+        t = [r[0] for r in rows if pred(r)]
+        return ", ".join(t[:n]) + (f" +{len(t) - n}" if len(t) > n else "") if t else "none"
+    summary = (f"dns-leak-watch audit: {len(rows)} device(s) ({cnt('source', 'tailnet')} tailnet, {cnt('source', 'lan')} lan); "
+               f"via box yes {cnt('via_box', 'yes')}, no {cnt('via_box', 'no')}, unknown {cnt('via_box', 'unknown')}; "
+               f"pinned {cnt('pinned', 'y')}; not via box: {tags(lambda r: r[3] == 'no')}; "
+               f"held: {tags(lambda r: r[6] != 'none')}"
+               + ("" if ftl is not None else "; Pi-hole FTL unreadable")
+               + ("" if devaccess is not None else "; device-access report unreadable"))
+    return rows, summary
+
+
+def write_audit(c: dict, rows: list, summary: str, now: float | None = None) -> Path:
+    now = now or time.time()
+    out = Path(c["OUT_DIR"])
+    gid = grp.getgrnam(c["READ_GROUP"]).gr_gid
+    text = (f"# dns-leak-watch per-device DNS audit, {_ts(now, '%Y-%m-%d %H:%MZ')} (read-only; tags only)\n"
+            f"# {summary}\n" + "\t".join(AUDIT_COLS) + "\n" + "".join("\t".join(r) + "\n" for r in rows))
+    p = out / "device-audit.tsv"
+    _write_private(p, text, gid, 0o640)
+    return p
 
 
 # ------------------------------------------------------------------------------------------------ diagnose --
@@ -1956,11 +2197,13 @@ def diagnose(c: dict, seconds: int) -> int:
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("cmd", choices=["render-nft", "run", "status", "refresh-resolvers", "check-resolvers", "diagnose", "release", "tag", "forget",
-                                    "load-sets"])
+                                    "load-sets", "audit"])
     ap.add_argument("--conf", default="/etc/ctdc-dnsleak/dnsleak.conf")
     ap.add_argument("--file")
     ap.add_argument("--seconds", type=int, default=120)
     ap.add_argument("--host")
+    # 2026-12-06 (operator): `release --host --all` was read as two options (a usage error); --all is its own flag
+    ap.add_argument("--all", action="store_true")
     a = ap.parse_args(argv)
     if a.cmd == "check-resolvers":
         nets, bad = parse_resolvers(Path(a.file).read_text())
@@ -1999,10 +2242,17 @@ def main(argv=None) -> int:
         print("\n".join(sorted(tag_of(k) for k in hits)))
         return 0
     if a.cmd == "release":
-        if not a.host or not (a.host == "--all" or re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]{0,62}", a.host)):
-            print("dns-leak-watch: release needs --host NAME, or --host --all", file=sys.stderr)
+        if a.all and not a.host:
+            return release(c, "--all")
+        if a.all or not a.host or not (a.host == "--all" or re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]{0,62}", a.host)):
+            print("dns-leak-watch: release needs --host NAME, or --all", file=sys.stderr)
             return 2
         return release(c, a.host)
+    if a.cmd == "audit":                     # root only (it reads root's state): read-only, tags only
+        rows, summary = audit(c)
+        p = write_audit(c, rows, summary)
+        print(f"{summary}; rows: {p}")
+        return 0
     if a.cmd == "diagnose":
         return diagnose(c, max(10, min(a.seconds, 1800)))
     if a.cmd == "status":

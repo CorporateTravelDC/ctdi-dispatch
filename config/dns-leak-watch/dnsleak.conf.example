@@ -24,6 +24,12 @@ QUARANTINE=no
 QUARANTINE_GRACE_MIN=5
 # QUARANTINE_EXEMPT: host names, tailnet names or device tags (dev-..., from apply.sh status); a tag survives a rename.
 QUARANTINE_EXEMPT=
+# 2026-12-06 (operator): Tailscale's login/control hosts. The daily refresh resolves them (IPv4 and IPv6) into
+# tailscale-login.txt beside RESOLVER_LIST; their HTTP(S) is accepted ahead of the quarantine drops here and of the
+# device-access gate-only drop, so a held device can still re-authenticate. A browser login through an identity
+# provider also needs that provider's hosts: add them here. Empty = no allow set.
+# 2026-12-06: Tailscale's two hosts plus Google sign-in (the operator's identity provider)
+TS_LOGIN_HOSTS=controlplane.tailscale.com login.tailscale.com accounts.google.com accounts.youtube.com ssl.gstatic.com www.gstatic.com fonts.gstatic.com fonts.googleapis.com apis.google.com
 
 # OFF-TUNNEL rule (empty = off): for these host names (or * = every peer; never this host or PROXY_CLIENTS), a device
 # that was routed through this box in the last ROUTED_RECENT_MIN minutes and then goes tailnet-offline, or stays online

@@ -426,6 +426,29 @@ Only traffic the box forwards is seen, so turn off mobile data during a test.
   digest. The token file should hold a publish-only token. Bypass alerts come from DNS anomaly watch, not from here.
 - **The first run is a baseline.** It records what's already in the sets and sends nothing.
 
+## Per-device DNS audit (2026-12-06)
+
+`sudo config/dns-leak-watch/apply.sh audit` answers "who resolves through the box", device by device, read-only. It
+joins this watch's device state and Pi-hole index, the device-access report (pins and holds, by the same tag), Pi-hole
+FTL's network tables (opened read-only) and the live `dnsdst4`/`dnsdst6` sets, and writes one row per `dev-<tag>` to
+`OUT_DIR/device-audit.tsv` (0640, root:`READ_GROUP`): `source` (tailnet | lan), `pinned` (y | n | ? when the
+device-access report is unreadable), `via_box` (yes: lookups within `INDEX_HOURS` or a PASS; no: DNS that left the box
+-- a forwarded dns53/dot/doq/doh connection -- or a FAIL; else unknown), `bypass` (counts by class; `dnsdst` is an
+attempt that dns-lock may have redirected), `last_lookup_utc`, and `hold` (this watch's quarantine / captive /
+off-tunnel / reauth-wait, and device-access's locked / relogin / gate-only / dropped). LAN rows are Pi-hole clients that
+are neither tailnet nor this box, tagged by a keyed hash of their hardware address. It prints a one-line summary with
+tags only. It changes nothing; no name, address or hardware address appears in either.
+
+## Tailscale login allow set (2026-12-06; preparation only)
+
+`TS_LOGIN_HOSTS` (default: Tailscale's `controlplane.tailscale.com` and `login.tailscale.com`, plus the Google sign-in hosts `accounts.google.com`, `accounts.youtube.com`, `ssl.gstatic.com`, `www.gstatic.com`, `fonts.gstatic.com`, `fonts.googleapis.com` and `apis.google.com`) is resolved by the daily resolver refresh
+(IPv4 and IPv6, even on a metered route) into `tailscale-login.txt` beside `RESOLVER_LIST`; a failed lookup keeps the
+last good addresses. `load-sets` fills `tslogin4`/`tslogin6` here, accepted (tcp 80/443) ahead of the quarantine drops,
+and device-access renders the same file (`TS_LOGIN_LIST`) ahead of its gate-only forward drop (never for a locked
+device). This is what `REAUTH_ON_RETURN=yes` needs to avoid a deadlock (held until it re-authenticates, unable to reach
+the login page). It does not switch `REAUTH_ON_RETURN` or `REAUTH_PASSES` on. A browser login through an identity
+provider also needs that provider's hosts in `TS_LOGIN_HOSTS`.
+
 ## Running a test session
 
 1. Restart the app being tested (force-stop it, or swipe it away). That clears its cached lookups.

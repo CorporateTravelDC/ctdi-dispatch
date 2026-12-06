@@ -43,3 +43,8 @@ TS_API_TOKEN_FILE=/etc/ctdc-devaccess/tailscale-api.token
 # Device tags: the report and every message name a device only as dev-<10 hex>, the DNS leak watch's tag under the
 # same key (made by the leak watch, 0640 root:READ_GROUP).
 TAG_KEY_FILE=/var/lib/ctdc-dnsleak/hold-tag.key
+
+# 2026-12-06 (operator): Tailscale's login/control host addresses (the DNS leak watch's daily refresh writes this file
+# from its TS_LOGIN_HOSTS, IPv4 and IPv6). A gate-only device may reach them over HTTP(S) through this box, ahead of
+# the gate-only forward drop, so it can re-authenticate; a locked device may not. Missing file = empty allow set.
+TS_LOGIN_LIST=/etc/ctdc-dnsleak/tailscale-login.txt

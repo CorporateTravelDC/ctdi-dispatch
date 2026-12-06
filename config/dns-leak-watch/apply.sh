@@ -15,6 +15,9 @@
 #   set KEY=VALUE  change one key of the installed config (validated by the installed copy first; nothing else
 #                  changes); then run install to apply it
 #   release HOST|--all   lift a connection-check quarantine (manual escape)
+#   audit          read-only per-device DNS audit (2026-12-06): one row per dev-<tag> -- source, pinned, resolves via
+#                  this box, bypass evidence, last lookup (UTC), hold -- to OUT_DIR/device-audit.tsv (0640); prints a
+#                  tags-only summary. Changes nothing.
 #   status         unit states and counts
 #   remove         stop and remove the units, the table and the installed copy (config, list and reports are kept)
 set -euo pipefail
@@ -119,7 +122,11 @@ case "${1:-}" in
   install)   install_all ;;
   release)   [[ -x "$LIB/dns_leak_watch.py" ]] || die "not installed"
              [[ -n "${2:-}" ]] || die "release HOST, or release --all"
-             python3 "$LIB/dns_leak_watch.py" release --conf "$CONF" --host "$2" ;;
+             # 2026-12-06 (operator): `--host --all` was two options to argparse (a usage error); --all is its own flag
+             if [[ "$2" == --all ]]; then python3 "$LIB/dns_leak_watch.py" release --conf "$CONF" --all
+             else python3 "$LIB/dns_leak_watch.py" release --conf "$CONF" --host="$2"; fi ;;
+  audit)     [[ -x "$LIB/dns_leak_watch.py" ]] || die "not installed"
+             python3 "$LIB/dns_leak_watch.py" audit --conf "$CONF" ;;
   forget)    [[ -x "$LIB/dns_leak_watch.py" ]] || die "not installed"
              [[ -n "${2:-}" ]] || die "forget NAME|TAG (a stale record only: a device gone from the tailnet)"
              python3 "$LIB/dns_leak_watch.py" forget --conf "$CONF" --host "$2" ;;
@@ -130,5 +137,5 @@ case "${1:-}" in
              python3 "$LIB/dns_leak_watch.py" diagnose --conf "$CONF" --seconds "${2:-120}" ;;
   status)    status ;;
   remove)    remove_all ;;
-  *) die "usage: apply.sh init-conf --clients ADDRS --iface IF [--tailnet] [--proxy ADDRS] [--group G] [--metered IFS] [--quarantine] [--exempt HOSTS] [--always-on HOSTS|*] [--p5-topics T,..] [--release-approval PROG --release-user U] [--force] | set KEY=VALUE | install | diagnose [SECONDS] | release HOST|--all | tag NAME | forget NAME|TAG | status | remove" ;;
+  *) die "usage: apply.sh init-conf --clients ADDRS --iface IF [--tailnet] [--proxy ADDRS] [--group G] [--metered IFS] [--quarantine] [--exempt HOSTS] [--always-on HOSTS|*] [--p5-topics T,..] [--release-approval PROG --release-user U] [--force] | set KEY=VALUE | install | diagnose [SECONDS] | release HOST|--all | audit | tag NAME | forget NAME|TAG | status | remove" ;;
 esac

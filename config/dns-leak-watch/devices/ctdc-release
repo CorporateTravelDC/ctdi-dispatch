@@ -3,6 +3,7 @@
 # (bind it to a key; it needs no terminal) and Android (Termux + Termux:Widget, one tap; Termux:API for the box).
 #
 # Every prompt is the same blank box with a blinking cursor: no title, no label, no name.
+#   0  (2026-12-06) the gate's sshd answers (a held, GATE-ONLY device still reaches it): no portal steps, straight on
 #   1  (Linux) no tunnel to the box -> a captive portal: the blank box takes your sudo password, then for at most 5
 #      minutes (a timer re-locks it even if you walk away) only neverssl.com and the portal's own host resolve through
 #      the venue's DNS; neverssl.com triggers the portal and the portal page opens. Enter re-locks; typing "all"
@@ -61,17 +62,39 @@ PORT="$(get PORT)"; [[ "$PORT" =~ ^[0-9]{1,5}$ ]] || PORT=2242
 # (connect once by hand first so the box's host key is recorded)
 SSH=(ssh -p "$PORT" "${KEYS[@]}" -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=8 -o ServerAliveInterval=15)
 reach() { tailscale ping -c 1 --timeout 5s "$BOX" >/dev/null 2>&1; }   # Linux; Android goes straight to the box
+# 2026-12-06 (operator): does the gate's own sshd (PORT) answer? A device held GATE-ONLY by the box (a re-login hold,
+# a lockdown) still reaches it, and the captive-portal steps only get in the way there (12-03: the portal branch ran
+# and crashed). No authentication is attempted (no FIDO PIN or touch, nothing reaches the forced command): "Permission
+# denied" means the box's sshd answered with the recorded host key (StrictHostKeyChecking=yes).
+gate_up() {   # (not a pipe into grep: under pipefail ssh's own 255 would win)
+  local out
+  out="$("${SSH[@]}" -o BatchMode=yes -o PreferredAuthentications=none "$OP@$BOX" true </dev/null 2>&1)"   # ConnectTimeout=8 (SSH)
+  [[ "$out" == *"Permission denied"* ]]
+}
 
 if [[ $ANDROID == 0 ]]; then
-  WIFI="$(ip -4 route show default table main | awk '$5!="tailscale0"{print $5; exit}')"
-  relock() { sudo -n resolvectl revert "$WIFI" 2>/dev/null; sudo -n tailscale set --exit-node="$BOX" --exit-node-allow-lan-access=true
+  # 2026-12-06 (operator): the uplink from BOTH families (an IPv6-only network, or routing through an exit node, left
+  # the IPv4 default empty), else the connected Wi-Fi device; never tailscale0. Empty = refuse below, never `nmcli ""`.
+  WIFI="$( { ip -4 route show default table main; ip -6 route show default table main; } 2>/dev/null \
+           | awk '{for (i = 1; i < NF; i++) if ($i == "dev" && $(i+1) != "tailscale0") {print $(i+1); exit}}' | head -1)"
+  [[ -n "$WIFI" ]] || WIFI="$(nmcli -t -f DEVICE,TYPE,STATE device 2>/dev/null | awk -F: '$2=="wifi" && $3=="connected"{print $1; exit}')"
+  relock() { [[ -n "$WIFI" ]] && sudo -n resolvectl revert "$WIFI" 2>/dev/null
+             sudo -n tailscale set --exit-node="$BOX" --exit-node-allow-lan-access=true
              sudo -n systemctl stop ctdc-portal-revert.timer 2>/dev/null; true; }
   [[ "${1:-}" == --relock ]] && { relock; exit 0; }
-  if ! reach; then
+  if gate_up; then
+    :                                                # gate-only (or simply online): no portal steps
+  elif ! reach; then
+    if [[ -z "$WIFI" ]]; then
+      echo "ctdc-release: no uplink interface (no IPv4 or IPv6 default route outside tailscale0, no connected Wi-Fi);" \
+           "nothing changed" >&2
+      say "no uplink"; exit 1
+    fi
     pw="$(box)"
     printf '%s\n' "$pw" | sudo -S -p '' -v 2>/dev/null || { pw=""; say "denied"; exit 1; }
     pw=""
     dns="$(nmcli -g DHCP4.OPTION device show "$WIFI" | sed -n 's/^domain_name_servers = //p' | head -1)"
+    [[ -n "$dns" ]] || dns="$(nmcli -g DHCP6.OPTION device show "$WIFI" | sed -n 's/^dhcp6_name_servers = //p' | head -1)"
     [[ -n "$dns" ]] || { say "no portal DNS"; exit 1; }
     sudo -n systemd-run --quiet --on-active=5min --unit=ctdc-portal-revert "$SELF" --relock
     sudo -n tailscale set --exit-node=
@@ -102,17 +125,23 @@ if [[ -x "$CHECK" ]] && "$CHECK" >/dev/null 2>&1; then say "clear"; exit 0; fi
 
 export SSH_ASKPASS="$SELF" SSH_ASKPASS_REQUIRE=force CTDC_ASKPASS=1
 coproc GATE { "${SSH[@]}" "$OP@$BOX" release 2>/dev/null; }
+# 2026-12-06 (operator): copy the coproc's fds at once. Bash unsets GATE when ssh exits, so an early exit made a later
+# ${GATE[1]} fail under set -u ("GATE[1]: unbound variable", 12-03). Gone already = no answer.
+gin=""; gout=""
+if [[ -n "${GATE[0]:-}" && -n "${GATE[1]:-}" ]]; then exec {gin}<&"${GATE[0]}" {gout}>&"${GATE[1]}"; fi
+trap '' PIPE                                         # a write after ssh exits fails quietly, never kills the run
 unset CTDC_ASKPASS
 result="no answer"
-while IFS= read -r -t 630 line <&"${GATE[0]}"; do
+while [[ -n "$gin" ]] && IFS= read -r -t 630 line <&"$gin"; do
   case "$line" in
-    ready)  pw="$(CTDC_ASKPASS= box)"; printf '%s\n' "$pw" >&"${GATE[1]}"; pw="" ;;
+    ready)  pw="$(CTDC_ASKPASS= box)"; printf '%s\n' "$pw" >&"$gout" 2>/dev/null; pw="" ;;
     signed) result="released"; break ;;
     locked) result="locked"; break ;;
     "no request"|refused) result="nothing pending"; break ;;
   esac
 done
-eval "exec ${GATE[1]}>&-" 2>/dev/null
+[[ -n "$gout" ]] && exec {gout}>&-
+[[ -n "$gin" ]] && exec {gin}<&-
 say "$result"
 [[ "$result" == released ]] || exit 1
 if [[ -x "$CHECK" ]]; then

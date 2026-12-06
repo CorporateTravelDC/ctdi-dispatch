@@ -25,7 +25,8 @@ def conf(tmp_path, **kw):
     base = {"CLIENTS": f"{ME},2001:db8::10", "IFACE": "tailscale0", "PIHOLE_LOG": str(tmp_path / "pihole.log"),
             "OUT_DIR": str(tmp_path / "out"), "READ_GROUP": GROUP, "RDNS": "no",
             "RESOLVER_LIST": str(tmp_path / "resolvers.txt"), "RESOLVER_MIN": "2", "DNSLOCK_COUNTER": "",
-            "INFRA_LIST": str(tmp_path / "infra.txt"), "ECH_PROBE_MAX": "0", "ECH_NAMES": ""}
+            "INFRA_LIST": str(tmp_path / "infra.txt"), "ECH_PROBE_MAX": "0", "ECH_NAMES": "",
+            "TS_LOGIN_HOSTS": ""}                   # 2026-12-06: no live DNS from tests (refresh_login is off)
     base.update(kw)
     return dl.parse_conf("\n".join(f"{k}={v}" for k, v in base.items()))
 
@@ -1159,3 +1160,137 @@ def test_manual_release_also_clears_a_reauth_wait(tmp_path):
     assert dl.release(c, "phone", nft=Nft()) == 0
     d = json.loads((tmp_path / "out/state.json").read_text())["devices"]["phone"]
     assert d["captive_quarantine"] is False and "reauth_wait" not in d and d["last_release"]["how"] == "manual"
+
+
+# ---- 2026-12-06 (operator): release --all through argparse, the per-device audit, the Tailscale login allow set ----
+def test_release_all_is_its_own_flag_through_argparse(tmp_path, monkeypatch):
+    cf = tmp_path / "dnsleak.conf"
+    cf.write_text(f"CLIENTS=\nTAILNET=yes\nIFACE=tailscale0\nOUT_DIR={tmp_path / 'out'}\nREAD_GROUP={GROUP}\n"
+                  f"RESOLVER_LIST={tmp_path / 'resolvers.txt'}\nINFRA_LIST={tmp_path / 'infra.txt'}\nTS_LOGIN_HOSTS=\n")
+    got = []
+    monkeypatch.setattr(dl, "release", lambda c, host, **k: got.append(host) or 0)
+    assert dl.main(["release", "--conf", str(cf), "--all"]) == 0 and got == ["--all"]
+    assert dl.main(["release", "--conf", str(cf), "--host=--all"]) == 0 and got[-1] == "--all"
+    assert dl.main(["release", "--conf", str(cf), "--host", "dev-00000000aa"]) == 0 and got[-1] == "dev-00000000aa"
+    assert dl.main(["release", "--conf", str(cf), "--host", "tablet", "--all"]) == 2       # one or the other
+    with pytest.raises(SystemExit):
+        dl.main(["release", "--conf", str(cf), "--host", "--all"])                       # the old call: a usage error
+    apply = (D / "apply.sh").read_text()
+    assert 'release --conf "$CONF" --all' in apply and 'release --conf "$CONF" --host="$2"' in apply
+    assert 'release --conf "$CONF" --host "$2"' not in apply
+
+
+def _audit_state(tmp_path):
+    c = tconf(tmp_path)
+    base = [(PH, "198.51.100.7", "tcp", 443, 1), (LAP, "203.0.113.70", "tcp", 443, 1), (LAP, "203.0.113.9", "udp", 853, 1)]
+    passes = [(0, base, []),
+              (3, [(PH, "198.51.100.7", "tcp", 443, 3), (LAP, "203.0.113.70", "tcp", 443, 3), (LAP, "203.0.113.9", "udp", 853, 2)],
+               [f"x query[A] a.example.test from {PH}", "x reply a.example.test is 198.51.100.7"]),
+              (14, [(PH, "198.51.100.7", "tcp", 443, 5), (LAP, "203.0.113.70", "tcp", 443, 5), (LAP, "203.0.113.9", "udp", 853, 3)],
+               [f"x query[A] a.example.test from {PH}"])]
+    drive(tmp_path, c, passes, Nft())
+    st = json.loads((tmp_path / "out/state.json").read_text())
+    st["devices"]["tablet"]["quarantined"] = True                                     # a held device
+    (tmp_path / "out/state.json").write_text(json.dumps(st))
+    return c
+
+
+def test_audit_one_row_per_device_tags_only(tmp_path):
+    c = _audit_state(tmp_path)
+    now = NOW + 15 * 60
+    ftl = [("ip-100.64.0.11", PH, now - 60, 5),                       # the phone, as Pi-hole's network table sees it
+           ("ip-198.51.100.7", "198.51.100.7", now - 120, 3),         # a LAN client
+           ("ip-127.0.0.1", "127.0.0.1", now, 9), ("ip-100.64.0.1", BOX, now, 9)]   # this box: never a row
+    report = {"peers": [{"tag": T("phone"), "pinned_as": "dev-00000000aa", "state": "allowed"},
+                        {"tag": T("tablet"), "pinned_as": "dev-00000000ab", "state": "HELD: re-logged in, gate-only until a signed pass"},
+                        {"tag": "dev-00000000ac", "pinned_as": "", "state": "unpinned"}]}
+    rows, summary = dl.audit(c, now=now, ftl=ftl, dnsdst=[(LAP, "203.0.113.5", "udp", 53, 4)], devaccess=report,
+                             local={BOX, "127.0.0.1"})
+    by = {r[0]: dict(zip(dl.AUDIT_COLS, r)) for r in rows}
+    assert by[T("phone")]["via_box"] == "yes" and by[T("phone")]["pinned"] == "y" and by[T("phone")]["hold"] == "none"
+    assert by[T("phone")]["last_lookup_utc"].endswith("Z") and by[T("phone")]["source"] == "tailnet"
+    lap = by[T("laptop")]
+    assert lap["via_box"] == "no" and "doq:1" in lap["bypass"] and "dnsdst:1" in lap["bypass"] and lap["pinned"] == "n"
+    assert by[T("tablet")]["hold"] == "quarantine+devaccess-relogin" and by[T("tablet")]["via_box"] == "unknown"
+    assert by["dev-00000000ac"]["bypass"] == "unwatched"                              # on device-access only
+    lan = [r for r in rows if r[1] == "lan"]
+    assert len(lan) == 1 and lan[0][0].startswith("dev-") and lan[0][3] == "yes"
+    assert len(rows) == 5 and all(re.fullmatch(r"dev-[0-9a-f]{10}", r[0]) for r in rows)
+    p = dl.write_audit(c, rows, summary, now)
+    text = p.read_text()
+    for secret in ("phone", "laptop", "tablet", PH, PH6, LAP, TAB, BOX, "198.51.100.7", "203.0.113", "ip-"):
+        assert secret not in text and secret not in summary, secret
+    assert oct(p.stat().st_mode & 0o777) == "0o640" and p.parent == tmp_path / "out"
+    assert text.splitlines()[2].split("\t") == list(dl.AUDIT_COLS)
+    assert "via box yes 2, no 1, unknown 2" in summary and T("laptop") in summary and T("tablet") in summary
+
+
+def test_audit_says_when_a_source_is_unreadable(tmp_path):
+    c = _audit_state(tmp_path)
+    rows, summary = dl.audit(c, now=NOW + 15 * 60, ftl=None, dnsdst=None, devaccess=None, local=set())
+    assert "Pi-hole FTL unreadable" in summary and "device-access report unreadable" in summary
+    assert {r[2] for r in rows} == {"?"} and not [r for r in rows if r[1] == "lan"]
+
+
+def test_audit_reads_ftl_read_only(tmp_path):
+    import sqlite3
+    db = tmp_path / "ftl.db"
+    con = sqlite3.connect(db)
+    con.executescript("CREATE TABLE network (id INTEGER PRIMARY KEY, hwaddr TEXT, lastQuery INTEGER, numQueries INTEGER);"
+                      "CREATE TABLE network_addresses (network_id INTEGER, ip TEXT, lastSeen INTEGER);"
+                      "INSERT INTO network VALUES (1, 'ip-198.51.100.7', 1795000000, 3);"
+                      "INSERT INTO network_addresses VALUES (1, '198.51.100.7', 1795000000);")
+    con.commit(); con.close()
+    assert dl.read_ftl(str(db)) == [("ip-198.51.100.7", "198.51.100.7", 1795000000.0, 3)]
+    assert dl.read_ftl(str(tmp_path / "missing.db")) is None
+    src = (D / "dns_leak_watch.py").read_text()
+    body = src[src.index("def read_ftl("):src.index("def devaccess_report_path(")]
+    assert "mode=ro" in body and not re.search(r"\b(INSERT|UPDATE|DELETE|CREATE)\b", body)
+    assert "audit)" in (D / "apply.sh").read_text()
+
+
+def test_the_login_allow_set_precedes_the_quarantine_drops(tmp_path):
+    nft = dl.render_nft(conf(tmp_path))
+    assert "set tslogin4 { type ipv4_addr;" in nft and "set tslogin6 { type ipv6_addr;" in nft
+    a4 = nft.index('ip daddr @tslogin4 tcp dport { 80, 443 } accept')
+    a6 = nft.index('ip6 daddr @tslogin6 tcp dport { 80, 443 } accept')
+    assert a4 < nft.index("ip saddr @quar4") and a6 < nft.index("ip6 saddr @quar6")
+    assert nft.index("jump record_new") < a4                                         # still recorded first
+    c = dl.parse_conf((D / "dnsleak.conf.example").read_text())
+    # 2026-12-06: Tailscale's two hosts first, then Google sign-in (the operator's identity provider)
+    assert c["TS_LOGIN_HOSTS"][:2] == ["controlplane.tailscale.com", "login.tailscale.com"]
+    assert "accounts.google.com" in c["TS_LOGIN_HOSTS"] and len(c["TS_LOGIN_HOSTS"]) <= 16
+    assert c["REAUTH_ON_RETURN"] == "no" and dl.DEFAULTS["REAUTH_ON_RETURN"] == "no"   # not switched on here
+    with pytest.raises(dl.ConfError):
+        conf(tmp_path, TS_LOGIN_HOSTS="login.example.test; flush ruleset")
+
+
+def test_refresh_login_writes_both_families_and_keeps_the_last_good(tmp_path):
+    c = conf(tmp_path, TS_LOGIN_HOSTS="login.example.test control.example.test")
+    ans = {"login.example.test": ["203.0.113.5", "2001:db8::5", "192.168.x.x", "100.64.0.5"],
+           "control.example.test": ["198.51.100.7"]}
+    msg = dl.refresh_login(c, lambda h: ans[h])
+    assert "2 IPv4, 1 IPv6" in msg
+    f = tmp_path / "tailscale-login.txt"
+    assert dl.login_addrs(c) == (["198.51.100.7", "203.0.113.5"], ["2001:db8::5"])     # never LAN or tailnet
+    assert "192.168.x.x" not in f.read_text() and "100.64.0.5" not in f.read_text()
+    before = f.read_text()
+    assert "last good list kept" in dl.refresh_login(c, lambda h: []) and f.read_text() == before
+    dl.refresh_login(c, lambda h: ["203.0.113.5"] if h == "login.example.test" else [])   # one host failed
+    assert "198.51.100.7" in f.read_text()                                            # its last good addresses stay
+    assert "off" in dl.refresh_login(conf(tmp_path), lambda h: 1 / 0)
+    got = []
+    class R: returncode, stderr = 0, ""
+    assert dl.load_sets(c, runner=lambda sc: got.append(sc) or R()) == 0              # BLOCK=no: the login set anyway
+    assert "flush set inet ctdc_dnsleak tslogin4\n" in got[0]
+    assert "add element inet ctdc_dnsleak tslogin4 { 198.51.100.7, 203.0.113.5 }" in got[0]
+    assert "add element inet ctdc_dnsleak tslogin6 { 2001:db8::5 }" in got[0]
+
+
+def test_the_resolver_timer_refreshes_the_login_set_even_when_metered(tmp_path, monkeypatch):
+    c = conf(tmp_path, TS_LOGIN_HOSTS="login.example.test", METERED_IFACES="enu1")
+    loads = []
+    monkeypatch.setattr(dl, "load_sets", lambda c_, runner=None: loads.append(1) or 0)
+    assert dl.refresh_resolvers(c, fetch=lambda u: (_ for _ in ()).throw(AssertionError("no fetch")), iface="enu1",
+                                loader=lambda: True, resolve=lambda h: ["203.0.113.5"]) == 0
+    assert (tmp_path / "tailscale-login.txt").read_text().splitlines()[-1] == "203.0.113.5" and loads == [1]

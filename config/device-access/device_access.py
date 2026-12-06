@@ -54,7 +54,8 @@ from pathlib import Path
 
 TABLE = "ctdc_devaccess"
 KEYS = {"STATE_DIR", "LOCK_DIR", "PINS", "IFACE", "ALLOWLIST", "SSH_PORT", "REPORT", "READ_GROUP", "REAUTH_PASSES",
-        "LOCK_PIN", "OWNER", "GATE", "LEDGER", "SIGNERS", "BIND", "BOOT_TABLE", "EDGE_EXPIRE", "TS_API_TOKEN_FILE", "TAG_KEY_FILE"}
+        "LOCK_PIN", "OWNER", "GATE", "LEDGER", "SIGNERS", "BIND", "BOOT_TABLE", "EDGE_EXPIRE", "TS_API_TOKEN_FILE", "TAG_KEY_FILE",
+        "TS_LOGIN_LIST"}
 DEFAULTS = {"STATE_DIR": "/var/lib/corporatetraveldc/device-access",
             "LOCK_DIR": "/var/lib/corporatetraveldc/device-release-locks",
             "PINS": "/var/lib/corporatetraveldc/device-release-pins.conf", "IFACE": "tailscale0", "ALLOWLIST": "no",
@@ -64,7 +65,8 @@ DEFAULTS = {"STATE_DIR": "/var/lib/corporatetraveldc/device-access",
             "LEDGER": "/etc/ctdc-devaccess/ledger.json", "SIGNERS": "/etc/ctdc-devaccess/approval-signers",
             "BIND": "yes", "BOOT_TABLE": "/etc/ctdc-devaccess/boot.nft", "EDGE_EXPIRE": "no",
             "TS_API_TOKEN_FILE": "/etc/ctdc-devaccess/tailscale-api.token",
-            "TAG_KEY_FILE": "/var/lib/ctdc-dnsleak/hold-tag.key"}
+            "TAG_KEY_FILE": "/var/lib/ctdc-dnsleak/hold-tag.key",
+            "TS_LOGIN_LIST": "/etc/ctdc-dnsleak/tailscale-login.txt"}
 HOST_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,62}")
 IDENTITY_SOURCES = ("/sys/firmware/devicetree/base/serial-number", "/etc/machine-id")
 TS_API = "https://api.tailscale.com/api/v2"
@@ -89,7 +91,7 @@ def parse_conf(text: str) -> dict:
             raise ConfError(f"line {n}: unknown key {k}")
         c[k] = v
     for k in ("STATE_DIR", "LOCK_DIR", "PINS", "REPORT", "LOCK_PIN", "GATE", "LEDGER", "SIGNERS", "BOOT_TABLE",
-              "TS_API_TOKEN_FILE", "TAG_KEY_FILE"):
+              "TS_API_TOKEN_FILE", "TAG_KEY_FILE", "TS_LOGIN_LIST"):
         if not c[k].startswith("/") or ".." in c[k].split("/"):
             raise ConfError(f"{k}: an absolute path")
     if not re.fullmatch(r"[A-Za-z0-9_.-]{1,15}", c["IFACE"]):
@@ -586,12 +588,42 @@ def _mark_rebind(c: dict, host: str, since: float | None) -> None:
 
 
 # ------------------------------------------------------------------------------------------------ nft --
-def render(c: dict, d: dict) -> str:
+# 2026-12-06 (operator): Tailscale's login/control hosts, resolved by the DNS leak watch's daily refresh into
+# TS_LOGIN_LIST (TS_LOGIN_HOSTS there). A GATE-ONLY device may still reach them over HTTP(S) through this box, ahead
+# of the gate-only forward drop, so it can re-authenticate; a LOCKED (cut) device may not. Missing file = empty sets.
+NOT_LOGIN = ("10.x.x.x/8", "100.64.0.0/10", "172.x.x.x/12", "192.168.x.x/16", "fc00::/7", "::ffff:0:0/96")
+
+
+def login_addrs(path: str) -> tuple[list, list]:
+    """(IPv4, IPv6) single host addresses from TS_LOGIN_LIST; never a LAN, tailnet, loopback or link-local entry."""
+    import ipaddress
+    never = [ipaddress.ip_network(n) for n in NOT_LOGIN]
+    v4, v6 = set(), set()
+    try:
+        lines = Path(path).read_text().splitlines()
+    except OSError:
+        return [], []
+    for line in lines:
+        t = line.split("#", 1)[0].strip()
+        try:
+            n = ipaddress.ip_network(t, strict=True)
+        except ValueError:
+            continue
+        a = n.network_address
+        if n.num_addresses != 1 or a.is_loopback or a.is_link_local or a.is_multicast or a.is_unspecified \
+                or any(a.version == x.version and a in x for x in never):
+            continue
+        (v6 if a.version == 6 else v4).add(str(a))
+    return sorted(v4), sorted(v6)
+
+
+def render(c: dict, d: dict, login: tuple | None = None) -> str:
     v4 = lambda xs: [x for x in xs if ":" not in x]
     v6 = lambda xs: [x for x in xs if ":" in x]
     def st(name, typ, xs):
         return f"    set {name} {{ type {typ};" + (f" elements = {{ {', '.join(xs)} }};" if xs else "") + " }\n"
     i, port = c["IFACE"], c["SSH_PORT"]
+    l4, l6 = login if login is not None else login_addrs(c["TS_LOGIN_LIST"])
     allow_rules = (f'        iifname "{i}" ip saddr != @allow4 counter drop\n'
                    f'        iifname "{i}" ip6 saddr != @allow6 counter drop\n') if d["allowlist"] else ""
     return (f"# RENDERED by device_access.py; do not edit (docs/DEVICE_ACCESS.md)\n"
@@ -599,6 +631,7 @@ def render(c: dict, d: dict) -> str:
             + st("allow4", "ipv4_addr", v4(d["allow"])) + st("allow6", "ipv6_addr", v6(d["allow"]))
             + st("cut4", "ipv4_addr", v4(d["cut"])) + st("cut6", "ipv6_addr", v6(d["cut"]))
             + st("gate4", "ipv4_addr", v4(d["gate"])) + st("gate6", "ipv6_addr", v6(d["gate"]))
+            + st("tslogin4", "ipv4_addr", l4) + st("tslogin6", "ipv6_addr", l6)
             + f"""    chain input_main {{
         type filter hook input priority filter - 15; policy accept;
         iifname "{i}" ip saddr @cut4 counter drop
@@ -613,6 +646,8 @@ def render(c: dict, d: dict) -> str:
         type filter hook forward priority filter - 30; policy accept;
         iifname "{i}" ip saddr @cut4 counter drop
         iifname "{i}" ip6 saddr @cut6 counter drop
+        iifname "{i}" ip saddr @gate4 ip daddr @tslogin4 tcp dport {{ 80, 443 }} accept
+        iifname "{i}" ip6 saddr @gate6 ip6 daddr @tslogin6 tcp dport {{ 80, 443 }} accept
         iifname "{i}" ip saddr @gate4 counter drop
         iifname "{i}" ip6 saddr @gate6 counter drop
         iifname "{i}" ct state established,related accept
@@ -738,19 +773,28 @@ def main(argv=None) -> int:
             led["lockdown"] = None
             what = "the lockdown"
         elif a.host and HOST_RE.fullmatch(a.host):
-            locks = led.get("locks", {})
+            # 2026-12-06 (operator): search locks AND re-login holds. The re-login push names this command for a
+            # device that is only HELD (no lock); searching locks alone answered "no ledger lock" (12-03 outage).
+            locks = led.setdefault("locks", {})
+            holds = led.get("rebind") or {}
             mtag = lambda h: tag_of(((led.get("pins") or {}).get(h) or {}).get("machine") or h, path=c["TAG_KEY_FILE"])
-            name = next((h for h in locks if a.host.lower() == h.lower() or a.host in (mtag(h), tag_of(h, path=c["TAG_KEY_FILE"]))), None)
+            cand = sorted(set(locks) | set(holds))
+            name = next((h for h in cand if a.host.lower() == h.lower() or a.host in (mtag(h), tag_of(h, path=c["TAG_KEY_FILE"]))), None)
             if name is None:
-                print("device-access: no ledger lock by that name or tag (locked: "
-                      + (", ".join(sorted(mtag(h) for h in locks)) or "none") + ")")
+                print("device-access: no ledger lock or re-login hold by that name or tag (locked: "
+                      + (", ".join(sorted(mtag(h) for h in locks)) or "none") + "; held: "
+                      + (", ".join(sorted(mtag(h) for h in holds)) or "none") + ")")
                 return 1
-            locks.pop(name, None)
-            if name in (led.get("rebind") or {}):            # a re-login hold too: accept the device's new binding
+            parts = []
+            if name in locks:
+                locks.pop(name, None)
+                parts.append("lock")
+            if name in holds:                                # a re-login hold: accept the device's new binding
                 led["rebind"].pop(name, None)
                 led.get("bindings", {}).pop(name, None)
                 _mark_rebind(c, name, None)
-            what = f"the lock on {mtag(name)}"
+                parts.append("re-login hold")
+            what = f"the {' and '.join(parts)} on {mtag(name)}"
         else:
             print("device-access: release HOST | release --thaw", file=sys.stderr)
             return 2
