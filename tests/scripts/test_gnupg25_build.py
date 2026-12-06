@@ -1,0 +1,48 @@
+"""GnuPG 2.5 side-by-side build (operator 2026-12-06, docs/GNUPG25.md): pinned sources and release keys, every package
+tested before install, selftest only in a throwaway home directory, nothing switched to 2.5 here."""
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+S = (ROOT / "scripts/gnupg/build-gnupg25.sh").read_text()
+
+
+def test_every_package_has_a_pinned_sha256_and_build_order():
+    pkgs = re.search(r"^PKGS=\((.+)\)$", S, re.M).group(1).split()
+    assert pkgs == ["libgpg-error-1.61", "libassuan-3.0.2", "libksba-1.9.1", "gnupg-2.5.24"]
+    for p in pkgs:
+        assert re.search(rf"\[{re.escape(p)}\]=[0-9a-f]{{64}}$", S, re.M), p
+
+
+def test_release_keys_are_pinned_full_fingerprints():
+    keys = re.search(r'RELEASE_KEYS="([^"]+)"', S).group(1).split()
+    assert len(keys) == 6 and all(re.fullmatch(r"[0-9A-F]{40}", k) for k in keys)
+    assert "6DAA6E64A76D2840571B4902528897B826403ADA" in keys          # Werner Koch dist signing 2020
+    assert "not pinned" in S and "gpgv --keyring" in S
+
+
+def test_verification_comes_before_any_build_and_check_before_install():
+    assert S.index("1. verify sources") < S.index("2. build dependencies") < S.index("./configure")
+    body = S[S.index('step "3.'):]
+    assert body.index("make check") < body.index("sudo make install")
+    assert "NOT installed" in S
+
+
+def test_selftest_never_touches_the_real_keyring_or_agent():
+    selftest = S.split("4. selftest")[1]
+    assert "mktemp -d" in selftest and '--homedir "$T"' in selftest and "--kill all" in selftest
+    assert '"$HOME/.gnupg"' not in S
+    home_var = "GNUPG" + "HOME="                                          # never redirected for the real keyring
+    assert home_var not in S
+    assert "gpg." + "program" not in S                                     # the switch is a separate step
+
+
+def test_prefix_and_relay_discipline():
+    assert "PREFIX=/opt/gnupg-2.5" in S and "-Wl,-rpath,$PREFIX/lib" in S
+    assert "--with-pinentry-pgm=/usr/bin/pinentry" in S
+    for ln in S.replace("\\\n", " ").splitlines():                       # join continued lines first
+        if re.search(r"\bsudo\b", ln) and not ln.lstrip().startswith("#") and "sudo -n true" not in ln:
+            assert "</dev/null" in ln, ln
+    assert "relay-wait-load.sh" in S and "nice -n 19 make" in S

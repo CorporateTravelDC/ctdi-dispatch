@@ -43,6 +43,25 @@ removes the file again if anything earlier overrides it or `sshd -t` fails.
 - sshd :22: `sudo config/sshd-pq/apply.sh remove` (reachable over Tailscale SSH, which this never touches).
 - gate :2242: `git revert` the commit, then `sudo config/device-release-sshd/apply.sh install`.
 
+## Where the box stands (2026-12-06, after Fedora 45)
+
+The goal (operator 2026-12-06): everything the box controls is post-quantum, so that the only switch left is on
+Cloudflare's side (its strict post-quantum tunnel mode and post-quantum edge certificates) when it is ready.
+
+| area | today | post-quantum? | what finishes it |
+|---|---|---|---|
+| tailnet (device to device) | Tailscale 1.106, every device | yes: ML-KEM-768 hybrid | done |
+| web front door (443) | nginx, X25519MLKEM768 first | yes, classical fallback kept | done |
+| SSH key exchange (22, 2242) | OpenSSH 10.6, hybrid only | yes | done |
+| SSH host and user keys | Ed25519 | no | OpenSSH 10.6 has the hybrid ML-DSA-44 + Ed25519 key type: add host keys, then user and release keys as clients reach 10.6 |
+| GnuPG encryption (backups, files) | GnuPG 2.4.9 (end of life), classical recipients | no | GnuPG 2.5 (`docs/GNUPG25.md`) adds Kyber (ML-KEM-768 + X25519) subkeys: add one to the backup recipient and the operator key, encrypt with 2.5 |
+| GnuPG signatures (manifest, commits) | Ed25519 | no | no GnuPG release signs with ML-DSA yet; bridge: an ML-DSA co-signature over the manifest with OpenSSL (3.5 or later; Fedora 45 ships 4.0) |
+| Cloudflare tunnel | hybrid preferred by default | mostly | strict post-quantum mode (test one connector first) |
+| Cloudflare edge certificates | classical | no | Cloudflare's side |
+
+Installing GnuPG 2.5 does **not** by itself make anything post-quantum: it only becomes so once a Kyber subkey
+exists and the encryption step uses 2.5. Signatures stay classical in every GnuPG release to date.
+
 ## Next (docs/PQ inventory, Phase 1-2)
 
 cloudflared strict `--post-quantum` (test one connector first: it drops the tunnel when the uplink blocks QUIC), an
