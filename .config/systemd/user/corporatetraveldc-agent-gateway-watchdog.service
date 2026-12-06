@@ -1,0 +1,7 @@
+[Unit]
+Description=Check the cloud agents' connector path (gateway, nginx, tunnel); restart a failed layer except in a security lockdown (2026-12-04)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /opt/corporatetraveldc/private/ctdi-dispatch-internal/scripts/agent-gateway-watchdog.py
+TimeoutStartSec=240
