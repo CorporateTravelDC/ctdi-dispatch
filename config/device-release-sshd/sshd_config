@@ -13,6 +13,13 @@ AllowUsers corporatetraveldc
 PermitRootLogin no
 StrictModes yes
 
+# 2026-12-06 (operator, post-quantum; docs/PQ_CRYPTO.md): hybrid key exchange only. ML-KEM-768 + X25519 first;
+# sntrup761 + X25519 for clients older than OpenSSH 9.9 (8.5 or later). A client that offers only classical key
+# exchange is refused before authentication, so it never reaches the gate. 256-bit ciphers, encrypt-then-MAC only.
+KexAlgorithms mlkem768x25519-sha256,sntrup761x25519-sha512,sntrup761x25519-sha512@openssh.com
+Ciphers chacha20-poly1305@openssh.com,aes256-gcm@openssh.com,aes256-ctr
+MACs hmac-sha2-512-etm@openssh.com,hmac-sha2-256-etm@openssh.com
+
 PubkeyAuthentication yes
 AuthenticationMethods publickey
 PubkeyAcceptedAlgorithms ssh-ed25519,sk-ssh-ed25519@openssh.com

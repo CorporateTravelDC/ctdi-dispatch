@@ -36,7 +36,13 @@ A second OpenSSH daemon, `ctdc-release-sshd.service` (root unit), on **tcp/2242*
 - **The device firewall.** `config/device-access` `SSH_PORT` is now 2242, so in a device lockdown a gate-only device
   reaches only this listener.
 
-The normal sshd and Tailscale SSH on port 22 are untouched.
+The normal sshd and Tailscale SSH on port 22 are untouched by the gate (since 2026-12-06 `config/sshd-pq` pins the
+normal sshd's key exchange separately).
+
+**Post-quantum key exchange (2026-12-06, operator).** The gate accepts only hybrid key exchange:
+`mlkem768x25519-sha256` (OpenSSH 9.9 or later), then `sntrup761x25519-sha512` (8.5 or later), with 256-bit ciphers
+and encrypt-then-MAC MACs. A device whose ssh offers only classical key exchange is refused before authentication
+("no matching key exchange method"), so it never reaches the gate. See `docs/PQ_CRYPTO.md`.
 
 **The tailnet policy admits tcp/2242 already.** The live general layer is Tailscale's default allow-all
 (re-exported 2026-11-29, `tailscale/policy.hujson`), so no policy change is needed. If the general layer is ever
