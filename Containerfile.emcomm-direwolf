@@ -14,7 +14,7 @@ FROM docker.io/library/python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c2
 
 FROM docker.io/library/debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS build
 COPY --from=cacerts /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
-ARG APT_SNAPSHOT=20261130T000000Z
+ARG APT_SNAPSHOT=20261206T000000Z
 RUN printf 'APT::Snapshot "%s";\nAcquire::https::CaInfo "/etc/ssl/certs/ca-certificates.crt";\n' "${APT_SNAPSHOT}" > /etc/apt/apt.conf.d/50snapshot \
  && apt-get update -qq \
  && apt-get install -y --no-install-recommends ca-certificates cmake make gcc g++ libasound2-dev libudev-dev \
@@ -30,7 +30,7 @@ LABEL org.opencontainers.image.title="ctdc-direwolf" \
       org.opencontainers.image.version="1.8.1" \
       org.opencontainers.image.description="Dire Wolf 1.8.1 soft TNC + rtl-sdr (EMCOMM radio containers)"
 COPY --from=cacerts /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
-ARG APT_SNAPSHOT=20261130T000000Z
+ARG APT_SNAPSHOT=20261206T000000Z
 RUN printf 'APT::Snapshot "%s";\nAcquire::https::CaInfo "/etc/ssl/certs/ca-certificates.crt";\n' "${APT_SNAPSHOT}" > /etc/apt/apt.conf.d/50snapshot \
  && apt-get update -qq \
  && apt-get install -y --no-install-recommends ca-certificates rtl-sdr libasound2t64 libudev1 tini \

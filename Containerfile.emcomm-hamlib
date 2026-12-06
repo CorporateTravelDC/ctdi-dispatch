@@ -12,7 +12,7 @@ FROM docker.io/library/debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91
 LABEL org.opencontainers.image.title="ctdc-hamlib" \
       org.opencontainers.image.description="Hamlib rigctld (EMCOMM radio containers)"
 COPY --from=cacerts /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
-ARG APT_SNAPSHOT=20261130T000000Z
+ARG APT_SNAPSHOT=20261206T000000Z
 RUN printf 'APT::Snapshot "%s";\nAcquire::https::CaInfo "/etc/ssl/certs/ca-certificates.crt";\n' "${APT_SNAPSHOT}" > /etc/apt/apt.conf.d/50snapshot \
  && apt-get update -qq \
  && apt-get install -y --no-install-recommends ca-certificates libhamlib-utils tini \
