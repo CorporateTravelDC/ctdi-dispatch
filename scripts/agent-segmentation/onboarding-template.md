@@ -112,6 +112,26 @@ binds. When a task falls in another account's row, hand it over on the board ins
       reads them through the research route. Patches and binaries stay on the
       box, listed by sha256. A cloud agent never assumes /srv is reachable; it
       reads the mirror, and asks on the board if something is missing.
+    - Reading the mirror (operator 2026-12-07, after a weekly reconcile missed a
+      casebook supplement and every draft):
+      - Each drop is its own SUBFOLDER under the dated folder. A listing of the
+        dated folder shows only its `INDEX-*.md` files: open each one and follow
+        its "mirrored as" paths.
+      - A reconcile reads `CURRENT.md`, then EVERY dated folder since the last
+        reconcile, not only the newest.
+      - The mirror runs only below the box's load bar (the measured baseline
+        plus headroom), so a drop can take a while to arrive. If something
+        named on the board is missing, ask there for the path.
+    - Drafts on the mirror (operator 2026-12-07): work in progress for The
+      Executive Standard goes in `drafts-<date>-from-<account>/` with a
+      `STATUS.md` saying what is staged and what is still a draft. Nothing in a
+      private folder mirrors. Drafts and staged pieces count as candidates for a
+      reconcile; they are never "published".
+    - Number and file the same day (operator 2026-12-07): whoever numbers a new
+      casebook entry also files it to the vault that day, as a workspace
+      contribution (task `platform-history-casebook`). Agents cannot edit
+      `Series/platform-history/CASEBOOK.md` itself, because contributions are
+      create-only. The operator appends it.
     - `/srv/ctdc-handoff/status/status.json` -- what you may see of the
       operator's units, timers, containers and journal (states and counts
       only), refreshed every 5 minutes.

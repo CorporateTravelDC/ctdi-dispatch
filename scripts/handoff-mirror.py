@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import datetime
 import hashlib
+import importlib.util
 import json
 import logging
 import os
@@ -62,6 +63,12 @@ STATE = os.getenv("HANDOFF_MIRROR_STATE",
 TEXT_SUFFIXES = (".md", ".txt")
 MAX_BYTES = int(os.getenv("HANDOFF_MIRROR_MAX_BYTES", "262144"))
 LOAD_MAX = float(os.getenv("HANDOFF_MIRROR_LOAD_MAX", "24"))
+# 2026-12-07: the fixed 24 predates the resident local model; the box idles at 25-29, so the mirror ran only in rare
+# quiet windows and drops sat for hours. With no explicit HANDOFF_MIRROR_LOAD_MAX, the bar follows the measured
+# baseline like the relay gate (scripts/load-baseline.py: median_24h + 6, never under 24, capped at 34) and falls
+# back to 24 when the baseline is missing, stale or thin.
+LOAD_HEADROOM, LOAD_CAP = 6.0, 34.0
+BASELINE_SCRIPT = Path(__file__).with_name("load-baseline.py")
 # Start line: files older than this are not mirrored (the 2026-11-03 one-time Codex mirror already
 # covered the backlog; contributions are named <UTC>-<slug>.md, so the IN side compares names).
 SINCE = os.getenv("HANDOFF_MIRROR_SINCE", "2026-11-03T00:00:00Z")
@@ -266,11 +273,24 @@ def write_in_index(rows: list[dict]) -> None:
     os.replace(tmp, IN_DIR / "CURRENT.md")
 
 
+def _load_bar() -> float:
+    """The load above which a run is skipped: an explicit HANDOFF_MIRROR_LOAD_MAX wins, else the baseline gate."""
+    if "HANDOFF_MIRROR_LOAD_MAX" in os.environ:
+        return float(os.environ["HANDOFF_MIRROR_LOAD_MAX"])
+    try:
+        spec = importlib.util.spec_from_file_location("load_baseline_hm", BASELINE_SCRIPT)
+        lb = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(lb)
+        return float(lb.gate(LOAD_MAX, LOAD_HEADROOM, LOAD_CAP))
+    except Exception:                        # the bar must always be computable
+        return LOAD_MAX
+
+
 def main() -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
-    load1 = os.getloadavg()[0]
-    if load1 >= LOAD_MAX:
-        log.info("%s: load1 %.1f >= %.0f, skipped this run", SKILL, load1, LOAD_MAX)
+    load1, bar = os.getloadavg()[0], _load_bar()
+    if load1 >= bar:
+        log.info("%s: load1 %.1f >= %.1f, skipped this run", SKILL, load1, bar)
         return 0
     state = _load_state()
     today = _now().strftime("%Y-%m-%d")

@@ -21,6 +21,8 @@ def mirror(tmp_path, monkeypatch):
     monkeypatch.setenv("HANDOFF_MIRROR_SRV", str(srv))
     monkeypatch.setenv("HANDOFF_MIRROR_STATE", str(tmp_path / "state.json"))
     monkeypatch.setenv("HANDOFF_MIRROR_SINCE", "2026-11-03T00:00:00Z")
+    monkeypatch.setenv("LOAD_BASELINE_STATE", str(tmp_path / "no-baseline.json"))   # the box's real baseline never leaks in
+    monkeypatch.delenv("HANDOFF_MIRROR_LOAD_MAX", raising=False)
     spec = importlib.util.spec_from_file_location("handoff_mirror_t", SCRIPT)
     m = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(m)
@@ -114,3 +116,35 @@ def test_skips_under_load(mirror, monkeypatch):
     monkeypatch.setattr(mirror.os, "getloadavg", lambda: (30.0, 0, 0))
     monkeypatch.setattr(mirror, "mirror_out", lambda *a: pytest.fail("ran under load"))
     assert mirror.main() == 0
+
+
+def _baseline(tmp_path, monkeypatch, median: float, age_s: float = 60, count: int = 100) -> None:
+    import json as _json
+    st = tmp_path / "no-baseline.json"
+    st.write_text(_json.dumps({"median_24h": median, "updated_at": time.time() - age_s, "count": count, "samples": []}))
+    monkeypatch.setenv("LOAD_BASELINE_STATE", str(st))
+
+
+def test_load_bar_follows_the_measured_baseline(mirror, tmp_path, monkeypatch):
+    # 2026-12-07: the box idles at 25-29; a fixed 24 skipped nearly every run, so drops sat for hours.
+    _baseline(tmp_path, monkeypatch, 27.0)
+    assert mirror._load_bar() == 33.0                       # median + 6
+    monkeypatch.setattr(mirror.os, "getloadavg", lambda: (28.0, 0, 0))
+    ran = []
+    monkeypatch.setattr(mirror, "mirror_out", lambda *a: ran.append(1) or [])
+    monkeypatch.setattr(mirror, "mirror_in", lambda *a: [])
+    monkeypatch.setattr(mirror, "write_out_index", lambda *a: None)
+    monkeypatch.setattr(mirror, "write_in_index", lambda *a: None)
+    assert mirror.main() == 0 and ran == [1]                # 28 is normal on this box: it runs
+
+
+def test_load_bar_caps_and_falls_back(mirror, tmp_path, monkeypatch):
+    _baseline(tmp_path, monkeypatch, 31.0)
+    assert mirror._load_bar() == 34.0                       # capped
+    _baseline(tmp_path, monkeypatch, 27.0, age_s=99999)
+    assert mirror._load_bar() == 24.0                       # stale baseline: the old fixed bar
+    _baseline(tmp_path, monkeypatch, 27.0, count=3)
+    assert mirror._load_bar() == 24.0                       # thin baseline: the old fixed bar
+    _baseline(tmp_path, monkeypatch, 27.0)
+    monkeypatch.setenv("HANDOFF_MIRROR_LOAD_MAX", "20")
+    assert mirror._load_bar() == 20.0                       # an explicit setting wins
