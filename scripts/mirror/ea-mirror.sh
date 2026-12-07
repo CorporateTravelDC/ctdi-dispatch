@@ -18,7 +18,7 @@
 #   census/unparsed-7d.txt         SWIM types the census saw but no parser handled, per feed, last 7 days
 #   census/feeds-24h.txt           per feed: handled / unhandled message counts, last 24 h
 #   census/samples/<feed>/<day>/   the census's own (already redacted) samples, last 3 days, as .xml.txt
-#   db/table-sizes.txt, db/demo-snapshots-age.txt
+#   db/table-sizes.txt, db/demo-snapshots-age.txt, db/vault-growth.txt, db/compile-history.txt
 #   UPDATED                        when this run published
 set -euo pipefail
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -99,6 +99,19 @@ WITH s AS (SELECT left(captured_at, 10) AS day, count(*) AS n, sum(octet_length(
 SELECT day, n, b, pg_size_pretty(b) FROM s ORDER BY day;
 SQL
 { echo "# day | rows | payload bytes | size   (demo_snapshots by capture day)"; psql_q "$Q"; } > "$W/db/demo-snapshots-age.txt" 2>&1 || true
+# 2026-12-07 (operator: the longitudinal view of what the vault has learned): counts and dates only, no paths,
+# titles or content. Documents by the day they were indexed and how they came in, plus every compile run.
+cat > "$Q" <<'SQL'
+SELECT 'sample', coalesce(mtime, ''), coalesce(indexed_at, '') FROM vault_documents ORDER BY id LIMIT 3;
+SELECT left(indexed_at, 10) AS day, coalesce(category, '-') AS category, coalesce(ingest_method, '-') AS method, count(*)
+FROM vault_documents GROUP BY 1, 2, 3 ORDER BY 1, 2, 3;
+SQL
+{ echo "# day | category | ingest method | documents   (vault_documents by indexed day; first rows: date format samples)"; psql_q "$Q"; } > "$W/db/vault-growth.txt" 2>&1 || true
+cat > "$Q" <<'SQL'
+SELECT left(started_at, 10) AS day, count(*) AS runs, sum(ok) AS ok, max(derivations), max(concepts), max(compile_seq)
+FROM semantic_compile_runs GROUP BY 1 ORDER BY 1;
+SQL
+{ echo "# day | runs | ok | max derivations | max concepts | last compile_seq   (semantic_compile_runs by day)"; psql_q "$Q"; } > "$W/db/compile-history.txt" 2>&1 || true
 rm -f "$Q"
 
 # ---- census samples (the census already redacts them when it writes them) ------------------------------------
