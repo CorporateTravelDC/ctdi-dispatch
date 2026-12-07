@@ -53,7 +53,11 @@ sudo dnf install -y --setopt=install_weak_deps=False gcc make bzip2 libgcrypt-de
   bzip2-devel readline-devel sqlite-devel gnutls-devel pinentry </dev/null >/dev/null
 echo "   installed"
 
-export PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig"
+# 2026-12-06 fix (first run: "nPth not found"): the system .pc files live in /usr/lib64/pkgconfig on 64-bit Fedora;
+# `--with-npth-prefix=/usr` made gpgrt-config look in /usr/lib/pkgconfig and miss npth.pc. Search our prefix first,
+# then the system's own pkg-config path (asked from pkg-config, so lib64 is not hard-coded).
+SYS_PC="$(pkg-config --variable pc_path pkg-config 2>/dev/null || echo /usr/lib64/pkgconfig:/usr/share/pkgconfig)"
+export PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig:$SYS_PC"
 export CPPFLAGS="-I$PREFIX/include"
 export LDFLAGS="-L$PREFIX/lib -Wl,-rpath,$PREFIX/lib"
 rm -rf "$WORK"; mkdir -p "$WORK"
@@ -68,7 +72,7 @@ for p in "${PKGS[@]}"; do
     libassuan-*|libksba-*) ./configure "${common[@]}" --with-libgpg-error-prefix="$PREFIX" </dev/null > configure.log 2>&1 ;;
     gnupg-*) ./configure "${common[@]}" --sysconfdir="$PREFIX/etc" --localstatedir=/var \
                --with-libgpg-error-prefix="$PREFIX" --with-libassuan-prefix="$PREFIX" --with-ksba-prefix="$PREFIX" \
-               --with-libgcrypt-prefix=/usr --with-npth-prefix=/usr --with-pinentry-pgm=/usr/bin/pinentry \
+               --with-libgcrypt-prefix=/usr --with-pinentry-pgm=/usr/bin/pinentry \
                --disable-ldap </dev/null > configure.log 2>&1 ;;
   esac || { tail -25 configure.log; die "$p: configure failed"; }
   nice -n 19 make -j"$JOBS" </dev/null > make.log 2>&1 || { tail -25 make.log; die "$p: build failed"; }

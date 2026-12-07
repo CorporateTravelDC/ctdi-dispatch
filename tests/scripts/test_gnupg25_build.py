@@ -46,3 +46,11 @@ def test_prefix_and_relay_discipline():
         if re.search(r"\bsudo\b", ln) and not ln.lstrip().startswith("#") and "sudo -n true" not in ln:
             assert "</dev/null" in ln, ln
     assert "relay-wait-load.sh" in S and "nice -n 19 make" in S
+
+
+def test_npth_is_found_through_the_system_pkg_config_path():
+    # 2026-12-06: --with-npth-prefix=/usr sent gpgrt-config to /usr/lib/pkgconfig; Fedora's npth.pc is in lib64
+    code = "\n".join(ln for ln in S.splitlines() if not ln.lstrip().startswith("#"))
+    assert "--with-npth-prefix" not in code
+    assert "pkg-config --variable pc_path pkg-config" in S
+    assert 'export PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig:$SYS_PC"' in S
