@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Operator-only install of reviewed, signed heavy-job profiles; optional pilot."""
 import argparse
+import fcntl
 import hashlib
 import importlib.util
 import json
@@ -11,6 +12,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import time
 
 ROOT=Path(__file__).resolve().parents[1]
 PRODUCTION=Path('/opt/corporatetraveldc/private/ctdi-dispatch-internal')
@@ -66,7 +68,30 @@ def planned(root,home,p):
     return pairs,retired
 
 
-def install(p,home):
+def restamp(m,p):
+    """2026-12-08 (casebook P75, G56): the pool state is stamped with a hash of the manager's code and policy
+    (heavy-job-policy.fingerprint). A changed manager then refuses every start and admission ("drain old policy
+    before replacing it"), and nothing re-stamped it: rbase's patch bricked the pool for seven hours. A DRAINED
+    pool (no lease, nothing queued) is re-stamped here, with a backup; one that is not drained is refused."""
+    path=m.STATE/'state.json'
+    if not path.exists():return 'fresh'
+    if path.is_symlink():raise RuntimeError('unsafe pool state path')
+    fd=os.open(m.STATE/'policy.lock',os.O_CREAT|os.O_RDWR|os.O_NOFOLLOW,0o600)
+    try:
+        fcntl.flock(fd,fcntl.LOCK_EX)
+        state=json.loads(path.read_text())
+        if state.get('fingerprint')==m.fingerprint():return 'current'
+        if state.get('leases') or state.get('queue'):
+            raise RuntimeError('pool not drained: jobs hold a slot or are queued under the old policy; reinstall once they finish')
+        m.save(path.with_name('state.json.pre-restamp-'+time.strftime('%Y%m%dT%H%M%SZ',time.gmtime())),state)
+        m.save(path,{'fingerprint':m.fingerprint(),'boot_id':m.boot_id(),'queue':{},'leases':{},
+                     'ticket':int(state.get('ticket') or 0),'manager':{}})
+        return 'restamped'
+    finally:
+        os.close(fd)
+
+
+def install(p,home,m=None):
     names=set(p['members'])|{'corporatetraveldc-brain-swap-guard.service'}
     raw=run(['systemctl','--user','show',*sorted(names),'-p','Id,ActiveState'])
     # No running job is stopped or restarted. A timer race after this check
@@ -89,10 +114,14 @@ def install(p,home):
         os.replace(temp,dest)
     for path in retired:path.unlink()
     run(['systemctl','--user','daemon-reload'])
+    stamp=restamp(m,p) if m is not None else 'not-checked'
     run(['systemctl','--user','enable','--now','corporatetraveldc-heavy-job-manager.service'])
+    if stamp=='restamped':
+        run(['systemctl','--user','reset-failed','corporatetraveldc-heavy-job-manager.service',*sorted(p['members'])])
+        run(['systemctl','--user','restart','corporatetraveldc-heavy-job-manager.service'])
     run(['systemctl','--user','enable','--now','corporatetraveldc-brain-capacity-review.timer'])
     print(json.dumps({'installed':True,'members':len(p['members']),'max_parallel':2,
-                      'member_timers_changed':False,'backup':str(backup)}),flush=True)
+                      'member_timers_changed':False,'pool_state':stamp,'backup':str(backup)}),flush=True)
 
 
 def main():
@@ -106,7 +135,7 @@ def main():
         run(['/usr/bin/python3','-B',str(ROOT/'scripts/render-heavy-job-profiles.py'),'--check'])
         spec=importlib.util.spec_from_file_location('signed_heavy_policy',ROOT/'scripts/heavy-job-policy.py')
         m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m);p=m.policy()
-        install(p,Path.home())
+        install(p,Path.home(),m)
         if args.pilot:
             receipt=Path('/srv/ctdc-codex')/('heavy-policy-pilot-'+m.datetime.now(m.timezone.utc).strftime('%Y%m%dT%H%M%SZ')+'.json')
             result=m.pilot(['corporatetraveldc-semantic-compile-daily.service','corporatetraveldc-second-brain-rss.service'],p,receipt)

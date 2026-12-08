@@ -213,6 +213,10 @@ KINDS: dict[tuple[str, str], Rule] = {
     ("platform_ops", "artcc_first_drop"): _S(first=4, identity=("state", "day")),
     ("platform_ops", "ground_stop_wide"): Rule("ops", identity=("state",),
                                                note="wide on / cleared; hysteresis in ground_stop_tripwire"),
+    # 2026-12-08: equipment-coded stops at several facilities (watch p3 at 2, cluster p4 at 3), once per
+    # level per episode; the 11-13 national stop's lead signal
+    ("platform_ops", "equipment_watch"): _S(first=3, identity=("level", "episode")),
+    ("platform_ops", "equipment_cluster"): _S(first=4, identity=("level", "episode")),
     # agent-lapse escalation: nudge (p2) at 6 h, email (p3) at 12 h, escalate (p4) at 24 h -- once each
     # per silence episode (the episode is the account's last-activity time)
     ("platform_ops", "agent_lapse_nudge"): _S(first=2, identity=("stage", "episode")),

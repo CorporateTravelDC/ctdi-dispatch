@@ -336,3 +336,37 @@ def test_units_are_timers_without_requires_and_call_the_sentinel_script():
         assert f"scripts/platform-sentinel.py {arg}" in svc
         assert "Persistent=true" in tmr and "RandomizedDelaySec=" in tmr
         assert "Requires=" not in tmr.replace("# no Requires=", "")
+
+
+# ------------------------------------------------------------------ equipment-coded stops (2026-12-08)
+def _eqrow(t, fac, reason, start):
+    return {"type": t, "facility": fac, "source": "tfms",
+            "raw_json": json.dumps({"reason": reason, "start_time": ep(start), "end_time": ep(start) + 3600})}
+
+
+def test_equipment_kinds_are_registered():
+    assert reg.resolve("platform_ops", "equipment_watch").first == 3
+    assert reg.resolve("platform_ops", "equipment_cluster").first == 4
+
+
+def test_equipment_cluster_fires_on_three_facilities_and_ignores_weather():
+    rows = [_eqrow("GS", "KORD", "EQUIPMENT", "2026-11-13T20:10:00Z"),
+            _eqrow("GS", "KMDW", "EQUIPMENT", "2026-11-13T20:17:00Z"),
+            _eqrow("STOP", "BOS", "EQ:FREQUENCY", "2026-11-13T20:24:00Z"),
+            _eqrow("GS", "LGA", "WX:Low Ceilings", "2026-11-13T20:20:00Z"),
+            _eqrow("MIT", "IAD", "EQ:FREQ ISSUES", "2026-11-13T20:21:00Z")]   # MIT never counts
+    ev = gst.parse_eq_rows(rows)
+    assert [e.facility for e in ev] == ["ORD", "MDW", "BOS"]
+    out = gst.eq_replay(ev, ep("2026-11-13T18:00:00Z"), ep("2026-11-14T04:00:00Z"))
+    assert [(o["event"], o["at_fmt"][:16]) for o in out] == [
+        ("equipment_watch", gst.ps.fmt(ep("2026-11-13T20:17:00Z"))[:16]),
+        ("equipment_cluster", gst.ps.fmt(ep("2026-11-13T20:24:00Z"))[:16])]
+
+
+def test_equipment_starts_outside_the_window_do_not_cluster():
+    rows = [_eqrow("GS", "KORD", "EQUIPMENT", "2026-11-13T12:00:00Z"),
+            _eqrow("GS", "KMDW", "EQUIPMENT", "2026-11-13T13:00:00Z"),
+            _eqrow("STOP", "BOS", "EQ:FREQUENCY", "2026-11-13T14:00:00Z")]
+    ev = gst.parse_eq_rows(rows)
+    assert gst.eq_state(ev, ep("2026-11-13T14:00:00Z"))["level"] is None
+    assert gst.eq_replay(ev, ep("2026-11-13T00:00:00Z"), ep("2026-11-14T00:00:00Z")) == []

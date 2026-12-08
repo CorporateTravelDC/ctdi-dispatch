@@ -317,6 +317,7 @@ The coverage test (`tests/docs/test_glossary.py`) requires every all-caps word u
 - SQL, HTTP or Containerfile keyword quoted from code. ATTRS, CHECK, CMD, COPY, CREATE, DELETE, DESC, FROM, GET, HEAD, INDEX, LIMIT, NULL, ORDER, POST, PUT, READ, SELECT, TABLE, UPDATE, WHERE.
 - Name of a file, variable, placeholder or UI label, not a term. ALLOW, CLAUDE, CTUID, CURRENT, GLOBE, LIVE-ETC, PGDATA, README, SEQ, SLUG, VERIFY.
 - ICAO airport location code: a place name, not vocabulary. EDDF, EDDM, EGLL, EHAM, KATL, KBOS, KDEN, KDFW, KIAH, KJFK, KLAS, KLAX, KORD, KSEA, KSFO, LEMD, LLBG, OEJN, OMDB.
+- IATA airport location code: a place name, not vocabulary. ORD.
 - Country name abbreviation: a place name, not vocabulary. UAE.
 - NWS forecast office code: a place name, not vocabulary. AKQ, CTP, LWX.
 - Audit finding number, not vocabulary. DP-5, NEW-3, R04-GAP, SR-1.

@@ -5,6 +5,11 @@ end times, plus the NAS Status REST rows) every 5 minutes and fires on:
 
   wide        GS programs in effect at WIDE_N or more distinct airports at once (default 5)
   watched leg a GS or GDP in effect at a watched flight's origin or destination today
+  equipment   2026-12-08 (casebook): new ground stops or STOPs coded for equipment (reason EQ..., EQUIPMENT)
+              at EQ_WATCH_N (2, p3) or EQ_CLUSTER_N (3, p4) distinct facilities within EQ_WINDOW_S (30 min).
+              Weather and volume programs never count. Replayed over every stored TFMS row (10-22..12-08):
+              one cluster, 2026-11-13 20:24Z (BOS, MDW, ORD), 30 min before the national stop (ADVZY 111,
+              20:54Z); the wide rule above missed that day (never more than 4 airports with their own GS).
 
 Pushes go through the parity gate once per state change (ops kind ground_stop_wide; aviation kind
 ground_stop_watched_leg per watch + program), so a program that stays in effect does not re-alert.
@@ -21,6 +26,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from dataclasses import dataclass
 
 from common import platform_sentinels as ps
@@ -33,6 +39,12 @@ WIDE_HYST = int(os.environ.get("GS_TRIPWIRE_WIDE_HYST", "2"))
 STEP_S = 300
 REST_SPAN_S = 30 * 60
 WATCH_TYPES = ("GS", "GDP")
+EQ_TYPES = ("GS", "STOP")
+EQ_RX = re.compile(r"^\s*(EQ\b|EQ:|EQUIP)", re.I)
+EQ_WINDOW_S = int(os.environ.get("GS_TRIPWIRE_EQ_WINDOW_S", "1800"))
+EQ_WATCH_N = int(os.environ.get("GS_TRIPWIRE_EQ_WATCH_N", "2"))
+EQ_CLUSTER_N = int(os.environ.get("GS_TRIPWIRE_EQ_CLUSTER_N", "3"))
+EQ_REARM_S = 6 * 3600
 
 
 @dataclass(frozen=True)
@@ -112,6 +124,65 @@ def replay(programs: list[Program], start: float, end: float, watches: list[dict
     return events
 
 
+@dataclass(frozen=True)
+class EqStart:
+    start: float
+    facility: str
+    type: str
+    reason: str
+
+
+def parse_eq_rows(rows: list[dict]) -> list[EqStart]:
+    """Equipment-coded GS/STOP starts, one per (type, facility, reason, start)."""
+    seen = {}
+    for r in rows:
+        if (r.get("type") or "").upper() not in EQ_TYPES:
+            continue
+        try:
+            raw = json.loads(r.get("raw_json") or "{}")
+        except ValueError:
+            continue
+        reason, start = str(raw.get("reason") or ""), raw.get("start_time")
+        if not start or not EQ_RX.search(reason):
+            continue
+        e = EqStart(float(start), _airport(r.get("facility")) or "?", r["type"].upper(), reason)
+        seen[(e.type, e.facility, e.reason, round(e.start))] = e
+    return sorted(seen.values(), key=lambda e: e.start)
+
+
+def eq_state(events: list[EqStart], t: float) -> dict:
+    """Facilities with an equipment-coded start in the EQ_WINDOW_S before t, and the level they reach."""
+    win = [e for e in events if t - EQ_WINDOW_S <= e.start <= t]
+    fac = sorted({e.facility for e in win})
+    level = "cluster" if len(fac) >= EQ_CLUSTER_N else "watch" if len(fac) >= EQ_WATCH_N else None
+    return {"level": level, "facilities": fac, "first": min((e.start for e in win), default=None),
+            "reasons": sorted({e.reason for e in win})}
+
+
+def eq_replay(events: list[EqStart], start: float, end: float) -> list[dict]:
+    """Watch / cluster firings between start and end, once per level per episode (re-armed after 6 h)."""
+    out, last = [], {"watch": -1e18, "cluster": -1e18}
+    for e in events:
+        if not (start <= e.start <= end):
+            continue
+        st = eq_state(events, e.start)
+        for lvl in ("watch", "cluster"):
+            reached = st["level"] == lvl or (lvl == "watch" and st["level"] == "cluster")
+            if reached and e.start - last[lvl] > EQ_REARM_S:
+                last[lvl] = e.start
+                out.append({"at": e.start, "at_fmt": ps.fmt(e.start), "event": f"equipment_{lvl}",
+                            "facilities": st["facilities"], "reasons": st["reasons"]})
+    return out
+
+
+def _fetch_eq(since: float) -> list[EqStart]:
+    from common import db
+    with db.conn() as c:
+        rows = c.execute("SELECT program_id, type, facility, source, raw_json FROM nas_programs "
+                         "WHERE type IN ('GS','STOP') AND source = 'tfms' AND fetched_at >= ?", (since,)).fetchall()
+    return parse_eq_rows([dict(r) for r in rows])
+
+
 def _fetch(since: float | None = None) -> list[Program]:
     from common import db
     with db.conn() as c:
@@ -157,7 +228,22 @@ def run() -> dict:
                 title=f"{w['type']} at {w['facility']}: {w['identifier']}", priority=4,
                 vertical="aviation", topic="flight-alerts", entity=str(w["watch_id"]),
                 detail={"program_id": w["program_id"], "state": "in_effect"})
-    report = {"generated": ps.fmt(now), "wide_n": WIDE_N, **st}
+    try:
+        eq_events = _fetch_eq(now - 12 * 3600)
+    except Exception as e:   # noqa: BLE001 -- the wide and watched-leg rules above must still report
+        ps.log.warning("%s: equipment rule skipped (%s)", NAME, type(e).__name__)
+        eq_events = []
+    eq = eq_state(eq_events, now)
+    if eq["level"]:
+        episode = str(int(eq["first"] // EQ_REARM_S))
+        n = len(eq["facilities"])
+        ps.push("equipment_cluster" if eq["level"] == "cluster" else "equipment_watch",
+                (f"Equipment-coded stops at {n} facilities within {EQ_WINDOW_S // 60} min: "
+                 f"{', '.join(eq['facilities'][:12])} (first {ps.fmt(eq['first'])}; {', '.join(eq['reasons'][:3])}). "
+                 "Not weather or volume: check the ATCSCC advisories now."),
+                title=f"Equipment stops: {n} facilities", priority=4 if eq["level"] == "cluster" else 3,
+                entity="nas-equipment", detail={"level": eq["level"], "episode": episode})
+    report = {"generated": ps.fmt(now), "wide_n": WIDE_N, **st, "equipment": eq}
     ps.write_report(NAME, report)
     return report
 
@@ -168,7 +254,8 @@ def run_replay(start_iso: str, end_iso: str) -> dict:
     if start is None or end is None or end <= start:
         raise ValueError("replay needs START < END, ISO-8601 UTC")
     programs = _fetch(since=start - 24 * 3600)
-    events = replay(programs, start, end)
+    events = sorted(replay(programs, start, end) + eq_replay(_fetch_eq(start - 24 * 3600), start, end),
+                    key=lambda e: e["at"])
     report = {"replay": [ps.fmt(start), ps.fmt(end)], "wide_n": WIDE_N, "events": events,
               "limits": "TFMS rows replay from their own start/end; REST rows only near their last sighting"}
     ps.write_report(f"{NAME}-replay", report)

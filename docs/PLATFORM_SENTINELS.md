@@ -22,7 +22,7 @@ directly on `ops-health` (and by email where stated).
 |---|---|---|---|---|
 | 1 | per-watch plan guard | (poller, `common/fdps_predeparture.py`) | every poller tick | "FDPS plan not yet visible (TFMS has the schedule)" 45 min before departure; "airborne with no FDPS plan" once airborne |
 | 2 | plan coverage | `corporatetraveldc-plan-coverage-sentinel.timer` | daily 04:40Z + up to 15 min, previous UTC day | an operator's coverage moving 20 points or more against its trailing 14-day median |
-| 3 | ground-stop tripwire | `corporatetraveldc-ground-stop-tripwire.timer` | every 5 min | ground stops at 5 or more airports at once (off again at 3 or fewer); a GS or GDP at a watched flight's airport |
+| 3 | ground-stop tripwire | `corporatetraveldc-ground-stop-tripwire.timer` | every 5 min | ground stops at 5 or more airports at once (off again at 3 or fewer); a GS or GDP at a watched flight's airport; equipment-coded stops at 2 (p3) or 3 (p4) facilities within 30 min |
 | 4 | per-centre first messages | `corporatetraveldc-artcc-sentinel.timer` | daily 05:10Z + up to 15 min, previous UTC day | a centre's first-message count down more than 60 % against its trailing median, or at zero |
 | 5 | agent lapse | `corporatetraveldc-agent-lapse-sentinel.timer` | every 30 min | 6 h nudge, 12 h email, 24 h escalation; dismissal by SSH or the console. ChatGPT is excluded since 2026-11-27 (kept by #6) |
 | 6 | cloud-agent link keeper | `corporatetraveldc-gateway-hold-sentinel.timer` | every 6 h | a week before a hold or refresh grant lapses; a watched connector with no hold (weekly); the Cowork daily check-in tripwire (30 h quiet) |
@@ -52,6 +52,20 @@ finds two wide episodes at the default of 5 airports: 2026-11-12 18:45Z (13:45 E
 (19:15 ET), the New York area plus Boston and Philadelphia; and 11-14 02:10Z (11-13 21:10 ET) to
 04:20Z (23:20 ET), Newark, Minneapolis, Chicago O'Hare, San Diego and Seattle. Without the hysteresis
 the same window flapped on and off every few minutes.
+
+**The wide rule did not catch the 11-13 national stop (corrected 2026-12-08).** The episodes above
+are weather days either side of it. The national stop (ATCSCC advisory 111, 20:54Z, 15:54 ET) is not
+stored as per-airport rows, and no more than 4 airports had their own stop at once, so the wide rule
+never fired during it. Lowered to 3 airports it fires at 21:00Z, 6 minutes after the FAA.
+
+**Equipment rule (2026-12-08).** What did lead that day was the reason code. Ground stops and STOP
+restrictions whose reason is equipment (`EQ...`, `EQUIPMENT`; weather, volume and staffing never
+count) at 2 distinct facilities within 30 minutes push a p3 watch, and at 3 a p4 cluster, once per
+level per 6-hour episode (`equipment_watch`, `equipment_cluster`). Replayed over every stored TFMS row
+(2026-10-22..12-08, 55 equipment-coded starts): one watch on 10-28 14:24Z (DCA, SAV), a watch on 11-13
+at 20:17Z (MDW, ORD) and the only cluster, 11-13 20:24Z (15:24 ET: BOS, MDW, ORD), 30 minutes before
+the national stop. Limits: TFMS reason codes are in the stored rows from 10-22 only, so the history is
+seven weeks; equipment stops coded as weather would not count.
 
 ### 4. Per-centre first messages
 

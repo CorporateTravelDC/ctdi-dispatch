@@ -74,3 +74,39 @@ def test_agent_cannot_install_operator_units(monkeypatch):
     monkeypatch.setattr(m.argparse.ArgumentParser,'parse_args',lambda self:SimpleNamespace(pilot=False))
     monkeypatch.setattr(m,'run',lambda *a,**kw:pytest.fail('agent installation'))
     assert m.main()==77
+
+
+# 2026-12-08 (casebook P75, G56): a changed manager must not brick a drained pool, and must not steal a busy one.
+def _pool(tmp_path,state):
+    from types import SimpleNamespace as NS
+    st=tmp_path/'pool';st.mkdir()
+    if state is not None:(st/'state.json').write_text(json.dumps(state))
+    saved={}
+    def save(path,data,mode=0o600):path.write_text(json.dumps(data));saved[path.name]=data
+    return NS(STATE=st,fingerprint=lambda:'new',boot_id=lambda:'boot-1',save=save),saved
+
+
+def test_drained_pool_with_an_old_fingerprint_is_restamped_with_a_backup(tmp_path):
+    m=load('install-heavy-job-policy.py')
+    hjp,saved=_pool(tmp_path,{'fingerprint':'old','queue':{},'leases':{},'ticket':7})
+    assert m.restamp(hjp,{})=='restamped'
+    assert saved['state.json']['fingerprint']=='new' and saved['state.json']['ticket']==7
+    assert any(k.startswith('state.json.pre-restamp-') and v['fingerprint']=='old' for k,v in saved.items())
+
+
+@pytest.mark.parametrize('busy',[{'leases':{'corporatetraveldc-x.service':{}},'queue':{}},
+                                 {'leases':{},'queue':{'corporatetraveldc-x.service':{}}}])
+def test_pool_that_is_not_drained_is_refused(tmp_path,busy):
+    m=load('install-heavy-job-policy.py')
+    hjp,saved=_pool(tmp_path,{'fingerprint':'old',**busy})
+    with pytest.raises(RuntimeError,match='not drained'):m.restamp(hjp,{})
+    assert not saved
+
+
+def test_current_or_missing_state_is_left_alone(tmp_path):
+    m=load('install-heavy-job-policy.py')
+    hjp,saved=_pool(tmp_path,{'fingerprint':'new','queue':{},'leases':{}})
+    assert m.restamp(hjp,{})=='current' and not saved
+    (tmp_path/'b').mkdir()
+    hjp2,saved2=_pool(tmp_path/'b',None)
+    assert m.restamp(hjp2,{})=='fresh' and not saved2

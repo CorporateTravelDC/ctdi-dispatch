@@ -113,6 +113,17 @@ workload receipts. Semantic acceptance also requires an advancing, coherent
 sentinel/database/success-ledger sequence. Its receipt is readable by the agent
 in `/srv/ctdc-codex/`. Existing failed jobs remain visible to the capacity review.
 
+**A changed manager re-stamps a drained pool (2026-12-08, casebook P75/G56).** The pool
+state carries a fingerprint of `scripts/heavy-job-policy.py` and its config. When either
+changes, the manager refuses every start and admission ("drain old policy before
+replacing it") until the state matches. The installer now re-stamps it, keeping a
+`state.json.pre-restamp-<UTC>` backup, only when the pool is drained: no job holds a
+slot and nothing is queued. Otherwise it refuses and changes nothing. Its JSON line
+reports `pool_state` (`fresh`, `current` or `restamped`). After a re-stamp it clears the
+failures the old fingerprint caused and restarts the manager. Relays that change the
+manager also stop it before applying the patch, because the manager fails its own
+manifest check on an unsigned tree.
+
 Graph, index, archive and trains/yachts recovery, a full fleet refresh and the
 shared-context migration each require their own acceptance. A successful build
 or a cleared failed-unit flag is not evidence of successful scheduled work.

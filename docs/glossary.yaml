@@ -480,6 +480,8 @@ ignore:
     terms: [README, CLAUDE, CTUID, PGDATA, SLUG, GLOBE, LIVE-ETC, ALLOW, CURRENT, SEQ, VERIFY]
   - reason: "ICAO airport location code: a place name, not vocabulary."
     terms: [EDDF, EDDM, EGLL, EHAM, KATL, KBOS, KDEN, KDFW, KIAH, KJFK, KLAS, KLAX, KORD, KSEA, KSFO, LEMD, LLBG, OEJN, OMDB]
+  - reason: "IATA airport location code: a place name, not vocabulary."
+    terms: [ORD]
   - reason: "Country name abbreviation: a place name, not vocabulary."
     terms: [UAE]
   - reason: "NWS forecast office code: a place name, not vocabulary."
