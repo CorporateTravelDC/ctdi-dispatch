@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
-# scripts/gnupg/build-gnupg25.sh -- build GnuPG 2.5 side by side in /opt/gnupg-2.5 (operator 2026-12-06; docs/GNUPG25.md).
+# scripts/gnupg/build-gnupg25.sh -- build GnuPG 2.5 into /usr/local (operator 2026-12-06, 12-07; docs/GNUPG25.md).
 #
 # Why: Fedora (44, 45 and Rawhide) ships GnuPG 2.4.9, end of life upstream since 2026-06-30. GnuPG 2.5 is the supported
 # series and adds Kyber (ML-KEM) encryption. Nothing in Fedora replaces 2.4, so 2.5 is built from the upstream
-# release tarballs into its own prefix. System 2.4 stays for dnf/rpm and for signing until the switch is made
-# deliberately (docs/GNUPG25.md, "Switching signing").
+# release tarballs. 2026-12-07 (operator: "default locations, not /opt"): the prefix is /usr/local, the standard place
+# for locally built software and ahead of /usr/bin on every PATH (yours, root's, sudo's secure_path), so plain `gpg`
+# is 2.5. Fedora's 2.4.9 stays in /usr/bin, package-owned: replacing it would be undone by the next dnf update.
+# The libraries install under /usr/local/lib, which is not on the system loader path; gnupg finds them by rpath.
 #
 #   build-gnupg25.sh SRC_DIR     run as corporatetraveldc with sudo already warm (dnf build deps + `make install`)
 #
@@ -14,7 +16,9 @@
 # The selftest at the end uses a throwaway GNUPGHOME only: it never touches ~/.gnupg or the running agent.
 set -euo pipefail
 SRC="${1:?usage: build-gnupg25.sh SRC_DIR}"
-PREFIX=/opt/gnupg-2.5
+PREFIX="${GNUPG25_PREFIX:-/usr/local}"
+OLD_PREFIX=/opt/gnupg-2.5            # the 2026-12-06 side-by-side install, removed after a passing selftest
+SYS_GPG=/usr/bin/gpg SYS_GPGV=/usr/bin/gpgv   # Fedora's own tools: on PATH, gpg/gpgv are 2.5 once installed
 WORK="${XDG_CACHE_HOME:-$HOME/.cache}/ctdc-gnupg25-build"
 JOBS="${GNUPG25_JOBS:-2}"
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -36,15 +40,15 @@ sudo -n true </dev/null 2>/dev/null || die "sudo is not warm (start through /srv
 
 step "1. verify sources (pinned sha256 + release-key signatures)"
 KR="$(mktemp -d)"; trap 'rm -rf "$KR"' EXIT
-gpg --homedir "$KR" --batch --no-autostart --show-keys --with-colons "$SRC/signature_key.asc" </dev/null 2>/dev/null \
+"$SYS_GPG" --homedir "$KR" --batch --no-autostart --show-keys --with-colons "$SRC/signature_key.asc" </dev/null 2>/dev/null \
   | awk -F: '$1=="pub"{getline; print $10}' | sort -u > "$KR/in-file"
 printf '%s\n' $RELEASE_KEYS | sort -u > "$KR/pinned"
 [[ -z "$(comm -23 "$KR/in-file" "$KR/pinned")" ]] || die "signature_key.asc holds a primary key that is not pinned"
-gpg --homedir "$KR" --batch --no-autostart --dearmor < "$SRC/signature_key.asc" > "$KR/release.gpg" 2>/dev/null
+"$SYS_GPG" --homedir "$KR" --batch --no-autostart --dearmor < "$SRC/signature_key.asc" > "$KR/release.gpg" 2>/dev/null
 for p in "${PKGS[@]}"; do
   f="$SRC/$p.tar.bz2"
   [[ "$(sha256sum "$f" | cut -d' ' -f1)" == "${SHA[$p]}" ]] || die "$p: sha256 does not match the pin"
-  gpgv --keyring "$KR/release.gpg" "$f.sig" "$f" </dev/null >/dev/null 2>&1 || die "$p: signature does not verify"
+  "$SYS_GPGV" --keyring "$KR/release.gpg" "$f.sig" "$f" </dev/null >/dev/null 2>&1 || die "$p: signature does not verify"
   echo "   $p: sha256 pinned, signature good"
 done
 
@@ -95,12 +99,18 @@ FPR="$("${G[@]}" --list-keys --with-colons </dev/null | awk -F: '$1=="fpr"{print
 printf 'gnupg 2.5 selftest\n' > "$T/msg.txt"
 "${G[@]}" --detach-sign -o "$T/msg.sig" "$T/msg.txt" </dev/null
 "${G[@]}" --export "$FPR" > "$T/pub.gpg" </dev/null
-gpgv --keyring "$T/pub.gpg" "$T/msg.sig" "$T/msg.txt" </dev/null >/dev/null 2>&1 \
+"$SYS_GPGV" --keyring "$T/pub.gpg" "$T/msg.sig" "$T/msg.txt" </dev/null >/dev/null 2>&1 \
   || die "a 2.5 signature does not verify with the system gpgv (2.4)"
-echo "   2.5 signature verifies with system gpgv 2.4: OK"
+echo "   2.5 signature verifies with Fedora's gpgv 2.4 ($SYS_GPGV): OK"
 "${G[@]}" --quick-add-key "$FPR" ky768_cv25519 encr never </dev/null >/dev/null 2>&1 \
   || die "could not add a Kyber (ML-KEM-768 + X25519) encryption subkey"
 "${G[@]}" --trust-model always -r "$FPR" -e -o "$T/msg.gpg" "$T/msg.txt" </dev/null
 "${G[@]}" -d "$T/msg.gpg" </dev/null 2>/dev/null | cmp -s - "$T/msg.txt" || die "Kyber encrypt/decrypt round trip failed"
 echo "   Kyber (ky768_cv25519) encrypt/decrypt round trip: OK"
-echo "build-gnupg25: done. $("$G25" --version </dev/null | head -1) in $PREFIX; system $(gpg --version </dev/null | head -1) unchanged."
+if [[ "$PREFIX" != "$OLD_PREFIX" && -d "$OLD_PREFIX" ]]; then
+  step "5. remove the old side-by-side install ($OLD_PREFIX); the selftest above passed"
+  sudo rm -rf --one-file-system -- "$OLD_PREFIX" </dev/null
+  echo "   removed"
+fi
+command -v gpg | grep -qx "$PREFIX/bin/gpg" || echo "   !! gpg on this PATH is $(command -v gpg), not $PREFIX/bin/gpg: check PATH order"
+echo "build-gnupg25: done. $("$G25" --version </dev/null | head -1) in $PREFIX; Fedora's $("$SYS_GPG" --version </dev/null | head -1) unchanged in /usr/bin."
