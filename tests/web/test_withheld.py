@@ -355,3 +355,52 @@ def test_pinned_fingerprint_reads_only_the_operator_key():
     assert real.pinned_fingerprint() == PIN                              # the tree's security/signing.env
     assert real.parse_validsig(_validsig("A" * 40, PIN)) == ("A" * 40, PIN)
     assert real.parse_validsig("[GNUPG:] BADSIG x") == ("", "")
+
+
+# -- 2026-12-08: the two Tier-0 routes the 11-24 review found unscreened ---------------------------------------
+def _adsb_feed(monkeypatch):
+    import requests
+
+    class R:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            lat, lon = web_main._ADSB_DEFAULT_LAT, web_main._ADSB_DEFAULT_LON
+            return {"aircraft": [{"hex": LISTED["hex"], "r": LISTED["registration"], "flight": LISTED["callsign"],
+                                  "lat": lat, "lon": lon},
+                                 {"hex": PLAIN["hex"], "r": PLAIN["registration"], "flight": PLAIN["callsign"],
+                                  "lat": lat, "lon": lon}]}
+    monkeypatch.setattr(requests, "get", lambda *a, **k: R())
+    web_main._ADSB_CACHE.clear()
+
+
+def test_adsb_route_withholds_listed_aircraft_from_anonymous_callers(env, monkeypatch):
+    _adsb_feed(monkeypatch)
+    body = env["client"].get("/api/v1/adsb").json()
+    assert [a["hex"] for a in body["aircraft"]] == [PLAIN["hex"]] and body["withheld"] == 1 and body["count"] == 1
+    again = env["client"].get("/api/v1/adsb").json()          # served from the cache: still screened
+    assert [a["hex"] for a in again["aircraft"]] == [PLAIN["hex"]]
+
+
+def test_adsb_route_reveals_to_a_pass_holder_and_fails_closed(env, monkeypatch):
+    _adsb_feed(monkeypatch)
+    body = env["client"].get("/api/v1/adsb", headers={w.PASS_HEADER: _token("ladd.view")}).json()
+    assert {a["hex"] for a in body["aircraft"]} == {LISTED["hex"], PLAIN["hex"]} and "withheld" not in body
+    monkeypatch.setattr(db, "faa_ladd_hex_batch", lambda x: (_ for _ in ()).throw(RuntimeError("down")))
+    web_main._ADSB_CACHE.clear()
+    closed = env["client"].get("/api/v1/adsb").json()
+    assert closed["aircraft"] == [] and closed["withheld"] == 2
+
+
+def test_fids_arrivals_withholds_listed_flights(env, monkeypatch):
+    from web.routes import fids as fids_routes
+    rows = [{"source": "swim", "flight_id": LISTED["callsign"]}, {"source": "swim", "flight_id": PLAIN["callsign"]}]
+    monkeypatch.setattr(fids_routes, "resolve_arrivals",
+                        lambda a, c, m: {"airport": a, "source_used": "swim", "results": [dict(r) for r in rows],
+                                         "note": None})
+    airport = fids_routes.SUPPORTED_HUB_AIRPORTS[0]
+    body = env["client"].get(f"/api/v1/fids/{airport}/arrivals").json()
+    assert [r["flight_id"] for r in body["results"]] == [PLAIN["callsign"]] and body["withheld"] == 1
+    held = env["client"].get(f"/api/v1/fids/{airport}/arrivals", headers={w.PASS_HEADER: _token("ladd.view")}).json()
+    assert len(held["results"]) == 2 and "withheld" not in held

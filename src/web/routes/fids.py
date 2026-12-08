@@ -32,10 +32,12 @@ both patterns match the same path shape.
 from datetime import datetime
 from typing import Optional
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import JSONResponse
 
 from common.airport_fids import AIRPORTS, get_data, lookup_arrival
+from auth.auth import resolve_withheld
+from common import withheld
 from common.flight_resolver import resolve_arrivals, SUPPORTED_HUB_AIRPORTS
 
 router = APIRouter(prefix="/api/v1/fids", tags=["fids"])
@@ -85,6 +87,7 @@ def fids_arrivals(
         le=720,
         description="Forward-looking window in minutes",
     ),
+    held=Depends(resolve_withheld),
 ) -> JSONResponse:
     """
     Layered arrivals lookup -- Tier 0.
@@ -104,7 +107,17 @@ def fids_arrivals(
             detail=f"airport must be one of: {', '.join(SUPPORTED_HUB_AIRPORTS)}",
         )
     carrier_list = [c.strip() for c in carriers.split(",") if c.strip()] if carriers else None
-    result = resolve_arrivals(a, carrier_list, within_minutes)
+    result = dict(resolve_arrivals(a, carrier_list, within_minutes))
+    # 2026-12-08 (11-24 review, LADD exposure): the forward list named every SWIM arrival, withheld aircraft
+    # included, to anonymous callers. Screened like /flightplan: holders see all (audited), others a count;
+    # a lookup failure withholds the list (fail closed).
+    try:
+        kept, n_held = withheld.screen(held, "aircraft", list(result.get("results") or []))
+    except withheld.WithheldUnavailable:
+        kept, n_held = [], len(result.get("results") or [])
+    result["results"] = kept
+    if n_held:
+        result["withheld"] = n_held
     return JSONResponse(result)
 
 

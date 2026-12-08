@@ -2260,11 +2260,29 @@ def _haversine_nm(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
     return 2 * r_nm * math.asin(math.sqrt(a))
 
 
+def _adsb_screened(result: dict, held) -> dict:
+    """2026-12-08 (11-24 review, LADD exposure): this Tier-0 route served the local receiver's aircraft with no
+    withheld screen. Every response now goes through withheld.screen("aircraft") on hex, registration and
+    callsign: holders see everything (audited), everyone else gets the aircraft removed and only a count.
+    A list lookup failure withholds every aircraft (fail closed). The cache keeps the unscreened snapshot,
+    so one viewer's pass never decides what the next viewer sees."""
+    out = dict(result)
+    try:
+        kept, n_held = withheld.screen(held, "aircraft", list(result.get("aircraft") or []))
+    except withheld.WithheldUnavailable:
+        kept, n_held = [], len(result.get("aircraft") or [])
+    out["aircraft"], out["count"] = kept, len(kept)
+    if n_held:
+        out["withheld"] = n_held
+    return out
+
+
 @app.get("/api/v1/adsb")
 def get_adsb_live(
     lat: float = _ADSB_DEFAULT_LAT,
     lon: float = _ADSB_DEFAULT_LON,
     radius: int = 250,
+    held=Depends(resolve_withheld),
 ) -> JSONResponse:
     """ADS-B snapshot from this box's own local ADS-B receiver (ultrafeeder/
     readsb), filtered to a radius around a configurable map center.
@@ -2296,7 +2314,7 @@ def get_adsb_live(
     if key in _ADSB_CACHE:
         cached_result, cached_ts = _ADSB_CACHE[key]
         if (now - cached_ts) < _ADSB_TTL:
-            return JSONResponse(cached_result)
+            return JSONResponse(_adsb_screened(cached_result, held))
 
     try:
         import requests as _req
@@ -2308,7 +2326,7 @@ def get_adsb_live(
         if key in _ADSB_CACHE:
             stale = dict(_ADSB_CACHE[key][0])
             stale["stale"] = True
-            return JSONResponse(stale)
+            return JSONResponse(_adsb_screened(stale, held))
         return JSONResponse(
             {"source": "local", "count": 0, "aircraft": [],
              "center": {"lat": lat, "lon": lon, "radius_nm": radius},
@@ -2352,7 +2370,7 @@ def get_adsb_live(
         oldest_keys = sorted(_ADSB_CACHE, key=lambda k: _ADSB_CACHE[k][1])
         for k in oldest_keys[:10]:
             del _ADSB_CACHE[k]
-    return JSONResponse(result)
+    return JSONResponse(_adsb_screened(result, held))
 
 
 # ── FAA Aircraft Registry — Tier 0 ────────────────────────────────────────────
