@@ -17,6 +17,22 @@ from __future__ import annotations
 import re
 from typing import Optional
 
+# 2026-12-08 (operator: "What is the status of United 2163?" went to the daily brief because Ask only knew
+# codes): the names people say for the carriers above, longest first so "united express" wins over "united".
+# A name names the marketing carrier; the platform's leg_plan still finds the operating one.
+NAME_TO_ICAO: dict[str, str] = {
+    "american airlines": "AAL", "american": "AAL", "united airlines": "UAL", "united": "UAL",
+    "delta air lines": "DAL", "delta airlines": "DAL", "delta": "DAL", "southwest airlines": "SWA",
+    "southwest": "SWA", "alaska airlines": "ASA", "alaska": "ASA", "jetblue airways": "JBU", "jetblue": "JBU",
+    "jet blue": "JBU", "spirit airlines": "NKS", "spirit": "NKS", "frontier airlines": "FFT", "frontier": "FFT",
+    "allegiant air": "AAY", "allegiant": "AAY", "hawaiian airlines": "HAL", "hawaiian": "HAL",
+    "sun country": "SCX", "air canada": "ACA", "westjet": "WJA", "british airways": "BAW", "klm": "KLM",
+    "air france": "AFR", "lufthansa": "DLH", "virgin atlantic": "VIR", "qatar airways": "QTR", "qatar": "QTR",
+    "emirates": "UAE", "etihad": "ETD", "turkish airlines": "THY", "turkish": "THY", "aer lingus": "EIN",
+    "iberia": "IBE", "swiss": "SWR", "austrian": "AUA", "sas": "SAS", "finnair": "FIN",
+    "ethiopian": "ETH", "saudia": "SVA", "korean air": "KAL", "all nippon": "ANA", "japan airlines": "JAL",
+}
+
 # IATA 2-char carrier -> ICAO 3-letter callsign prefix (FAA ACID form).
 # US majors / LCCs / regionals seen at DCA-IAD-BWI, Canadian majors, and the
 # long-haul internationals the FIDS path already knew. Union of the three

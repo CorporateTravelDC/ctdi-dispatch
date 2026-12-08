@@ -1077,7 +1077,7 @@ def _build_fallback_brief(content: str) -> tuple[str, str]:
     xcon   = [l for l in metar_lines if any(x in l for x in ("KLAX","KSFO","KSEA","KORD","KDFW","KATL","KDEN"))]
 
     full  = f"[DATA BRIEF — DETERMINISTIC FALLBACK] {now_label}\n"
-    full += "Ollama unavailable or not configured. Raw data push — no narrative.\n\n"
+    full += "Local model unavailable or did not answer in time. Raw data push — no narrative.\n\n"
     full += "NAS PROGRAMS:\n" + ("\n".join(nas_lines[:12]) if nas_lines else "None active") + "\n\n"
     full += "ATCSCC FORECAST (PLANNED):\n" + ("\n".join(atcscc_lines[:20]) if atcscc_lines else "Unavailable") + "\n\n"
     full += "DC/NORTHEAST METARs:\n" + ("\n".join(dc_ne) if dc_ne else "Unavailable") + "\n\n"

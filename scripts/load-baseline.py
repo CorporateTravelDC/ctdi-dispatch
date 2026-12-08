@@ -13,6 +13,10 @@ ahead anyway; on 2026-12-06 a lockdown's shed units stayed down because load nev
         error it prints DEFAULT, so a gate can always be computed.
   load-baseline.py status                 print the state
 
+2026-12-07 (weekly review): when a sample lands on a new UTC day, the finished day's summary (median, p90, p99, max,
+sample count) is appended to HISTORY (one JSON object per line, the newest 180 days kept, rewritten atomically).
+scripts/load-baseline-review.py reads it weekly.
+
 The lockdown line (40) stays absolute; every cap here sits below it. ASCII output only.
 """
 from __future__ import annotations
@@ -26,6 +30,8 @@ from pathlib import Path
 
 STATE = Path(os.environ.get("LOAD_BASELINE_STATE", "/var/lib/corporatetraveldc/load-baseline.json"))
 LOADAVG = Path(os.environ.get("LOAD_BASELINE_LOADAVG", "/proc/loadavg"))
+HISTORY = Path(os.environ.get("LOAD_BASELINE_HISTORY", "/var/lib/corporatetraveldc/load-baseline-history.jsonl"))
+HISTORY_DAYS = 180
 WINDOW_S = 24 * 3600
 STALE_S = int(os.environ.get("LOAD_BASELINE_STALE_S", 7200))
 MIN_SAMPLES = int(os.environ.get("LOAD_BASELINE_MIN_SAMPLES", 12))
@@ -51,13 +57,55 @@ def summarize(samples: list) -> dict:
     return {"median_24h": round(statistics.median(vals), 2), "p90_24h": round(p90, 2)}
 
 
+def utc_day(t: float) -> str:
+    return time.strftime("%Y-%m-%d", time.gmtime(t))
+
+
+def day_summary(samples: list, day: str) -> dict | None:
+    vals = sorted(v for ts, v in samples if utc_day(ts) == day)
+    if not vals:
+        return None
+    pick = lambda q: vals[min(len(vals) - 1, int(round(q * (len(vals) - 1))))]
+    return {"day": day, "median": round(statistics.median(vals), 2), "p90": round(pick(0.9), 2),
+            "p99": round(pick(0.99), 2), "max": round(vals[-1], 2), "count": len(vals)}
+
+
+def append_history(row: dict) -> None:
+    """Add one day (replacing a row for the same day), keep the newest HISTORY_DAYS days, write atomically."""
+    rows = {}
+    try:
+        for line in HISTORY.read_text().splitlines():
+            try:
+                r = json.loads(line)
+                rows[str(r["day"])] = r
+            except (ValueError, KeyError, TypeError):
+                continue
+    except OSError:
+        pass
+    rows[row["day"]] = row
+    keep = sorted(rows)[-HISTORY_DAYS:]
+    HISTORY.parent.mkdir(parents=True, exist_ok=True)
+    tmp = HISTORY.with_name(HISTORY.name + ".new")
+    tmp.write_text("".join(json.dumps(rows[d], sort_keys=True) + "\n" for d in keep))
+    tmp.replace(HISTORY)
+
+
 def sample() -> int:
     t = now()
     load1 = float(LOADAVG.read_text().split()[0])
     st = load_state()
+    prev_day, today = st.get("day"), utc_day(t)
+    if prev_day and prev_day != today:
+        # The finished day, from the samples still held (24 h window) before they are trimmed.
+        row = day_summary(st.get("samples", []), prev_day)
+        if row:
+            try:
+                append_history(row)
+            except OSError as e:
+                print(f"load-baseline: history not written: {e}", file=sys.stderr)
     samples = [s for s in st.get("samples", []) if t - s[0] <= WINDOW_S]
     samples.append([round(t), load1])
-    st = {"samples": samples, "updated_at": round(t), "count": len(samples), **summarize(samples)}
+    st = {"samples": samples, "updated_at": round(t), "count": len(samples), "day": today, **summarize(samples)}
     STATE.parent.mkdir(parents=True, exist_ok=True)
     tmp = STATE.with_suffix(".json.new")
     tmp.write_text(json.dumps(st) + "\n")
@@ -67,6 +115,14 @@ def sample() -> int:
 
 
 def gate(default: float, headroom: float, cap: float) -> float:
+    # 2026-12-07: one rule for shell and Python consumers -- the same function src/common/load_baseline.py gives
+    # every Python gate. The inline copy below is only for a tree without src/ (it never ran differently).
+    try:
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+        from common.load_baseline import baseline_bar
+        return baseline_bar(default, headroom, cap, state=STATE, now=now())
+    except ImportError:
+        pass
     st = load_state()
     med = st.get("median_24h")
     fresh = st.get("updated_at") is not None and now() - float(st["updated_at"]) <= STALE_S

@@ -27,8 +27,11 @@ fell below 20. The panel stayed down until it was restarted by hand.
 
   The lockdown line itself (40) is unchanged. Explicit settings (`RELAY_MAX_LOAD`, `SERIAL_BRINGUP_LOAD_MAX`,
   `THERMAL_GUARD_RESUME_LOAD`) still win.
-- **The model is capped at what it uses.** llama's `CPUQuota` goes from 200% to 150%: its measured steady use, so
-  replies are not slowed and only bursts are clipped.
+- ~~**The model is capped at what it uses.** llama's `CPUQuota` goes from 200% to 150%: its measured steady use, so
+  replies are not slowed and only bursts are clipped.~~ (corrected 2026-12-07: back to **200%**. The server runs
+  `-t 2 -tb 2`, two threads in both phases; at 150% its cgroup was throttled in 63% of periods and prompt eval fell
+  to about 2 tok/s, so each call ran longer and held the long lane and the load longer. The 1.54-core figure was
+  the throttled use, not the need.)
 - **Batch work yields.** `demo-source-refresh` gets `CPUWeight=10`. Its `Nice=19` only ranked threads inside its own
   cgroup; the weight ranks it against everything else.
 - **A shed panel stops cleanly.** The runner gets 20 s to exit, and an exit by SIGKILL or SIGTERM during a stop counts
@@ -42,3 +45,94 @@ fell below 20. The panel stayed down until it was restarted by hand.
 The CPU weights that rank live services against each other: llama 9000, ntfy 9000, SWIM ingest 7500, and the
 runner, poller and pusher at 100. They were set on purpose (a waiting human or alert first), but they mean the panel
 gets roughly 1/90th of llama's share under contention. Re-ranking them is an operator decision, not part of this patch.
+
+## One baseline, every gate (2026-12-07)
+
+Operator 2026-12-07: every load-aware stopgap on the box follows the measured baseline. Python gates call one helper,
+`src/common/load_baseline.py` `baseline_bar(default, headroom, cap)`; shell gates call `scripts/load-baseline.py gate
+DEFAULT HEADROOM CAP`, which runs the same function. The bar is `max(default, median_24h + headroom)`, never above
+`max(cap, default)`. Each call site's old constant is its `default`: the floor, and the whole answer when the baseline
+is missing, stale (over 2 h), thin (under 12 samples), corrupt or unreadable. Nothing is cached: every consumer reads
+`/var/lib/corporatetraveldc/load-baseline.json` when it runs, so **a new baseline takes effect at each consumer's next
+execution, with no restart.** `LOAD_BASELINE_DISABLE=1` pins every Python consumer to its default.
+
+Rules: light background jobs and pre-flight model gates use the **relay rule** (headroom 6, cap 34); heavier work
+(unit starts, rollouts, backfills, replays) the **bring-up rule** (headroom 4, cap 34); a "wait for quiet" check uses
+headroom 0 (quiet means at or below normal load).
+
+| consumer | default | rule | read |
+|---|---|---|---|
+| `scripts/relay-wait-load.sh` (relay steps, demo refresh's ExecStartPre) | 24 | +6, cap 34 | each run |
+| `scripts/lib/serial-bringup.sh` (stack boot, guard restore, ingest-feed-ctl) | 18 | +4, cap 34 | each sourcing |
+| `scripts/lib/load_gate.sh` floor (serialized rollout hold-before-restart) | 15 | +4, cap 34 | each rollout |
+| `scripts/lib/load_gate.sh` ceiling (past the hold, still a real overload) | 30 | +6, cap 36 | each rollout |
+| `scripts/stack-refresh.sh` tripwire defer | 15 | +4, cap 34 | each hourly check |
+| `src/common/llm.py` pre-flight model load gate (`OLLAMA_PREFLIGHT_LOAD_TARGET`) | 7 | +6, cap 34 | each `generate()` |
+| `src/common/platform_sentinels.py` `load_ok` (`CTDC_SENTINEL_MAX_LOAD`) | 24 | +6, cap 34 | each run |
+| `scripts/llama-council-responder.py` (`LLAMA_COUNCIL_LOAD_MAX`) | 12 | +6, cap 34 | each run |
+| `scripts/handoff-mirror.py` (`HANDOFF_MIRROR_LOAD_MAX` overrides) | 24 | +6, cap 34 | each run |
+| `src/ingest/swim_client.py` backlog replay pause (`SWIM_REPLAY_MAX_LOAD`; authority feeds never pause) | 30 | +4, cap 34 | each connection |
+| `scripts/scrub-demo-source.py` (`DEMO_SCRUB_MAX_LOAD`) | 24 | +4, cap 34 | each page |
+| `scripts/gate-backfill-tdes.py` (`GATE_BACKFILL_MAX_LOAD`) | 24 | +4, cap 34 | each page |
+| `scripts/office-skeleton-ctl.py start-enabled` | 24 | +4, cap 34 | each run |
+| `scripts/brain-priority-window.py` (both refusals) | 24 | +4, cap 34 | each check |
+| blocklist merge hourly check (`LOAD_MAX` in merge.conf) | 20 | +6, cap 34 | each run |
+| blocklist merge gravity after a build (`GRAVITY_LOAD_MAX`) | 12 | +4, cap 34 | each build |
+| DNS latency guard quiet window (`QUIET_LOAD` in dnslat.conf) | 6 | +0, cap 34 | each window |
+| `config/dnf-host/ctdc-dnf-host.py` busy gate | 24 | +6, cap 34 | each run |
+| `scripts/thermal-ingest-guard.py` resume bar | 20 | +3, cap lockdown - hysteresis - 1 | each fire |
+| `scripts/thermal-ingest-guard.py` soft tier (`THERMAL_GUARD_SOFT_LOAD`) | 30 | +10, cap 38 (and LOCKDOWN - 2) | each fire |
+
+The blocklist merge, DNS latency guard and dnf-host engines are installed on their own under `/usr/local/libexec`
+and cannot import the repo, so each carries a short inline copy of the same rule (the baseline file is
+world-readable). The thermal guard keeps its own resume formula. Containers read the baseline through their
+existing `Volume=/var/lib/corporatetraveldc` mount (ingest, poller and every skill container have it); one without
+the mount gets its default.
+
+**What stays absolute.** The LOCKDOWN line (40) and its confirm/immediate rules in the thermal guard never read the
+baseline, and every cap above sits below it. `scripts/snapshot-db-manifest.py`'s per-table abort at load1 35 is a
+safety bound above every cap and is not moved.
+
+**Model circuit breaker.** `src/common/llm.py`: after `MODEL_CIRCUIT_TIMEOUTS` (2) consecutive timeouts from the
+model server in one process, every later `generate()` in that process skips the model (no pre-flight waits, no
+request) and the caller gets its deterministic fallback, or the Anthropic step exactly as `allow_anthropic` and
+`ANTHROPIC_FALLBACK_ENABLED` already decide. It logs once, "model circuit open after 2 timeouts; remaining calls in
+this run use the fallback". A model answer resets the count; a busy slot or connect failure is not a timeout.
+`MODEL_CIRCUIT_TIMEOUTS=0` disables it.
+
+## Load tiers and alerts (2026-12-07)
+
+Operator 2026-12-07: tiered load shedding with alerts. The guard runs every 2 minutes; every push goes to its usual
+topic through its own push helper. Each tier change is appended to `/var/lib/corporatetraveldc/thermal_ingest_guard_events.jsonl`
+(`THERMAL_GUARD_EVENTS`) for the weekly review.
+
+| tier | trips at | effect | clears | push |
+|---|---|---|---|---|
+| soft | load1 >= max(30, median + 10), cap 38 (never closer than 2 to LOCKDOWN), on 2 cycles in a row; tier 0 only | stops admitting **new** heavy jobs: `scripts/heavy-job-policy.py` queues admissions (`load-soft-tier`) and starts no queued work. Running jobs continue; nothing is stopped | load1 <= the resume bar (max(20, median + 3)) for the resume dwell (300 s) | trip priority 4, clear priority 3 |
+| LOCKDOWN | load1 >= 40 on 2 cycles in a row | sheds itws, notam, ingest-core and the runner (authority feeds, poller, pusher, web stay up, live only); supersedes soft | resume rules as before | priority 4 ("shedding has started"); was 5 |
+| immediate | one reading >= 52 | LOCKDOWN at once | as LOCKDOWN | priority 4 |
+| degraded | any cycle with load1 >= 48 (`THERMAL_GUARD_LOAD_DEGRADED`, absolute) | alert only, naming the tier and what is shed or queued | episode ends after load1 < 44 for the resume dwell; the next crossing alerts again | priority 5, once per episode |
+
+The soft flag lives in the guard's own state file with a `written_at` stamp. `heavy-job-policy.py` honours it only
+if the guard wrote its state within 10 minutes, so a stopped guard can never hold the pool. Editing
+`heavy-job-policy.py` changes its fingerprint: the pool must be drained before the new version is installed (its
+own rule).
+
+**The 40 line stays absolute.** The 2026-12-07 headroom finding, over 262 samples: median 23.3, p90 31.4, p99 40.0,
+max 48.2. The box touches 40 about 1% of the time. The line is kept where it is because it protects responsiveness
+on four cores (a waiting human, an alert, the authority feeds), not because it is a share of normal load. A bar
+that moved with the baseline would let a rising normal erode exactly that margin.
+
+## Weekly baseline review (2026-12-07)
+
+- `scripts/load-baseline.py sample` appends each finished UTC day (median, p90, p99, max, sample count) to
+  `/var/lib/corporatetraveldc/load-baseline-history.jsonl` (`LOAD_BASELINE_HISTORY`) on the first sample of the
+  next day, keeping 180 days, written atomically.
+- `scripts/load-baseline-review.py` runs Mondays 13:40 UTC (`corporatetraveldc-load-baseline-review.timer`,
+  `Persistent=true`). It compares the last 7 finished days with the 7 before (median of daily medians, highest
+  daily p99), counts the week's soft, LOCKDOWN and degraded episodes from the guard's event log, and pushes at
+  priority 3, or 4 when any trigger fires: median moved by 3 or more; p99 within 5 of the LOCKDOWN line; more
+  LOCKDOWNs than the week before; any degraded episode; the sampler stale (over 2 h) or under 7 days of history.
+  The push lists the bars in force now (relay, bring-up, resume, soft). The same text goes to
+  `/var/lib/corporatetraveldc/load-baseline-review.txt` (`LOAD_BASELINE_REVIEW_OUT`) for the EA mirror.
+  `--dry-run` prints and writes nothing.

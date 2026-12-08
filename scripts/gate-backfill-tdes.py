@@ -28,8 +28,9 @@ status or tail. Operator decisions 2026-10-20: build and run D1; keep the 24 h c
     uses, so a rerun or an overlap with live writes stores nothing twice.
   * No push path is ever called: record() only stores and re-resolves; history
     revisions carry reason "backfill:tdes".
-  * Load: waits before every page while load1 >= GATE_BACKFILL_MAX_LOAD
-    (default 24; the thermal lockdown is 40), like scripts/scrub-demo-source.py.
+  * Load: waits before every page while load1 >= max(GATE_BACKFILL_MAX_LOAD (default 24),
+    24 h baseline median + 4), never above 34 (common/load_baseline.py; the thermal lockdown is 40),
+    like scripts/scrub-demo-source.py.
   * Output: counts only -- never a callsign, gate or leg.
 
 Usage (with the dispatch env):
@@ -80,10 +81,14 @@ def iso(ep: float) -> str:
 
 def wait_for_headroom(sleep: Callable[[float], None] = time.sleep,
                       loadavg: Callable[[], tuple] = os.getloadavg) -> float:
+    # 2026-12-07: the bar follows the measured baseline, bring-up rule (common/load_baseline.py:
+    # max(MAX_LOAD, median_24h + 4), never above 34), read before each page; MAX_LOAD is the floor and fallback.
+    from common.load_baseline import bringup_bar
+    bar = bringup_bar(MAX_LOAD)
     waited, said = 0.0, False
-    while (l1 := loadavg()[0]) >= MAX_LOAD:
+    while (l1 := loadavg()[0]) >= bar:
         if not said:
-            print(f"[gate-backfill-tdes] load1 {l1:.1f} >= {MAX_LOAD:g} -- pausing", flush=True)
+            print(f"[gate-backfill-tdes] load1 {l1:.1f} >= {bar:g} -- pausing", flush=True)
             said = True
         sleep(LOAD_POLL_S)
         waited += LOAD_POLL_S

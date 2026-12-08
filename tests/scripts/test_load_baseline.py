@@ -1,5 +1,5 @@
 """Load budget (operator 2026-12-06): gates follow the measured 24 h baseline (scripts/load-baseline.py) instead of
-October's fixed numbers; llama is capped at 1.5 cores; batch work yields; a shed runner stops cleanly; drift does not
+October's fixed numbers; llama is capped at 2 cores (1.5 until 2026-12-07); batch work yields; a shed runner stops cleanly; drift does not
 read a lockdown shed as a crash loop."""
 from __future__ import annotations
 
@@ -99,7 +99,8 @@ def test_guard_resume_bar_follows_the_baseline(tmp_path, monkeypatch):
 
 def test_units_carry_the_budget():
     llama = (ROOT / ".config/systemd/user/corporatetraveldc-llama.service").read_text()
-    assert "CPUQuota=150%" in llama and "CPUQuota=200%" not in llama
+    # 2026-12-07: 200% again (-t 2 -tb 2; at 150% the cgroup was throttled in 63% of periods).
+    assert "\nCPUQuota=200%\n" in llama and "\nCPUQuota=150%\n" not in llama and "-t 2 -tb 2" in llama
     demo = (ROOT / ".config/systemd/user/corporatetraveldc-demo-source-refresh.service").read_text()
     assert "\nCPUWeight=10\n" in demo
     runner = (ROOT / ".config/containers/systemd/corporatetraveldc-runner.container").read_text()

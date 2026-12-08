@@ -590,22 +590,46 @@ def wait_for_low_load(
             return True, load
 
 
+# 2026-12-07 (operator: every load-aware stopgap follows the measured baseline): the box idles at load
+# 25-29 with the model resident, so the fixed 7.00 target made every non-hot call wait its full 180 s and
+# then proceed anyway. The target is now the relay rule over the measured 24 h baseline
+# (common/load_baseline.py: max(OLLAMA_PREFLIGHT_LOAD_TARGET, median_24h + 6), never above 34), read at
+# each call, so a new baseline takes effect at the next generate(). OLLAMA_PREFLIGHT_LOAD_TARGET is the
+# floor and the fallback when the baseline is missing, stale, thin or unreadable (a container without the
+# /var/lib/corporatetraveldc mount).
+OLLAMA_PREFLIGHT_LOAD_HEADROOM = float(os.getenv("OLLAMA_PREFLIGHT_LOAD_HEADROOM", "6.0"))
+OLLAMA_PREFLIGHT_LOAD_CAP      = float(os.getenv("OLLAMA_PREFLIGHT_LOAD_CAP", "34.0"))
+
+
+def preflight_load_target() -> float:
+    """The pre-flight load target for this call (never raises; falls back to OLLAMA_PREFLIGHT_LOAD_TARGET)."""
+    try:
+        from common.load_baseline import baseline_bar
+        return baseline_bar(OLLAMA_PREFLIGHT_LOAD_TARGET, OLLAMA_PREFLIGHT_LOAD_HEADROOM, OLLAMA_PREFLIGHT_LOAD_CAP)
+    except Exception:
+        return OLLAMA_PREFLIGHT_LOAD_TARGET
+
+
 def preflight_load_gate_if_needed(priority: str) -> None:
     """Called in generate() right after the cool-launch gate, for non-"hot"
     calls. Holds (bounded) if 1-min load is above target so inference doesn't
-    fire into contention and eat the timeout; no-ops immediately otherwise."""
+    fire into contention and eat the timeout; no-ops immediately otherwise.
+    The target follows the measured baseline (preflight_load_target())."""
     if priority == "hot" or not OLLAMA_PREFLIGHT_LOAD_ENABLED or not LLAMA_BASE_URL:
         return
     load = _read_loadavg1()
-    if load is None or load <= OLLAMA_PREFLIGHT_LOAD_TARGET:
+    if load is None:
+        return
+    target = preflight_load_target()
+    if load <= target:
         return
     log.info(
         "llm: pre-flight load gate -- load %.2f is above target %.2f, waiting "
         "up to %.0fs before firing inference",
-        load, OLLAMA_PREFLIGHT_LOAD_TARGET, OLLAMA_PREFLIGHT_LOAD_MAX_WAIT_S,
+        load, target, OLLAMA_PREFLIGHT_LOAD_MAX_WAIT_S,
     )
     reached, final_load = wait_for_low_load(
-        OLLAMA_PREFLIGHT_LOAD_TARGET,
+        target,
         OLLAMA_PREFLIGHT_LOAD_MAX_WAIT_S,
         OLLAMA_PREFLIGHT_LOAD_POLL_S,
     )
@@ -814,6 +838,44 @@ def ollama_post_with_retry(
     )
 
 
+# ── Per-run model circuit breaker (operator 2026-12-07) ─────────────────────
+# A run whose model calls time out keeps paying the full timeout on every
+# later call (a digest with several sections waited OLLAMA_TIMEOUT per
+# section, holding the long lane for hours). After MODEL_CIRCUIT_TIMEOUTS
+# (2) consecutive timeouts from the model server within one process, every
+# further generate() in that process skips the model -- no pre-flight waits,
+# no request -- and the caller gets its deterministic fallback (None), or the
+# Anthropic step exactly as allow_anthropic/ANTHROPIC_FALLBACK_ENABLED already
+# decide. Logged once per opening. A model response (success) resets the
+# count. Only httpx timeouts count: a busy slot or a connect failure is not a
+# timeout and leaves the count alone. MODEL_CIRCUIT_TIMEOUTS=0 disables.
+MODEL_CIRCUIT_TIMEOUTS = int(os.getenv("MODEL_CIRCUIT_TIMEOUTS", "2"))
+_model_circuit = {"timeouts": 0, "open": False}
+
+
+def model_circuit_open() -> bool:
+    return MODEL_CIRCUIT_TIMEOUTS > 0 and _model_circuit["open"]
+
+
+def _model_circuit_timeout() -> None:
+    _model_circuit["timeouts"] += 1
+    if (MODEL_CIRCUIT_TIMEOUTS > 0 and not _model_circuit["open"]
+            and _model_circuit["timeouts"] >= MODEL_CIRCUIT_TIMEOUTS):
+        _model_circuit["open"] = True
+        log.warning("model circuit open after %d timeouts; remaining calls in this run use the fallback",
+                    _model_circuit["timeouts"])
+
+
+def _model_circuit_success() -> None:
+    _model_circuit["timeouts"] = 0
+    _model_circuit["open"] = False
+
+
+def reset_model_circuit() -> None:
+    """Close the breaker (tests; a long-lived process that wants a fresh run)."""
+    _model_circuit_success()
+
+
 def generate(
     system: str | None,
     prompt: str,
@@ -923,7 +985,9 @@ def generate(
         log.info("llm: lane override -- this run was promoted to the hot lane (CTDC_LLM_LANE=hot); "
                  "priority %s -> hot (no pre-flight waits, second slot)", priority)
         priority = "hot"
-    preflight_cool_launch_if_needed(priority)
+    circuit_open = bool(LLAMA_BASE_URL) and model_circuit_open()
+    if not circuit_open:
+        preflight_cool_launch_if_needed(priority)
     # Both gates must be open -- see module docstring. Computed once so
     # the two branches below log identically regardless of which path
     # got here, and say WHICH gate is closed (useful for debugging a
@@ -943,6 +1007,15 @@ def generate(
         # module-level comment above _ollama_ready() for why. No engage/
         # release wrapping here anymore.
         ollama_attempted = False
+        if circuit_open:
+            # Same exit as a failed model call: allow_anthropic semantics unchanged.
+            if not anthropic_gate_open:
+                log.info("llm: model circuit open -- Anthropic fallback %s, returning None", anthropic_blocked_reason)
+                return None
+            log.info("llm: model circuit open -- trying Anthropic fallback")
+            if ANTHROPIC_API_KEY:
+                return _anthropic(system, prompt, max_tokens, temperature)
+            return None
         preflight_load_gate_if_needed(priority)
         # 2026-08-27 cutover: wait_then_budget() polls Ollama's own
         # /api/tags readiness endpoint -- a pause-detection mechanism
@@ -1036,6 +1109,7 @@ def _ollama(
         )
         resp.raise_for_status()
         j = resp.json()
+        _model_circuit_success()                 # the model server answered in time
         response_text = j.get("response", "").strip()
         # 2026-08-17: post-generation content guard -- see
         # sanitize_llm_response() above. Covers every generate() caller in
@@ -1078,6 +1152,7 @@ def _ollama(
         # docstring for why this attribution split matters.
         log.warning("llm: Ollama call timed out: %s", exc)
         _record_load_fallback("generation_timeout")
+        _model_circuit_timeout()
         return None
     except Exception as exc:
         # 2026-08-07: was .debug -- every skill's main() sets

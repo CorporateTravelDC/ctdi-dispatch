@@ -58,10 +58,24 @@ def test_mirror_reads_no_secret_files_and_only_selects():
 
 
 def test_growth_queries_publish_counts_and_dates_only():
-    # 2026-12-07: the longitudinal vault view. Never paths, titles, content or tags: counts, days and methods only.
-    block = SCRIPT[SCRIPT.index("vault_documents ORDER BY id LIMIT 3"):SCRIPT.index("compile-history.txt")]
-    selected = " ".join(l for l in block.splitlines() if l.strip().upper().startswith(("SELECT", "FROM")))
-    for col in ("path", "title", "content", "filename", "tags", "etag"):
-        assert not __import__("re").search(rf"\b{col}\b", selected), col
+    # 2026-12-07: the longitudinal vault view. The OUTPUT is counts, days and methods only: never a path, title,
+    # content or tag. Paths and content are read only to join and to pull a date out of the front matter.
+    import re
+    block = SCRIPT[SCRIPT.index("vault_documents ORDER BY id LIMIT 3"):SCRIPT.index('"$W/db/vault-growth.txt"')]
+    outputs = [l for l in block.splitlines() if re.match(r"\s*(UNION ALL )?SELECT '", l)]
+    assert len(outputs) >= 4                                           # created, modified, indexed, created-from
+    for l in outputs:
+        for col in ("path", "title", "content", "filename", "tags", "etag"):
+            assert not re.search(rf"\b{col}\b", l), (col, l)
+    assert re.search(r"substring\(n\.content from '[^']*\(\[0-9\]\{4\}-", block)          # content -> a date only
     assert "db/vault-growth.txt" in SCRIPT and "db/compile-history.txt" in SCRIPT
-    assert SCRIPT.index("compile-history.txt") < SCRIPT.index("redact --root \"$W\"")      # redacted + scanned before publish
+    assert SCRIPT.index('"$W/db/compile-history.txt"') < SCRIPT.index("redact --root \"$W\"")      # redacted + scanned before publish
+
+
+def test_growth_has_all_three_dates_and_casts_timestamps():
+    # 2026-12-07: first created, last modified, last indexed (indexed_at alone moved on the 08-18 / 10-07 re-indexes);
+    # started_at is timestamptz, so left(started_at, 10) failed outright
+    for kind in ("'created'", "'modified'", "'indexed'", "'created-from'"):
+        assert f"SELECT {kind}" in SCRIPT, kind
+    assert "to_date(substr(d.mtime, 6, 11), 'DD Mon YYYY')" in SCRIPT
+    assert "left(started_at, 10)" not in SCRIPT and "to_char(started_at, 'YYYY-MM-DD')" in SCRIPT

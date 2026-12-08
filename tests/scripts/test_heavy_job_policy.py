@@ -23,6 +23,7 @@ def pool(monkeypatch,tmp_path):
     monkeypatch.setattr(m,'fingerprint',lambda:'policy-fixture')
     monkeypatch.setattr(m.time,'monotonic',lambda:clock[0])
     monkeypatch.setattr(m,'maintenance_open',lambda *args:True)
+    monkeypatch.setattr(m,'GUARD_STATE',tmp_path/'guard-state.json')  # never this host's live guard state
     rows={};paths={}
     for i,unit in enumerate(p['members']):
         group=m.CGROUP/'production.slice'/'production-brain.slice'/unit;group.mkdir(parents=True)
@@ -252,3 +253,45 @@ def test_agent_actor_cannot_manage_pool(monkeypatch):
     monkeypatch.setattr(m.argparse.ArgumentParser,'parse_args',lambda self:SimpleNamespace(action='manage'))
     monkeypatch.setattr(m,'verify',lambda:pytest.fail('agent verified mutable operator control'))
     assert m.main()==77
+
+
+# -- 2026-12-07: the thermal guard's soft tier holds NEW admissions and dispatches, never running work --------
+def guard(pool,hold=True,age=60):
+    import time as _t
+    pool.m.GUARD_STATE.write_text(json.dumps({'tier':0,'soft_hold':hold,'written_at':_t.time()-age}))
+
+
+def test_soft_tier_queues_new_admissions_with_its_reason(pool):
+    a,b=pool.units[:2]
+    assert admit(pool,a)==0
+    guard(pool)
+    assert admit(pool,b)==1
+    state=read(pool)
+    assert state['queue'][b]['reason']=='load-soft-tier' and a in state['leases']   # running job untouched
+    assert admit(pool,a)==0                                                          # its own lease still admits
+
+
+def test_stale_or_absent_soft_flag_is_ignored(pool):
+    a,b,c=pool.units[:3]
+    guard(pool,age=11*60)                        # the guard stopped writing: never hold forever
+    assert admit(pool,a)==0
+    guard(pool,hold=False)
+    assert admit(pool,b)==0
+    pool.m.GUARD_STATE.write_text('not json')
+    assert pool.m.soft_hold() is False
+    pool.m.GUARD_STATE.unlink()
+    assert pool.m.soft_hold() is False
+
+
+def test_manager_starts_no_queued_work_while_held(pool,monkeypatch):
+    started=[]
+    unit=pool.units[0]
+    guard(pool)
+    assert admit(pool,unit)==1
+    real=pool.m.command
+    monkeypatch.setattr(pool.m,'command',lambda args,**kw:started.append(args) if args[:3]==['systemctl','--user','start'] else real(args,**kw))
+    pool.m.tick(pool.p)
+    assert started==[] and read(pool)['soft_hold'] is True and unit in read(pool)['queue']
+    guard(pool,hold=False)
+    pool.m.tick(pool.p)
+    assert started and started[-1][-1]==unit

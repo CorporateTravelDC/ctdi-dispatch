@@ -35,6 +35,12 @@ PROPS=('Id','ActiveState','SubState','MainPID','InvocationID','ControlGroup',
        'MemoryHigh','MemoryMax','MemorySwapMax','Slice','Result',
        'ExecMainStatus','ExecMainStartTimestampMonotonic','UnitFileState',
        'MemoryCurrent','MemoryPeak','MemorySwapCurrent')
+# 2026-12-07 (operator: tiered load shedding): the thermal guard's soft tier sets soft_hold in its own state file.
+# While that flag is set AND the guard wrote its state within SOFT_HOLD_MAX_AGE_S, new admissions are durably
+# queued (reason 'load-soft-tier') and the manager starts no queued work. Running jobs are never touched. A stale
+# flag (the guard stopped writing) is ignored, so a dead guard can never hold the pool forever.
+GUARD_STATE=Path('/var/lib/corporatetraveldc/thermal_ingest_guard_state.json')
+SOFT_HOLD_MAX_AGE_S=600
 RESULTS={'success','exit-code','signal','core-dump','watchdog','timeout',
          'oom-kill','resources','exec-condition','start-limit-hit','protocol'}
 
@@ -237,6 +243,19 @@ def unmanaged(state,rows):
                   and number(r.get('MainPID')) not in (0,None) and r.get('ActiveState') in BUSY)
 
 
+def soft_hold(now=None):
+    """True only for a fresh soft-tier flag from the guard; any error reads as no hold."""
+    try:
+        st=json.loads(GUARD_STATE.read_text())
+        if st.get('soft_hold') is not True:return False
+        written=st.get('written_at')
+        written=float(written) if written is not None else GUARD_STATE.stat().st_mtime
+        age=(time.time() if now is None else now)-written
+        return 0<=age<=SOFT_HOLD_MAX_AGE_S
+    except (OSError,ValueError,TypeError,AttributeError):
+        return False
+
+
 def admit(unit,p):
     with locked(p) as state:
         rows=properties(set(p['members']))
@@ -251,6 +270,9 @@ def admit(unit,p):
         write_limit(path,0,p)  # Also protect queued pre-start processes.
         if counter(path,'memory.swap.current')!=0:raise RuntimeError('initial swap usage has not cleared')
         enqueue(state,unit)
+        if soft_hold():
+            state['queue'][unit]['reason']='load-soft-tier'
+            return 1  # Durable queue: the manager dispatches it once the soft tier clears.
         # Unknown already-running work blocks admission after lost state.
         escaped=[u for u in unmanaged(state,rows) if u!=unit]
         eligible=eligible_queue(state,p)
@@ -370,7 +392,9 @@ def tick(p):
         new_fault=new_fault or (over and not state.get('host_swap_over_budget',False))
         state['host_swap_over_budget']=over
         state['manager']={'heartbeat':time.monotonic(),'boot_id':boot_id(),'pid':os.getpid()}
-        if state['queue'] and len(state['leases'])<p['max_parallel'] and not state['unmanaged_jobs'] and not new_fault:
+        held=soft_hold();state['soft_hold']=held
+        if (state['queue'] and len(state['leases'])<p['max_parallel'] and not state['unmanaged_jobs']
+                and not new_fault and not held):
             room,_=budget_room(state,rows,p,p['initial_swap_bytes'])
             eligible=eligible_queue(state,p)
             if room and eligible:

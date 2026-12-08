@@ -133,6 +133,21 @@ def _read_load1(path: str = "/proc/loadavg") -> float | None:
         return None
 
 
+def replay_max_load() -> float:
+    """The replay pause bar for a new connection (2026-12-07, operator: every load gate follows the measured
+    baseline). The bring-up rule over the 24 h baseline (common/load_baseline.py: max(SWIM_REPLAY_MAX_LOAD,
+    median_24h + 4), never above 34), read when each connection opens; SWIM_REPLAY_MAX_LOAD is the floor and the
+    fallback, and 0 still disables. The ingest containers mount /var/lib/corporatetraveldc, where the baseline
+    lives; without it this is SWIM_REPLAY_MAX_LOAD."""
+    if REPLAY_MAX_LOAD <= 0:
+        return REPLAY_MAX_LOAD
+    try:
+        from common.load_baseline import bringup_bar
+        return bringup_bar(REPLAY_MAX_LOAD)
+    except Exception:
+        return REPLAY_MAX_LOAD
+
+
 class _ReplayGate:
     """Per-connection pause decision for backlog replay (see REPLAY_* above).
 
@@ -140,10 +155,12 @@ class _ReplayGate:
     before each receive; paused(step) to account a pause. Pure apart from the
     injected load reader and clock, so it is unit-tested directly."""
 
-    def __init__(self, max_load: float = REPLAY_MAX_LOAD, resume_gap: float = REPLAY_RESUME_GAP,
+    def __init__(self, max_load: float | None = None, resume_gap: float = REPLAY_RESUME_GAP,
                  lag_s: float = REPLAY_LAG_SECONDS, max_pause_s: float = REPLAY_MAX_PAUSE_SECONDS,
                  check_every_s: float = REPLAY_LOAD_CHECK_SECONDS, load_fn=_read_load1,
                  clock=time.monotonic):
+        if max_load is None:
+            max_load = replay_max_load()
         self.max_load = max_load
         self.resume_gap = resume_gap
         self.lag_s = lag_s

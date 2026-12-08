@@ -124,7 +124,7 @@ Catalog `src/shared/rss_catalog.py` (shared with the second-brain RSS poller):
 11 built-in categories, 32 feeds (`_RSS_CATALOG`, static count) —
 `corporate_intel`, `marketing_intel`, `travel_trends`, `dc_area`, `aviation`,
 `advanced_air_mobility`, `gig_economy`, `concierge_luxury_travel`,
-`trains_yachts`, `executive_protection`, `osint_cybersecurity_video` (the last
+`trains_yachts`, `executive_protection`, `osint_cybersecurity_video`, `autonomy_tech_capital` (the last two
 via the local RSS-Bridge at `100.x.x.x:3001`) — plus `__custom__` and
 user categories. User feeds persist at
 `/var/lib/corporatetraveldc/user_rss_feeds.json`, categories at

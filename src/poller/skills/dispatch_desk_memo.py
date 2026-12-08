@@ -243,7 +243,7 @@ def main() -> None:
                 # narrative voice -- clearly labeled as such so it's never
                 # mistaken for a real issue.
                 memo_body = (
-                    "(Ollama unavailable -- raw headline digest follows, "
+                    "(Local model unavailable -- raw headline digest follows, "
                     "not the usual narrative format)\n\n" + prompt[:4000]
                 )
                 status = "fallback"

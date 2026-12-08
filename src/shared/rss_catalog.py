@@ -134,6 +134,11 @@ _RSS_CATALOG: dict[str, list[dict]] = {
     "executive_protection": [
         {"name": "Krebs on Security",          "url": "https://krebsonsecurity.com/feed/"},
         {"name": "Security Magazine",          "url": "https://www.securitymagazine.com/rss/topic/2236-security-news"},
+        # 2026-12-08 (operator): ESL, Executive Support & Logistics (@ESLmedia), executive protection training and
+        # field scenarios. YouTube through the box's own RSS-Bridge, like Black Hat below; channel id from the
+        # channel page's canonical link, feed checked 2026-12-08: 15 entries.
+        {"name": "ESL: Executive Support & Logistics (YouTube)",
+         "url": "http://100.x.x.x:3001/?action=display&bridge=Youtube&context=By%20channel%20id&c=UCm1eXy42azGzWNj5QV9P-MA&format=Atom"},
     ],
     # Added 2026-08-07 per operator request. Category is OSINT / cybersecurity
     # (video feeds), for future work; pentest is a NESTED topic/signal within it,
@@ -147,6 +152,15 @@ _RSS_CATALOG: dict[str, list[dict]] = {
     "osint_cybersecurity_video": [
         {"name": "Black Hat (YouTube)",
          "url": "http://100.x.x.x:3001/?action=display&bridge=Youtube&context=By%20channel%20id&c=UCJ6q9Ie29ajGqKApbLqfBOg&format=Atom"},
+    ],
+    # 2026-12-07 (operator): the technology and autonomous-tech space, and where the money is moving in ways most
+    # people don't follow. YouTube through the box's own RSS-Bridge, like Black Hat above: the channel feed and its
+    # Shorts playlist (UUSH + the channel id after "UC"). Both checked 2026-12-07: 15 entries each.
+    "autonomy_tech_capital": [
+        {"name": "Upside Invest (YouTube)",
+         "url": "http://100.x.x.x:3001/?action=display&bridge=Youtube&context=By%20channel%20id&c=UC5N4RVKoMQLaH51C3pV9j-w&format=Atom"},
+        {"name": "Upside Invest Shorts (YouTube)",
+         "url": "http://100.x.x.x:3001/?action=display&bridge=Youtube&context=By%20playlist%20Id&p=UUSH5N4RVKoMQLaH51C3pV9j-w&format=Atom"},
     ],
 }
 

@@ -11,8 +11,8 @@ server, and contributes signed with ITS OWN key -- attributed, create-only,
 never published. It holds no vault, admin or ntfy credential.
 
 Per run: at most ONE active convene that names ctdc-agent-llama and has no
-contribution from it yet. Skips entirely when load1 >= LOAD_MAX (the box sheds
-work above ~12) or the model server is unreachable. Dry run: --dry-run prints
+contribution from it yet. Skips entirely when load1 >= the relay bar (max(LOAD_MAX 12,
+24 h baseline median + 6), never above 34; 2026-12-07) or the model server is unreachable. Dry run: --dry-run prints
 what it would contribute and posts nothing.
 
 2026-10-19 (lean-out L2, F7): the draft now holds the box-wide long-runner
@@ -149,9 +149,12 @@ def draft(mode: str, subject: str, brief: str, source: str) -> str | None:
 
 def main() -> int:
     dry = "--dry-run" in sys.argv
-    load1 = os.getloadavg()[0]
-    if load1 >= LOAD_MAX:
-        print(f"load1 {load1:.1f} >= {LOAD_MAX}: skipping this hour")
+    # 2026-12-07: a pre-flight model gate, so the relay rule over the measured baseline (common/load_baseline.py:
+    # max(LOAD_MAX, median_24h + 6), never above 34), read each run; LOAD_MAX (12) is the floor and the fallback.
+    from common.load_baseline import relay_bar
+    load1, bar = os.getloadavg()[0], relay_bar(LOAD_MAX)
+    if load1 >= bar:
+        print(f"load1 {load1:.1f} >= {bar:g}: skipping this hour")
         return 0
     code, data = signed("GET", "/api/v1/council?status=active")
     if code != 200:

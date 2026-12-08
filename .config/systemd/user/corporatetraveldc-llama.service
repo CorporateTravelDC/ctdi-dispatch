@@ -86,9 +86,13 @@ Slice=production.slice
 # pool does. Not a flag the code can raise. High CPUWeight keeps the two
 # cores it is allowed responsive under contention (a human or an alert
 # is usually waiting) -- weight never exceeds quota.
-# 2026-12-06 (load budget): 200% -> 150%. Measured 1.54 cores in steady use (12-06), so replies are not slowed;
-# only bursts are clipped, leaving the other 2.5 cores to ingest, the panel and the databases.
-CPUQuota=150%
+# ~~2026-12-06 (load budget): 200% -> 150%. Measured 1.54 cores in steady use (12-06), so replies are not slowed;
+# only bursts are clipped, leaving the other 2.5 cores to ingest, the panel and the databases.~~
+# 2026-12-07 (operator): back to 200%. The server runs -t 2 -tb 2, so it wants two full cores whenever it works;
+# at 150% its cgroup was throttled in 63% of periods and prompt eval fell to about 2 tok/s, so every call ran
+# longer and held the long lane (and the load) for longer. The 1.54-core average was the throttled figure, not
+# the need. 200% is two cores, exactly its thread count; the other two stay for ingest, the panel and databases.
+CPUQuota=200%
 CPUWeight=9000
 
 # Memory: 2.38 GB weights (mmap, up from phi3-mini's 2.18 GB) + ~2.4 GB

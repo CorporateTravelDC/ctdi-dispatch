@@ -1,0 +1,11 @@
+[Unit]
+Description=Weekly, Monday 13:40 UTC -- load baseline review (scripts/load-baseline-review.py)
+# no Requires=/Wants= on the service (docs/BOOT_STORM_TIMER_REQUIRES.md)
+
+[Timer]
+OnCalendar=Mon *-*-* 13:40:00 UTC
+RandomizedDelaySec=60s
+Persistent=true
+
+[Install]
+WantedBy=timers.target

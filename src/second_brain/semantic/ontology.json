@@ -514,6 +514,37 @@
       }
     },
     {
+      "id": "autonomy_tech_capital",
+      "facet": "domain",
+      "pref_label": "Autonomous Tech and Capital Flows",
+      "definition": "The technology and autonomous-tech space (robotaxis, autonomy, eVTOL and the chips behind them) and where the money is moving in it, often in ways most people don't follow.",
+      "alt_labels": [
+        "autonomy_tech_capital",
+        "autonomytechcapital",
+        "autonomous tech",
+        "autonomoustech",
+        "autonomy tech",
+        "autonomous vehicles",
+        "autonomousvehicles",
+        "robotaxi",
+        "robotaxis",
+        "self-driving",
+        "selfdriving",
+        "capital flows",
+        "capitalflows",
+        "upside invest",
+        "upsideinvest"
+      ],
+      "related": [
+        "advanced_air_mobility",
+        "investor_relations",
+        "gig_economy"
+      ],
+      "observed_as": {
+        "rss_category": "autonomy_tech_capital"
+      }
+    },
+    {
       "id": "platform_engineering",
       "facet": "domain",
       "pref_label": "Platform Engineering",

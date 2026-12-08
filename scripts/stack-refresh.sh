@@ -121,18 +121,23 @@ imgid()  { podman image inspect --format '{{.Id}}' "$1" 2>/dev/null | cut -c1-12
 # scripts/lib/tripwire_draw.py owns the schedule: next_run is drawn after each
 # run inside [last+36h, last+7d], snapped onto a quiet-window candidate from
 # the rolling 30-day load profile, with one never-used window forced per
-# calendar month. At fire time load1 >= 15 defers an hour, except within the
+# calendar month. At fire time load1 >= the baseline bar (max(15, median + 4)) defers an hour, except within the
 # last hour before the 7-day ceiling (tripwire_draw.py near-ceiling).
 TRIP_STATE="${HOME}/.cache/stack-refresh-tripwire.json"; mkdir -p "${HOME}/.cache"
 DRAW="${REPO_ROOT}/scripts/lib/tripwire_draw.py"
 if [[ "$MODE" == tripwire ]] && (( ! NOW )); then
   [[ -f "$TRIP_STATE" ]] || python3 "$DRAW" draw "$TRIP_STATE" >/dev/null
   if ! python3 "$DRAW" due "$TRIP_STATE"; then exit 0; fi          # silent: not yet
-  if awk "BEGIN{exit !($(cut -d' ' -f1 /proc/loadavg) >= 15)}"; then
+  # 2026-12-07 (operator: every load gate follows the measured baseline): the defer bar is the bring-up rule over
+  # the 24 h baseline, max(15, median + 4), never above 34, read at each hourly check. With the box idling at 25-29
+  # a fixed 15 deferred every due check until the 7-day ceiling forced the run. No baseline -> 15.
+  TRIP_BAR=$(python3 "${REPO_ROOT}/scripts/load-baseline.py" gate 15 4 34 2>/dev/null) || TRIP_BAR=15
+  [[ "$TRIP_BAR" =~ ^[0-9]+(\.[0-9]+)?$ ]] || TRIP_BAR=15
+  if awk "BEGIN{exit !($(cut -d' ' -f1 /proc/loadavg) >= ${TRIP_BAR})}"; then
     if python3 "$DRAW" near-ceiling "$TRIP_STATE"; then
-      log warn "tripwire: load1 $(cut -d' ' -f1 /proc/loadavg) >= 15 but the 7-day ceiling is <1h away -- running anyway (duel M3)"
+      log warn "tripwire: load1 $(cut -d' ' -f1 /proc/loadavg) >= ${TRIP_BAR} but the 7-day ceiling is <1h away -- running anyway (duel M3)"
     else
-      log info "tripwire: due, but load1 $(cut -d' ' -f1 /proc/loadavg) >= 15 -- deferring to the next hourly check"; exit 0
+      log info "tripwire: due, but load1 $(cut -d' ' -f1 /proc/loadavg) >= ${TRIP_BAR} -- deferring to the next hourly check"; exit 0
     fi
   fi
   log info "tripwire: due -- $(python3 "$DRAW" status "$TRIP_STATE" | sed -n 2p)"

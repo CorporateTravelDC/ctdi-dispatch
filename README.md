@@ -619,7 +619,7 @@ custom categories in `user_rss_categories.json`. Built-in catalog
 (`_RSS_CATALOG`, static count): 11 categories, 32 feeds — `corporate_intel`,
 `marketing_intel`, `travel_trends`, `dc_area`, `aviation`,
 `advanced_air_mobility`, `gig_economy`, `concierge_luxury_travel`,
-`trains_yachts`, `executive_protection`, `osint_cybersecurity_video`.
+`trains_yachts`, `executive_protection`, `osint_cybersecurity_video`, `autonomy_tech_capital` (2026-12-07: autonomous tech and where the money is moving).
 
 ### Withheld categories (passes)
 

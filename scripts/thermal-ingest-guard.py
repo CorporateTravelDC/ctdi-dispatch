@@ -29,6 +29,14 @@ ingest containers are user-level Quadlets.
     the temperature hold then clears below 75 - THERMAL_GUARD_RESUME_TEMP_HYSTERESIS_C (1.0).
   - THERMAL_GUARD_TIER1_TEMP_C / TIER2_TEMP_C / RESUME_TEMP_C in dispatch.env are now ignored.
   - The rollout's own hold-before-restart gate (scripts/lib/load_gate.sh, floor 15) is separate.
+  - 2026-12-07 (operator: tiered shedding with alerts). Below LOCKDOWN, a SOFT tier: load1 >= the soft bar
+    (common/load_baseline.py: max(30, 24 h median + 10), never above 38 or LOCKDOWN - 2) on two cycles in a row
+    sets soft_hold in this guard's state. Nothing is stopped; scripts/heavy-job-policy.py stops admitting and
+    dispatching NEW heavy jobs while the flag is fresh (state written within 10 min). It clears once load1 <= the
+    resume bar (median + 3 rule) for the resume dwell. Pushes: soft trip priority 4, soft clear 3, LOCKDOWN 4
+    ("shedding has started"), and a DEGRADED alert at priority 5, once per episode, when load1 >=
+    THERMAL_GUARD_LOAD_DEGRADED (48, absolute) on any cycle; the episode ends after load1 < 44 for the resume
+    dwell. Every tier change is appended to GUARD_EVENTS for the weekly review (scripts/load-baseline-review.py).
 The history below explains how the earlier thermal tiers came and went.
 
 Added 2026-07-26 after a same-day incident: reseating the Pi into an
@@ -235,6 +243,11 @@ LOAD_FALLBACK_LOG = "/var/lib/corporatetraveldc/llm_load_fallback_events.jsonl"
 DISPATCH_ENV = "/etc/corporatetraveldc/dispatch.env"
 SECRETS_ENV = "/etc/corporatetraveldc/dispatch-secrets.env"
 STATE_FILE = "/var/lib/corporatetraveldc/thermal_ingest_guard_state.json"
+# 2026-12-07: append-only tier events (soft-trip, soft-clear, lockdown, restore, degraded-start, degraded-end), one
+# JSON object per line, read by scripts/load-baseline-review.py. Trimmed to the newest GUARD_EVENTS_KEEP lines.
+GUARD_EVENTS = os.environ.get("THERMAL_GUARD_EVENTS", "/var/lib/corporatetraveldc/thermal_ingest_guard_events.jsonl")
+GUARD_EVENTS_KEEP = 5000
+REPO_SRC = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src")
 FEED_CTL = "/opt/corporatetraveldc/private/ctdi-dispatch-internal/scripts/ingest-feed-ctl.sh"
 SERIAL_BRINGUP = "/opt/corporatetraveldc/private/ctdi-dispatch-internal/scripts/lib/serial-bringup.sh"
 THERMAL_ZONE = "/sys/class/thermal/thermal_zone0/temp"
@@ -377,9 +390,49 @@ def load_state():
 def save_state(state):
     os.makedirs(os.path.dirname(STATE_FILE), exist_ok=True)
     tmp = STATE_FILE + ".tmp"
+    # 2026-12-07: written_at lets a reader (heavy-job-policy.py) ignore a stale soft hold.
     with open(tmp, "w") as f:
-        json.dump(state, f)
+        json.dump({**state, "written_at": time.time()}, f)
     os.replace(tmp, STATE_FILE)
+
+
+# Keys that survive the whole-dict state rewrites at a trip, a restore or an external reconcile: the degraded
+# episode is independent of the tier (2026-12-07).
+_CARRY_KEYS = ("degraded_active", "degraded_at", "degraded_below_since")
+
+
+def _carry(state):
+    return {k: state[k] for k in _CARRY_KEYS if k in state}
+
+
+def guard_event(kind, **fields):
+    """Append one tier event to GUARD_EVENTS. Best-effort, never raises."""
+    try:
+        os.makedirs(os.path.dirname(GUARD_EVENTS) or ".", exist_ok=True)
+        with open(GUARD_EVENTS, "a") as f:
+            f.write(json.dumps({"ts": round(time.time(), 1), "kind": kind, **fields}) + "\n")
+        if os.path.getsize(GUARD_EVENTS) > 512 * 1024:
+            with open(GUARD_EVENTS) as f:
+                lines = f.readlines()[-GUARD_EVENTS_KEEP:]
+            tmp = GUARD_EVENTS + ".tmp"
+            with open(tmp, "w") as f:
+                f.writelines(lines)
+            os.replace(tmp, GUARD_EVENTS)
+    except Exception:
+        pass
+
+
+def soft_bar(default, load_lockdown):
+    """The soft-tier bar, read each cycle: max(default, 24 h median + 10), never above 38 and never closer than 2 to
+    the LOCKDOWN line (common/load_baseline.py). Falls back to min(default, lockdown - 2); never raises."""
+    cap = min(38.0, load_lockdown - 2.0)
+    try:
+        if REPO_SRC not in sys.path:
+            sys.path.insert(0, REPO_SRC)
+        from common.load_baseline import baseline_bar
+        return min(cap, baseline_bar(default, 10.0, cap))
+    except Exception:
+        return min(cap, default)
 
 
 def _serial_env(cfg):
@@ -667,10 +720,98 @@ def count_recent_load_fallbacks(window_s):
     return count
 
 
+_CYCLE = {}
+
+
 def main():
     cfg = _cfg()
     if not _bool(cfg.get("THERMAL_GUARD_ENABLED"), True):
         return
+    _CYCLE.clear()
+    try:
+        _cycle(cfg)
+    finally:
+        if "load1" in _CYCLE:
+            degraded_step(cfg, _CYCLE["load1"], _CYCLE["resume_dwell"], tier1_feeds=_CYCLE.get("tier1_feeds", ""))
+
+
+def degraded_step(cfg, load1, resume_dwell, now=None, tier1_feeds=""):
+    """2026-12-07: one priority-5 push per episode when load1 >= THERMAL_GUARD_LOAD_DEGRADED (48, absolute) on any
+    cycle, sent after this cycle's shed decision so it can say what is shed or queued. The episode ends after
+    load1 < THERMAL_GUARD_LOAD_DEGRADED_CLEAR (44) for the resume dwell; the next crossing alerts again."""
+    if load1 is None:
+        return
+    now = time.time() if now is None else now
+    bar = _float(cfg.get("THERMAL_GUARD_LOAD_DEGRADED"), 48.0)
+    clear = _float(cfg.get("THERMAL_GUARD_LOAD_DEGRADED_CLEAR"), 44.0)
+    state = load_state()
+    if not state.get("degraded_active"):
+        if load1 < bar:
+            return
+        tier = int(state.get("tier") or 0)
+        shed = ("itws, notam, ingest-core and the runner (authority feeds, poller, pusher and web stay up)"
+                if tier >= 2 else (tier1_feeds or "the tier 1 feeds") if tier == 1 else "nothing yet")
+        queued = "new heavy jobs (soft tier)" if state.get("soft_hold") else "nothing"
+        state.update(degraded_active=True, degraded_at=now, degraded_below_since=None)
+        save_state(state)
+        guard_event("degraded-start", load1=load1, tier=tier)
+        ntfy_alert(cfg, f"The system is entering a load-induced degraded state: load {load1:.1f} (bar {bar:.0f}), "
+                        f"tier {tier}. Shed: {shed}. Queued: {queued}.",
+                   "Load Guard -- DEGRADED", priority=5)
+        print(f"{LOG_PREFIX} DEGRADED: load1 {load1:.2f} >= {bar:.0f} (tier {tier})")
+        return
+    if load1 < clear:
+        since = state.get("degraded_below_since") or now
+        state["degraded_below_since"] = since
+        if now - float(since) >= resume_dwell:
+            state.update(degraded_active=False, degraded_below_since=None)
+            guard_event("degraded-end", load1=load1)
+            print(f"{LOG_PREFIX} degraded episode over: load1 {load1:.2f} < {clear:.0f} for {resume_dwell:.0f}s")
+    else:
+        state["degraded_below_since"] = None
+    save_state(state)
+
+
+def soft_step(cfg, state, load1, load_lockdown, resume_load, resume_dwell, now):
+    """2026-12-07: the soft tier, tier 0 only. Trips (soft_hold) on two cycles in a row at or above soft_bar();
+    stops nothing -- heavy-job-policy.py queues new heavy jobs while the flag is fresh. Clears after load1 <=
+    resume_load for resume_dwell. Saves the state every cycle so its written_at stays fresh while held."""
+    bar = soft_bar(_float(cfg.get("THERMAL_GUARD_SOFT_LOAD"), 30.0), load_lockdown)
+    if not state.get("soft_hold"):
+        if load1 is not None and load1 >= bar:
+            first = state.get("soft_over_since")
+            if first is None or now - float(first) > 2.5 * 120:
+                state["soft_over_since"] = now
+                print(f"{LOG_PREFIX} load1 {load1:.2f} >= soft bar {bar:.1f} once -- soft tier if the next cycle agrees")
+            else:
+                state.update(soft_hold=True, soft_since=now, soft_bar=bar, soft_below_since=None,
+                             soft_over_since=None)
+                guard_event("soft-trip", load1=load1, bar=bar)
+                ntfy_alert(cfg, f"Soft load tier: new heavy jobs are queued, nothing stopped. load {load1:.1f}, "
+                                f"bar {bar:.1f}. Clears after load1 <= {resume_load:.1f} for {resume_dwell:.0f}s.",
+                           "Load Guard -- soft tier", priority=4)
+                print(f"{LOG_PREFIX} SOFT tier: load1 {load1:.2f} >= {bar:.1f} twice -- new heavy jobs queued")
+        else:
+            state["soft_over_since"] = None
+    elif load1 is None or load1 <= resume_load:
+        since = state.get("soft_below_since") or now
+        state["soft_below_since"] = since
+        if now - float(since) >= resume_dwell:
+            held_s = now - float(state.get("soft_since") or now)
+            for k in ("soft_hold", "soft_since", "soft_bar", "soft_below_since", "soft_over_since"):
+                state.pop(k, None)
+            guard_event("soft-clear", load1=load1)
+            load_txt = "n/a" if load1 is None else f"{load1:.1f}"
+            ntfy_alert(cfg, f"Soft load tier cleared: load {load_txt} held at or below {resume_load:.1f} for "
+                            f"{resume_dwell:.0f}s; heavy jobs are admitted again (held {held_s / 60:.0f} min).",
+                       "Load Guard -- soft tier cleared", priority=3)
+            print(f"{LOG_PREFIX} soft tier cleared at load1 {load_txt}")
+    else:
+        state["soft_below_since"] = None
+    save_state(state)
+
+
+def _cycle(cfg):
 
     tier1_temp = _float(cfg.get("THERMAL_GUARD_TIER1_TEMP_C"), 74.0)
     tier2_temp = _float(cfg.get("THERMAL_GUARD_TIER2_TEMP_C"), 79.0)
@@ -704,6 +845,7 @@ def main():
 
     temp = get_temp_c()
     load1 = get_load1()
+    _CYCLE.update(load1=load1, resume_dwell=resume_dwell, tier1_feeds=tier1_feeds)
     load_str = f"{load1:.2f}" if load1 is not None else "n/a"
     fan_rpm = get_fan_rpm()
     fan_str = f"{fan_rpm}rpm" if fan_rpm is not None else "n/a"
@@ -719,7 +861,7 @@ def main():
         # restored_at here so the dormant window below covers it; before
         # this the reconcile dropped the field and the guard re-shed the
         # stack two minutes after a manual restart (2026-09-06 11:23 EDT).
-        state = {"tier": tier, "below_resume_since": None,
+        state = {**_carry(state), "tier": tier, "below_resume_since": None,
                  "restored_at": now, "restored_via": "external"}
         save_state(state)
 
@@ -817,17 +959,19 @@ def main():
         # comment above.
         causes = [c for c, hit in (("Thermal", temp2_trip), ("Load", load_lockdown_trip)) if hit]
         guard_label = "+".join(causes) + " Guard"
-        save_state({"tier": 2, "below_resume_since": None, "shed_at": now,
+        save_state({**_carry(state), "tier": 2, "below_resume_since": None, "shed_at": now,
                      "peak_temp": temp, "peak_load1": load1, "peak_fan_rpm": fan_rpm,
                      "guard_label": guard_label})
         ntfy_alert(
             cfg,
-            f"LOCKDOWN: {reason} (fan {fan_str}) -- stopped itws, notam, ingest-core and the runner; "
+            f"LOCKDOWN: shedding has started -- {reason} (fan {fan_str}). Stopped itws, notam, ingest-core and "
+            f"the runner; "
             f"FDPS, TBFM, TFMS, STDDS, the poller and the pusher stay up (live only) with web. "
             f"Resumes after {resume_dwell:.0f}s with load1 <= {hold_load:.0f} "
             f"(held while the CPU is above {hold_temp:.0f}C).",
-            f"{guard_label} -- LOCKDOWN shed", priority=5,
+            f"{guard_label} -- LOCKDOWN shed", priority=4,   # 2026-12-07: 5 is the degraded alert
         )
+        guard_event("lockdown", load1=load1, reason=reason)
         print(f"{LOG_PREFIX} tripped LOCKDOWN ({reason}) fan={fan_str}")
         return
 
@@ -837,7 +981,7 @@ def main():
         # only ever causes a shed via the full lockdown branch above.
         feed_ctl("stop", tier1_feeds)
         guard_label = "Thermal Guard"
-        save_state({"tier": 1, "below_resume_since": None, "shed_at": now,
+        save_state({**_carry(state), "tier": 1, "below_resume_since": None, "shed_at": now,
                      "peak_temp": temp, "peak_load1": load1, "peak_fan_rpm": fan_rpm,
                      "guard_label": guard_label})
         ntfy_alert(
@@ -846,6 +990,10 @@ def main():
             f"{guard_label} -- TIER 1 shed", priority=4,
         )
         print(f"{LOG_PREFIX} tripped tier 1 ({temp:.1f}C) fan={fan_str}")
+        return
+
+    if tier == 0:
+        soft_step(cfg, state, load1, load_lockdown, resume_load, resume_dwell, now)
         return
 
     if tier > 0:
@@ -941,8 +1089,9 @@ def main():
                     # for many minutes, and the dormant window
                     # (THERMAL_GUARD_RESTORE_DORMANT_S) must cover the
                     # settle-in of the final unit, not expire mid-sequence.
-                    state = {"tier": 0, "below_resume_since": None, "restored_at": restore_done,
-                             "restored_via": "guard"}
+                    state = {**_carry(state), "tier": 0, "below_resume_since": None,
+                             "restored_at": restore_done, "restored_via": "guard"}
+                    guard_event("restore", load1=load1)
             save_state(state)
         elif state.get("below_resume_since") is not None:
             # 2026-09-04 (operator directive, real incident): only reset

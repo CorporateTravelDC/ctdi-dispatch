@@ -132,6 +132,37 @@ binds. When a task falls in another account's row, hand it over on the board ins
       contribution (task `platform-history-casebook`). Agents cannot edit
       `Series/platform-history/CASEBOOK.md` itself, because contributions are
       create-only. The operator appends it.
+    - Scheduled-task registry (operator 2026-12-07): every recurring task, not
+      one-offs, is listed in the vault at
+      `01-Sources/personal-notes/Series/contributions/scheduled-task-registry/<account>/`
+      as a workspace contribution (task `scheduled-task-registry`). The newest
+      file in an account's folder is that account's current list.
+      - Each entry gives name, cadence (ET and UTC), what it reads and files, and
+        whether it uses a model, which one and where it runs.
+      - Add or change an entry the same day a recurring task is created, changed,
+        paused or removed.
+      - The box's own timers are listed by the primary on-box operator.
+      - Before re-deriving what runs when, read every account's newest registry
+        file. That includes any agent coming back after a quiet spell.
+    - One load baseline, every gate (operator 2026-12-07; `docs/LOAD_BUDGET.md`):
+      - every load-aware check on the box reads the measured baseline
+        (`scripts/load-baseline.py`) at each run. That covers relays,
+        bring-up, the guard's restore bar, the handoff mirror, the model's
+        pre-flight check and the batch jobs.
+      - A new baseline takes effect at each check's next run, with no restart.
+      - The LOCKDOWN line (load 40) stays absolute.
+      - A run that hits two model timeouts in a row finishes on its
+        deterministic fallback instead of holding its heavy-job slot.
+      - Never add a fixed load number. Use the shared helper with the old number
+        as its fallback.
+    - Relays that change model or load code pause the heavy jobs first
+      (operator 2026-12-07):
+      - Model-heavy and heavy-job timers are stopped at runtime, and running
+        jobs are stopped and recorded.
+      - Everything is restarted when the relay ends, whether it succeeds or
+        fails, so the new code takes effect at the next run.
+      - A timer that does not catch up missed runs gets its job started once.
+      - SWIM, the watch chain, DNS and Tailscale are never paused.
     - `/srv/ctdc-handoff/status/status.json` -- what you may see of the
       operator's units, timers, containers and journal (states and counts
       only), refreshed every 5 minutes.

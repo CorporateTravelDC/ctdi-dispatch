@@ -241,6 +241,23 @@ def _isolate_state_dir(monkeypatch, tmp_path):
     monkeypatch.setattr(config, "state_dir", lambda: str(state_dir))
 
 
+@pytest.fixture(autouse=True)
+def _isolate_load_baseline(monkeypatch, tmp_path):
+    """2026-12-07: every load gate reads the measured baseline
+    (common/load_baseline.py, scripts/load-baseline.py) at execution time. A
+    test must never see this host's real /var/lib/corporatetraveldc baseline,
+    or its expected bar would move with the box's load. Default: no baseline
+    (every gate falls back to its old constant); a test that wants one writes
+    its own file and points LOAD_BASELINE_STATE at it."""
+    monkeypatch.setenv("LOAD_BASELINE_STATE", str(tmp_path / "no-load-baseline.json"))
+    # 2026-12-07: the baseline history, the weekly review's summary and the guard's tier event log too.
+    monkeypatch.setenv("LOAD_BASELINE_HISTORY", str(tmp_path / "load-baseline-history.jsonl"))
+    monkeypatch.setenv("LOAD_BASELINE_REVIEW_OUT", str(tmp_path / "load-baseline-review.txt"))
+    monkeypatch.setenv("THERMAL_GUARD_EVENTS", str(tmp_path / "thermal-guard-events.jsonl"))
+    for k in ("LOAD_BASELINE_DISABLE", "LOAD_BASELINE_NOW", "LOAD_BASELINE_STALE_S", "LOAD_BASELINE_MIN_SAMPLES"):
+        monkeypatch.delenv(k, raising=False)
+
+
 # -- 2026-10-12: host-load stamps (operator: "if we infer it's load-related, track it") --
 # Session start/end, every failed, timed-out or slow (>60 s) test gets a load
 # stamp in ~/.local/state/ctdc-tests/load-stamps.jsonl (scripts/lib/load_stamp.py;

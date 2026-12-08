@@ -377,7 +377,9 @@ def test_refresh_units_are_paced_and_notify_on_failure():
     assert "Nice=19" in svc and "Type=oneshot" in svc
     assert any(l.startswith("ExecStartPre=") and l.endswith("scripts/relay-wait-load.sh") for l in svc)
     assert any(l.startswith("ExecStart=") and l.endswith("scripts/scrub-demo-source.py --refresh --workers 1") for l in svc)
-    assert "Environment=DEMO_SCRUB_MAX_LOAD=24" in svc and "Environment=RELAY_MAX_LOAD=24" in svc
+    # 2026-12-07: DEMO_SCRUB_MAX_LOAD is the floor of the baseline bar; RELAY_MAX_LOAD is no longer pinned (a pin
+    # would override relay-wait-load.sh's baseline gate).
+    assert "Environment=DEMO_SCRUB_MAX_LOAD=24" in svc and not any(l.startswith("Environment=RELAY_MAX_LOAD") for l in svc)
     assert any(l.startswith("TimeoutStartSec=") for l in svc)
     assert not any("--backfill" in l or "--profiles" in l for l in svc)
     timer = [l.strip() for l in (units / "corporatetraveldc-demo-source-refresh.timer").read_text().splitlines()

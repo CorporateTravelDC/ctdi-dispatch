@@ -236,6 +236,27 @@ def load1() -> float:
         return 0.0
 
 
+# 2026-12-07 (operator: every load gate follows the measured load baseline). The same rule as the repo's
+# src/common/load_baseline.py, inlined because this engine is installed on its own under /usr/local/libexec and
+# cannot import the repo: max(default, 24 h median + headroom), never above max(cap, default), read from
+# LOAD_BASELINE_STATE (default /var/lib/corporatetraveldc/load-baseline.json, world-readable, written every 5 min by
+# scripts/load-baseline.py) at each use. Missing, stale (> 2 h), thin (< 12 samples), unreadable or corrupt -> the
+# configured value, unchanged. LOAD_BASELINE_DISABLE=1 pins it. Never raises.
+def baseline_bar(default: float, headroom: float, cap: float, now: float | None = None) -> float:
+    try:
+        if (os.environ.get("LOAD_BASELINE_DISABLE") or "").strip().lower() in ("1", "true", "yes", "on"):
+            return default
+        st = json.loads(Path(os.environ.get("LOAD_BASELINE_STATE",
+                                            "/var/lib/corporatetraveldc/load-baseline.json")).read_text())
+        med, upd = st.get("median_24h"), st.get("updated_at")
+        t = time.time() if now is None else now
+        if med is None or upd is None or t - float(upd) > 7200 or int(st.get("count", 0)) < 12:
+            return default
+        return round(min(max(float(cap), float(default)), max(float(default), float(med) + headroom)), 1)
+    except Exception:
+        return default
+
+
 def _gid(c):
     import grp
     try:
@@ -390,15 +411,17 @@ def ds_resolver(c: dict):
 
 def check(c: dict, now: float | None = None, resolver=None, budget: int | None = None, load=None, iface=None) -> dict:
     """One hourly pass (User=unbound): import the build's registrable queue and priorities, check a budget of due
-    names with DS lookups, record results. Skips (no lookups) on a metered route or above LOAD_MAX."""
+    names with DS lookups, record results. Skips (no lookups) on a metered route or above the load bar
+    (max(LOAD_MAX, 24 h baseline median + 6), never above 34)."""
     now = now or time.time()
     m = metered(c, iface)
     if m:
         print(f"blocklist-merge: check skipped: the default route ({m}) is metered")
         return {"skipped": "metered"}
     l1 = load1() if load is None else load
-    if l1 > c["LOAD_MAX"]:
-        print(f"blocklist-merge: check skipped: load {l1:.1f} > LOAD_MAX {c['LOAD_MAX']}")
+    bar = baseline_bar(c["LOAD_MAX"], 6.0, 34.0)          # light hourly job: the relay rule
+    if l1 > bar:
+        print(f"blocklist-merge: check skipped: load {l1:.1f} > {bar:g} (LOAD_MAX {c['LOAD_MAX']} or the baseline + 6)")
         return {"skipped": "load"}
     cd = Path(c["CHECK_DIR"])
     db = results_db(cd / "results.sqlite", create=True)
@@ -527,11 +550,12 @@ def build(c: dict, fetch=None, now: float | None = None, iface=None, gravity=Non
     g = "not needed"
     if changed:
         l1 = load1() if load is None else load
-        if c["GRAVITY_AFTER_BUILD"] == "yes" and l1 <= c["GRAVITY_LOAD_MAX"]:
+        gbar = baseline_bar(c["GRAVITY_LOAD_MAX"], 4.0, 34.0)  # gravity is heavy: the bring-up rule
+        if c["GRAVITY_AFTER_BUILD"] == "yes" and l1 <= gbar:
             r = (gravity or (lambda: subprocess.run(["nice", "-n", "19", "pihole", "-g"], capture_output=True, text=True, timeout=3600).returncode))()
             g = "ran" if r == 0 else f"FAILED (rc {r}; Pi-hole keeps its previous gravity)"
         else:
-            g = f"pending (load {l1:.1f} > GRAVITY_LOAD_MAX {c['GRAVITY_LOAD_MAX']}, or GRAVITY_AFTER_BUILD=no): Pi-hole picks the lists up at its next gravity run"
+            g = f"pending (load {l1:.1f} > {gbar:g} (GRAVITY_LOAD_MAX {c['GRAVITY_LOAD_MAX']} or the baseline + 4), or GRAVITY_AFTER_BUILD=no): Pi-hole picks the lists up at its next gravity run"
     stats.update({"generated": now, "schema": SCHEMA, "hagezi_entries": len(hz), "gravity": g, "archive": arch,
                   "sources_fresh": ok, "gravity_estimate": stats["merged_entries"] + len(hz)})
     write_atomic(out / "latest.json", json.dumps(stats, indent=1), gid=_gid(c))

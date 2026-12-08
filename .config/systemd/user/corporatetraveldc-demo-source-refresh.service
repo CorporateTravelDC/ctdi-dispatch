@@ -14,12 +14,12 @@
 # 2026-10-19 (relay 3: the timer is enabled; it fires at 03:17 UTC). Paced so
 # a nightly run can never stack onto the 20-30 load baseline and trip the
 # thermal-ingest-guard LOCKDOWN (load1 >= 40):
-#   - ExecStartPre waits (scripts/relay-wait-load.sh) while load1 >= 24, up
+#   - ExecStartPre waits (scripts/relay-wait-load.sh) while load1 >= its baseline bar (24 floor), up
 #     to an hour; still loaded after that -> the run fails and pages through
 #     OnFailure (tomorrow's run catches up: --refresh promotes everything
 #     since meta.window_end);
 #   - the scrub itself waits before the LADD gate opens and before every
-#     page while load1 >= DEMO_SCRUB_MAX_LOAD (24, its default);
+#     page while load1 >= its baseline bar (DEMO_SCRUB_MAX_LOAD, 24, is the floor);
 #   - --workers 1 (one scrub process; the 2-worker path is for a hand-run
 #     backfill only), Nice=19, idle I/O class.
 # Production is READ here, never written: the scrub's source reads run in
@@ -48,7 +48,9 @@ EnvironmentFile=/etc/corporatetraveldc/dispatch-secrets.env
 EnvironmentFile=/etc/corporatetraveldc/pgsql-demo-secrets.env
 Environment=PYTHONPATH=/opt/corporatetraveldc/private/ctdi-dispatch-internal/src
 Environment=DEMO_PG_USER=demo_owner
+# 2026-12-07 (every load gate follows the measured baseline): DEMO_SCRUB_MAX_LOAD is the floor of the scrub's
+# page bar (max(24, 24 h median + 4), never above 34). RELAY_MAX_LOAD is no longer pinned here: a pin overrides the
+# baseline, so the ExecStartPre wait now uses relay-wait-load.sh's own max(24, median + 6), never above 34.
 Environment=DEMO_SCRUB_MAX_LOAD=24
-Environment=RELAY_MAX_LOAD=24
 ExecStartPre=/opt/corporatetraveldc/private/ctdi-dispatch-internal/scripts/relay-wait-load.sh
 ExecStart=/opt/corporatetraveldc/private/ctdi-dispatch-internal/scripts/scrub-demo-source.py --refresh --workers 1

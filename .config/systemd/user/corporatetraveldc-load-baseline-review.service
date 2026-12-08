@@ -1,0 +1,8 @@
+[Unit]
+Description=Weekly load baseline review: this week vs last, guard soft/LOCKDOWN/degraded episodes, current bars (2026-12-07)
+
+[Service]
+Type=oneshot
+Nice=10
+CPUWeight=10
+ExecStart=/usr/bin/python3 /opt/corporatetraveldc/private/ctdi-dispatch-internal/scripts/load-baseline-review.py

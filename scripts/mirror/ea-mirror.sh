@@ -102,13 +102,36 @@ SQL
 # 2026-12-07 (operator: the longitudinal view of what the vault has learned): counts and dates only, no paths,
 # titles or content. Documents by the day they were indexed and how they came in, plus every compile run.
 cat > "$Q" <<'SQL'
-SELECT 'sample', coalesce(mtime, ''), coalesce(indexed_at, '') FROM vault_documents ORDER BY id LIMIT 3;
-SELECT left(indexed_at, 10) AS day, coalesce(category, '-') AS category, coalesce(ingest_method, '-') AS method, count(*)
-FROM vault_documents GROUP BY 1, 2, 3 ORDER BY 1, 2, 3;
+SELECT 'sample', coalesce(mtime, ''), coalesce(indexed_at::text, '') FROM vault_documents ORDER BY id LIMIT 3;
+-- 2026-12-07 (operator: "first created, last modified and last indexed, all three"). Counts per day for each.
+--   created:  the note's own front matter (captured_at / created / created_at / submitted_at / date), else the
+--             <YYYYMMDD>T<HHMMSS>Z stamp in a contribution's file name, else the file's mtime
+--   modified: the file's mtime ('Tue, 11 Aug 2026 22:43:46 GMT'), else indexed_at
+--   indexed:  indexed_at (moves on every bulk re-index: 08-18, 10-07)
+WITH v AS (
+  SELECT coalesce(d.ingest_method, '-') AS method,
+         CASE WHEN d.mtime ~ '^[A-Z][a-z]{2}, [0-9]{2} [A-Z][a-z]{2} [0-9]{4} '
+              THEN to_char(to_date(substr(d.mtime, 6, 11), 'DD Mon YYYY'), 'YYYY-MM-DD') END AS mday,
+         substring(n.content from '\n(?:captured_at|created|created_at|submitted_at|date): *"?([0-9]{4}-[0-9]{2}-[0-9]{2})') AS fmday,
+         substring(d.path from '/([0-9]{8})T[0-9]{6}Z') AS stamp,
+         left(d.indexed_at::text, 10) AS iday
+  FROM vault_documents d LEFT JOIN vault_notes_fulltext n ON n.path = d.path
+), w AS (
+  SELECT method, iday,
+         coalesce(mday, iday) AS modified,
+         coalesce(fmday, CASE WHEN stamp IS NOT NULL THEN to_char(to_date(stamp, 'YYYYMMDD'), 'YYYY-MM-DD') END, mday, iday) AS created,
+         CASE WHEN fmday IS NOT NULL THEN 'frontmatter' WHEN stamp IS NOT NULL THEN 'filename' WHEN mday IS NOT NULL THEN 'mtime' ELSE 'indexed' END AS created_from
+  FROM v
+)
+SELECT 'created', created, method, count(*) FROM w GROUP BY 2, 3
+UNION ALL SELECT 'modified', modified, method, count(*) FROM w GROUP BY 2, 3
+UNION ALL SELECT 'indexed', iday, method, count(*) FROM w GROUP BY 2, 3
+UNION ALL SELECT 'created-from', created_from, '-', count(*) FROM w GROUP BY 2
+ORDER BY 1, 2, 3;
 SQL
-{ echo "# day | category | ingest method | documents   (vault_documents by indexed day; first rows: date format samples)"; psql_q "$Q"; } > "$W/db/vault-growth.txt" 2>&1 || true
+{ echo "# kind | day | ingest method | documents   (vault_documents: first created / last modified / last indexed, per day; created-from rows say where each created date came from)"; psql_q "$Q"; } > "$W/db/vault-growth.txt" 2>&1 || true
 cat > "$Q" <<'SQL'
-SELECT left(started_at, 10) AS day, count(*) AS runs, sum(ok) AS ok, max(derivations), max(concepts), max(compile_seq)
+SELECT to_char(started_at, 'YYYY-MM-DD') AS day, count(*) AS runs, sum(ok) AS ok, max(derivations), max(concepts), max(compile_seq)
 FROM semantic_compile_runs GROUP BY 1 ORDER BY 1;
 SQL
 { echo "# day | runs | ok | max derivations | max concepts | last compile_seq   (semantic_compile_runs by day)"; psql_q "$Q"; } > "$W/db/compile-history.txt" 2>&1 || true

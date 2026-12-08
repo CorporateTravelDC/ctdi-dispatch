@@ -16,7 +16,7 @@ straight away while it refreshes them (`serve-expired`, `prefetch`). **What it c
 | **`dns.slice`** | Pi-hole and Unbound run in their own slice at the root, `CPUWeight=1000` / `IOWeight=1000`, against `system.slice` and `user.slice` at 100. DNS needs little CPU, so when it does want some it gets it straight away. (`Nice` would not do this: it only ranks threads inside one cgroup.) |
 | **The guard** (`ctdc-dnslat-guard.service`) | Every 15 s it times 20 cached lookups through Pi-hole. If the worst one is over `min(baseline + 10, 20)` ms in two windows in a row, it steps the model server's cgroup one rung down a ladder. After 20 healthy windows (about 5 minutes) it steps back up. |
 | **The ladder** | 1: `cpu.weight` 100 (from 9000). 2: weight 10 and 1.5 cores. 3: weight 10 and 1 core. Rung 0 is the model server's own values, which are restored whenever the guard stops. It never stops anything. |
-| **The baseline** | The median worst lookup of windows taken while load is below 6. Until there is one, 3 ms. |
+| **The baseline** | The median worst lookup of windows taken while load is below 6 or, if higher, the box's measured 24 h median load (2026-12-07, `docs/LOAD_BUDGET.md`; at 25-29 idle a fixed 6 never saw a quiet window). Until there is one, 3 ms. |
 | **The notice** | If even rung 3 doesn't hold the target, a quiet push goes out, at most once an hour. |
 
 The model server keeps its high weight (9000) the rest of the time, so it stays responsive when an alert is waiting on

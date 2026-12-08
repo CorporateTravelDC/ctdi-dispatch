@@ -8,7 +8,8 @@ BUDGET_MS=10
 CAP_MS=20
 TIMEOUT_MS=500
 
-# The baseline: the median worst lookup of windows taken while load1 is below QUIET_LOAD; BASELINE_MS until then.
+# The baseline: the median worst lookup of windows taken while load1 is below max(QUIET_LOAD, the box's measured
+# 24 h median load from /var/lib/corporatetraveldc/load-baseline.json; 2026-12-07); BASELINE_MS until then.
 QUIET_LOAD=6
 BASELINE_MS=3
 

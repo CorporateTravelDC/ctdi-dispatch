@@ -12,10 +12,21 @@
 # Source it, call load_gate_init once at rollout start, then before each restart:
 #   load_gate_wait   -> 0 = go; 2 = the caller's deadline hit while holding
 # The deadline check is the caller's past_deadline() when defined.
-LOAD_GATE=${LOAD_GATE:-15}
+# 2026-12-07 (operator: every load gate follows the measured baseline): the floor and the ceiling are read from
+# scripts/load-baseline.py when this file is sourced (each rollout): floor = the bring-up rule max(15, median + 4),
+# ceiling = max(30, median + 6), never above 34 / 36 (the LOCKDOWN line is 40). With the box idling at 25-29 a
+# fixed ceiling of 30 sat inside normal load, so a held restart could only proceed by luck. No baseline -> 15 / 30.
+# LOAD_GATE / LOAD_CEIL set explicitly still win.
+_load_gate_bar() {  # _load_gate_bar DEFAULT HEADROOM CAP
+  local v
+  v=$(python3 "$(dirname "${BASH_SOURCE[0]}")/../load-baseline.py" gate "$1" "$2" "$3" 2>/dev/null) || v=$1
+  [[ "$v" =~ ^[0-9]+(\.[0-9]+)?$ ]] || v=$1
+  echo "$v"
+}
+LOAD_GATE=${LOAD_GATE:-$(_load_gate_bar 15 4 34)}
 LOAD_GATE_REL=${LOAD_GATE_REL:-1.25}
 LOAD_HOLD_MAX=${LOAD_HOLD_MAX:-900}
-LOAD_CEIL=${LOAD_CEIL:-30}
+LOAD_CEIL=${LOAD_CEIL:-$(_load_gate_bar 30 6 36)}
 LOAD_GATE_STEP=${LOAD_GATE_STEP:-30}
 LOAD_GATE_START=${LOAD_GATE_START:-}
 

@@ -770,14 +770,20 @@ LOAD_POLL_S = float(os.environ.get("DEMO_SCRUB_LOAD_POLL_S", "15"))
 
 def _wait_for_headroom(sleep: Callable[[float], None] | None = None,
                        loadavg: Callable[[], tuple] = os.getloadavg) -> float:
-    """Block while load1 >= MAX_LOAD. Returns seconds waited."""
+    """Block while load1 >= the bar. Returns seconds waited.
+
+    2026-12-07 (operator: every load gate follows the measured baseline): the bar is the bring-up rule over the
+    24 h baseline (common/load_baseline.py: max(MAX_LOAD, median_24h + 4), never above 34), read before each page;
+    MAX_LOAD (DEMO_SCRUB_MAX_LOAD) is the floor and the fallback."""
     import time
+    from common.load_baseline import bringup_bar
     sleep = sleep or time.sleep
+    bar = bringup_bar(MAX_LOAD)
     waited = 0.0
     announced = False
-    while (load1 := loadavg()[0]) >= MAX_LOAD:
+    while (load1 := loadavg()[0]) >= bar:
         if not announced:
-            print(f"[scrub-demo-source] load1 {load1:.1f} >= {MAX_LOAD:g} -- pausing", flush=True)
+            print(f"[scrub-demo-source] load1 {load1:.1f} >= {bar:g} -- pausing", flush=True)
             announced = True
         sleep(LOAD_POLL_S)
         waited += LOAD_POLL_S

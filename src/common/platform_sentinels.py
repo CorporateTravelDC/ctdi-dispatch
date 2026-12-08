@@ -65,10 +65,16 @@ def load1() -> float | None:
 
 def load_ok(name: str, limit: float | None = None) -> bool:
     """False (and a logged reason) when load is at or above the line; the caller exits 0."""
-    lim = MAX_LOAD if limit is None else limit
+    # 2026-12-07: the relay rule over the measured baseline (common/load_baseline.py: max(MAX_LOAD, median_24h + 6),
+    # never above 34), read at each run; MAX_LOAD is the floor and the fallback. An explicit `limit` is used as is.
+    if limit is None:
+        from common.load_baseline import relay_bar
+        lim = relay_bar(MAX_LOAD)
+    else:
+        lim = limit
     l1 = load1()
     if l1 is not None and l1 >= lim:
-        log.warning("%s: skipped this run: load1 %.2f >= %.0f (heavy checks wait for load)", name, l1, lim)
+        log.warning("%s: skipped this run: load1 %.2f >= %.1f (heavy checks wait for load)", name, l1, lim)
         return False
     return True
 

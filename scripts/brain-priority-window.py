@@ -23,6 +23,22 @@ import tempfile
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
+
+# 2026-12-07 (operator: every load gate follows the measured baseline): the lease starts a heavy brain job, so its
+# refusal bar is the bring-up rule over the 24 h baseline (src/common/load_baseline.py: max(24, median_24h + 4),
+# never above 34), read each time it is checked. 24 (the old fixed line) is the floor and the fallback.
+LOAD_REFUSE_DEFAULT = 24.0
+
+
+def load_bar() -> float:
+    try:
+        import sys
+        if str(ROOT / 'src') not in sys.path:
+            sys.path.insert(0, str(ROOT / 'src'))
+        from common.load_baseline import bringup_bar
+        return bringup_bar(LOAD_REFUSE_DEFAULT)
+    except Exception:
+        return LOAD_REFUSE_DEFAULT
 TARGETS = ('semantic-compile-daily', 'knowledge-graph-compile', 'second-brain-index-scan')
 INGEST = ('core', 'fdps', 'stdds', 'tfms', 'tbfm', 'itws', 'notam')
 UNITS = {'corporatetraveldc-' + name + '.service' for name in TARGETS}
@@ -166,8 +182,9 @@ def prioritize(target, seconds, state):
         # Recheck after setup; a timer might have started it in the meantime.
         if props(target_unit).get('ActiveState') not in ('inactive', 'failed'):
             raise Refused('target became busy; no duplicate job started')
-        if os.getloadavg()[0] >= 24:
-            raise Refused('load rose to at least 24 during setup; restoring weights without starting work')
+        bar = load_bar()
+        if os.getloadavg()[0] >= bar:
+            raise Refused(f'load rose to at least {bar:g} during setup; restoring weights without starting work')
         started = time.monotonic()
         # A command timeout does not kill the systemd job. The lease expires
         # regardless, and the unit's own timeout and thermal policy still apply.
@@ -202,8 +219,9 @@ def main():
         if not args.service or not 60 <= args.seconds <= 1800 or args.state is not None:
             raise Refused('choose one service and a 60–1800 second priority window')
         command(['bash', str(ROOT / 'scripts/verify-manifest.sh')], timeout=300)
-        if os.getloadavg()[0] >= 24:
-            raise Refused('load is at least 24; wait for existing load guard headroom')
+        bar = load_bar()
+        if os.getloadavg()[0] >= bar:
+            raise Refused(f'load is at least {bar:g}; wait for existing load guard headroom')
         lockpath = Path('/run/user') / str(os.getuid()) / 'ctdi-brain-priority.lock'
         lockfd = os.open(lockpath, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
         try:

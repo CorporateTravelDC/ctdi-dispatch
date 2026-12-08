@@ -24,7 +24,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
-from common.airline_codes import ICAO_TO_IATA, IATA_TO_ICAO, to_icao_callsign
+from common.airline_codes import ICAO_TO_IATA, IATA_TO_ICAO, NAME_TO_ICAO, to_icao_callsign
 
 # The eight dispatch topics and the dispatch-web path each one reads.
 TOPIC_PATHS: dict[str, str] = {
@@ -46,8 +46,19 @@ TOPIC_RX: dict[str, re.Pattern] = {
     "notam":   re.compile(r'\bnotams?\b', re.I),
     "alerts":  re.compile(r'\b(alerts?|warnings?|advisor\w*|nws)\b', re.I),
     "feeds":   re.compile(r'\b(feeds?|health|nominal|degrad\w*|errors?)\b', re.I),
-    "brief":   re.compile(r'\b(brief|summary|status|situation|sitrep)\b', re.I),
+    # 2026-12-08 (operator): "status" alone never pulls the brief; only the brief itself, the sitrep or situation,
+    # the sight picture, or a status that names that picture ("overall status", "ops status", "status of the board").
+    "brief":   re.compile(r'\b(brief\w*|sitrep|situation\w*|(?:sight|site|common\s+operating)\s+picture'
+                          r'|(?:overall|ops|operations|operational|board|daily)\s+status'
+                          r'|status\s+(?:of|on)\s+(?:the\s+)?(?:ops|operations|board|day|picture))\b', re.I),
 }
+
+# 2026-12-08 (operator): "What's the status of the airspace today / in the Northeast?" is a sight-picture
+# question: the brief plus the data it is built from (weather, TFRs, NOTAMs), so the answer can name what is
+# happening where. The region words stay in the question for the model to narrow on.
+_AIRSPACE_RX = re.compile(r'\b(air\s?space|nas|national\s+airspace|ground\s+stops?|ground\s+delay\w*'
+                          r'|airport\s+delays?|flow\s+program\w*|atcscc)\b', re.I)
+_AIRSPACE_TOPICS = ("brief", "weather", "tfr", "notam")
 
 _ETA_RX = re.compile(r'\b(eta|arriv\w*|land\w*|when\s+(?:does|will|is)\b.*\b(?:get|in|due))\b', re.I)
 _GATE_RX = re.compile(r'\b(gate|terminal|bag\w*|belt|carousel)\b', re.I)
@@ -55,6 +66,11 @@ _WATCH_RX = re.compile(r'\b(watch|track|follow|monitor)\b', re.I)
 # "UA 1234", "UA1234", "UAL1234", "B6 123": a known carrier, then 1-4 digits and an optional
 # letter. Only the carriers common.airline_codes knows count -- "RWY 19" or "FL 350" never do.
 _FLIGHT_RX = re.compile(r'\b([A-Z][A-Z0-9]|[0-9][A-Z]|[A-Z]{3})\s?(\d{1,4}[A-Z]?)\b', re.I)
+# 2026-12-08: "United 2163", "Delta flight 405", "american airlines #12": a carrier NAME from the same table,
+# an optional "flight"/"#", then the number. Names are tried longest first.
+_NAME_FLIGHT_RX = re.compile(
+    r'\b(' + '|'.join(re.escape(n).replace(r'\ ', r'\s+') for n in sorted(NAME_TO_ICAO, key=len, reverse=True))
+    + r')\s*(?:flight|flt)?\s*#?\s*(\d{1,4})\b', re.I)
 
 # Ask's own routing words: a topic word that only describes the flight ("status of UA12")
 # must not pull the daily brief or the feed table into a flight answer.
@@ -84,12 +100,19 @@ class Route:
 
 
 def find_flight(message: str) -> tuple[str, str] | None:
-    """(ICAO callsign, the text as typed) for the first known-carrier flight number."""
+    """(ICAO callsign, the text as typed) for the first known-carrier flight number: a code
+    (UA 1234, UAL1234) first, else a carrier name (United 1234, Delta flight 405)."""
     for m in _FLIGHT_RX.finditer(message or ""):
         prefix, num = m.group(1).upper(), m.group(2).upper()
         if prefix not in IATA_TO_ICAO and prefix not in ICAO_TO_IATA:
             continue
         cs = to_icao_callsign(f"{prefix}{num}")
+        if cs:
+            return cs, m.group(0)
+    m = _NAME_FLIGHT_RX.search(message or "")
+    if m:
+        icao = NAME_TO_ICAO[re.sub(r'\s+', ' ', m.group(1).lower())]
+        cs = to_icao_callsign(f"{icao}{m.group(2)}")
         if cs:
             return cs, m.group(0)
     return None
@@ -107,6 +130,8 @@ def route(message: str) -> Route:
         r.gate = bool(_GATE_RX.search(text))
         r.watch = bool(_WATCH_RX.search(text))
     r.topics = [t for t, rx in TOPIC_RX.items() if rx.search(text)]
+    if not r.flight and _AIRSPACE_RX.search(text):
+        r.topics += [t for t in _AIRSPACE_TOPICS if t not in r.topics]
     if r.flight:
         r.topics = [t for t in r.topics if t not in _FLIGHT_SOFT_TOPICS]
     return r

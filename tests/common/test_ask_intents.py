@@ -3,6 +3,8 @@ facts (never a tail or hex; a withheld flight reads exactly like a miss), the wa
 history redaction. Synthetic flights and data only."""
 from __future__ import annotations
 
+import pytest
+
 from common import ask_intents as ai
 
 NOW = 1_764_400_000.0  # 2025-11-29 07:06:40Z
@@ -163,3 +165,59 @@ def test_flight_card_withheld_and_unknown_are_identical():
     _, kb = ai.flight_facts("UAL1234", None, None, None, None, want_eta=True, now=NOW)
     assert ka["card"] == kb["card"] == {"kind": "flight", "title": "UAL1234", "available": False, "rows": [],
                                         "empty": "No aircraft available"}
+
+
+# 2026-12-08 (operator): "What is the status of United 2163?" went to the daily brief, because Ask only knew codes.
+@pytest.mark.parametrize("q,cs", [
+    ("What is the status of United 2163?", "UAL2163"),
+    ("Delta flight 405 eta", "DAL405"),
+    ("american airlines #12 gate", "AAL12"),
+    ("watch Southwest 1234", "SWA1234"),
+    ("Where is United Airlines 1623 landing", "UAL1623"),
+    ("is jet blue 7 late", "JBU7"),
+])
+def test_carrier_name_is_a_flight(q, cs):
+    r = ai.route(q)
+    assert r.flight == cs
+    assert "brief" not in r.topics
+
+
+@pytest.mark.parametrize("q", ["delta in the winds 40kt", "the brief status", "FL 350 RWY 19", "united we stand"])
+def test_carrier_word_without_number_is_not_a_flight(q):
+    assert ai.route(q).flight is None
+
+
+def test_carrier_name_flight_is_redacted_from_history():
+    assert ai.redact_for_history("is United 2163 late?") == "is [flight] late?"
+
+
+# 2026-12-08 (operator): status only pulls the brief when it is about the brief or the current picture.
+@pytest.mark.parametrize("q,brief", [
+    ("what's the status?", False),
+    ("status", False),
+    ("status of the Acela", False),
+    ("give me the brief", True),
+    ("sitrep", True),
+    ("what's the sight picture", True),
+    ("overall status", True),
+    ("ops status please", True),
+    ("status of the board", True),
+    ("current situation at DCA", True),
+])
+def test_status_pulls_the_brief_only_in_context(q, brief):
+    assert ("brief" in ai.route(q).topics) is brief
+
+
+# 2026-12-08 (operator): the airspace's status is a sight-picture question: the brief and the data behind it.
+@pytest.mark.parametrize("q", ["What's the status of the airspace today?",
+                               "What's the status of the airspace in the Northeast?",
+                               "any ground stops right now", "NAS status"])
+def test_airspace_status_pulls_the_brief_and_its_data(q):
+    r = ai.route(q)
+    assert r.flight is None
+    assert {"brief", "weather", "tfr", "notam"} <= set(r.topics)
+
+
+def test_airspace_word_does_not_override_a_flight():
+    r = ai.route("is the airspace holding United 2163")
+    assert r.flight == "UAL2163" and "brief" not in r.topics

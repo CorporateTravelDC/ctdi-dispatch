@@ -30,7 +30,8 @@ Subcommands (none prints a secret value; none puts one on a command line):
                  exist (names only)
   start-enabled  (2026-11-27) start the ENABLED office units -- the office
                  database, FreshRSS, whisper.cpp -- in that order, once the
-                 one-minute load is under ENABLE_LOAD_MAX (24, the relay line);
+                 one-minute load is under the bring-up bar (max(ENABLE_LOAD_MAX 24,
+                 24 h baseline median + 4), never above 34; 2026-12-07);
                  waits up to an hour, then exits 1 (OnFailure alerts). Run by
                  corporatetraveldc-office-enabled.timer after boot. Every other
                  office unit stays a template and is never started here.
@@ -370,14 +371,28 @@ def _load1() -> float:
     return os.getloadavg()[0]
 
 
+def _enable_bar() -> float:
+    """2026-12-07: starting the office units is bring-up work, so the bar is the bring-up rule over the measured
+    baseline (common/load_baseline.py: max(ENABLE_LOAD_MAX, median_24h + 4), never above 34), read at each run;
+    ENABLE_LOAD_MAX is the floor and the fallback. Never raises."""
+    try:
+        if str(REPO / "src") not in sys.path:
+            sys.path.insert(0, str(REPO / "src"))
+        from common.load_baseline import bringup_bar
+        return bringup_bar(ENABLE_LOAD_MAX)
+    except Exception:
+        return ENABLE_LOAD_MAX
+
+
 def start_enabled(sleep=None, load=None, clock=None) -> int:
     """Start ENABLED_UNITS in order once the box is quiet; the database must report healthy first."""
     import time
     sleep, load, clock = sleep or time.sleep, load or _load1, clock or time.monotonic
     t0 = clock()
-    while load() >= ENABLE_LOAD_MAX:
+    bar = _enable_bar()
+    while load() >= bar:
         if clock() - t0 >= ENABLE_WAIT_S:
-            print(f"{TAG} start-enabled: load stayed at or above {ENABLE_LOAD_MAX} for an hour -- not starting",
+            print(f"{TAG} start-enabled: load stayed at or above {bar:g} for an hour -- not starting",
                   file=sys.stderr)
             return 1
         sleep(60)

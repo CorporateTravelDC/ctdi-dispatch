@@ -140,15 +140,42 @@ def window(c: dict, lookup=None) -> dict:
     return {"n": len(ms), "p50": round(pct(0.5), 2), "p95": round(pct(0.95), 2), "max": round(ms[-1], 2)}
 
 
+
+# 2026-12-07 (operator: every load gate follows the measured load baseline). The same rule as the repo's
+# src/common/load_baseline.py, inlined because this engine is installed on its own under /usr/local/libexec and
+# cannot import the repo: max(default, 24 h median + headroom), never above max(cap, default), read from
+# LOAD_BASELINE_STATE (default /var/lib/corporatetraveldc/load-baseline.json, world-readable, written every 5 min by
+# scripts/load-baseline.py) at each use. Missing, stale (> 2 h), thin (< 12 samples), unreadable or corrupt -> the
+# configured value, unchanged. LOAD_BASELINE_DISABLE=1 pins it. Never raises.
+def baseline_bar(default: float, headroom: float, cap: float, now: float | None = None) -> float:
+    try:
+        if (os.environ.get("LOAD_BASELINE_DISABLE") or "").strip().lower() in ("1", "true", "yes", "on"):
+            return default
+        st = json.loads(Path(os.environ.get("LOAD_BASELINE_STATE",
+                                            "/var/lib/corporatetraveldc/load-baseline.json")).read_text())
+        med, upd = st.get("median_24h"), st.get("updated_at")
+        t = time.time() if now is None else now
+        if med is None or upd is None or t - float(upd) > 7200 or int(st.get("count", 0)) < 12:
+            return default
+        return round(min(max(float(cap), float(default)), max(float(default), float(med) + headroom)), 1)
+    except Exception:
+        return default
+
+
 # --------------------------------------------------------------------------------------------- policy --
 def target_ms(c: dict, baseline: float) -> float:
     return min(baseline + c["BUDGET_MS"], c["CAP_MS"])
 
 
-def learn_baseline(st: dict, w: dict, load1: float, c: dict) -> float:
-    """Median worst-lookup of up to 40 quiet windows (load below QUIET_LOAD); BASELINE_MS until there is one."""
+def learn_baseline(st: dict, w: dict, load1: float, c: dict, quiet_load: float | None = None) -> float:
+    """Median worst-lookup of up to 40 quiet windows; BASELINE_MS until there is one.
+
+    Quiet (2026-12-07): load below max(QUIET_LOAD, the box's measured 24 h median load) -- "quiet" means at or
+    below normal. With the local model resident the box idles at 25-29, so a fixed QUIET_LOAD of 6 never saw a
+    quiet window and the target stayed on BASELINE_MS for good."""
     q = st.setdefault("quiet", [])
-    if load1 < c["QUIET_LOAD"]:
+    ql = baseline_bar(c["QUIET_LOAD"], 0.0, 34.0) if quiet_load is None else quiet_load
+    if load1 < ql:
         q.append(w["max"])
         del q[:-40]
     if not q:

@@ -33,6 +33,9 @@ DEAD_RECHECK_DAYS=30
 # a metered default route (METERED_IFACES, space-separated; the build skips there too).
 CHECK_PER_DAY=100000
 CHECK_QPS=20
+# 2026-12-07: LOAD_MAX and GRAVITY_LOAD_MAX are floors; the live bars follow the box's measured 24 h median load
+# (/var/lib/corporatetraveldc/load-baseline.json): check max(LOAD_MAX, median + 6), gravity max(GRAVITY_LOAD_MAX,
+# median + 4), both never above 34. No baseline -> these values as written.
 LOAD_MAX=20
 METERED_IFACES=
 
