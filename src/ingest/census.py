@@ -38,7 +38,8 @@ SAMPLE_MAX_BYTES = 64 * 1024
 # Types matching LARGE_SAMPLE_RE keep up to LARGE_SAMPLE_MAX_BYTES, but only LARGE_SAMPLES_PER_TYPE_PER_DAY a day
 # (worst case 2 types x 2 x 1 MiB x 14 days = 56 MiB). A sample that is still cut ends with a marker comment, so
 # a parser author knows the XML is incomplete instead of guessing.
-LARGE_SAMPLE_RE = re.compile(os.environ.get("SWIM_CENSUS_LARGE_SAMPLE_RE", r"(^|[/_])RAPT$"))
+# 2026-12-08: STDDSStatus (ISMC DS, ~124 KiB) was always cut at 64 KiB, so its log ring buffer was never seen.
+LARGE_SAMPLE_RE = re.compile(os.environ.get("SWIM_CENSUS_LARGE_SAMPLE_RE", r"(^|[/_:])(RAPT|STDDSStatus)$"))
 LARGE_SAMPLE_MAX_BYTES = 1024 * 1024
 LARGE_SAMPLES_PER_TYPE_PER_DAY = 2
 DROP_ALERT_PER_HOUR = int(os.environ.get("SWIM_CENSUS_DROP_ALERT_PER_HOUR", "100"))
@@ -54,7 +55,12 @@ DEST_MAX_CHARS = 160
 # 2026-11-24 (NAS tripwire Phase 1): destinations always counted under their own key, never folded into
 # "~other" by the cap. ERGMP (ERAM host status, ~15/day nationally) sat under "~other" on 11-22/23, so its
 # arrival could not be confirmed; a bare upper-case substring test, cheap enough per message.
-DEST_ALWAYS_KEYED = ("ERGMP",)
+DEST_ALWAYS_KEYED = ("ERGMP",
+                     # 2026-12-08 (spec v4 Phase 0): the 11-23 census folded 97.5 % of TBFM into "~other", so the
+                     # interface (oth/int) and release-mode (con/scc) kinds, the ISMC service status and the SFDPS
+                     # heartbeat could not be counted; they are keyed always now.
+                     "/OTH/INT", "/CON/SCC", "/HB/", "/MIS/", "ISMC", "SERVICESTATUS", "STDDSSTATUS",
+                     "ASSETMONITOR", "FDPS/STATUS")
 
 _lock = threading.Lock()
 _counts: dict[tuple[int, str, str, bool], int] = {}      # (hour, feed, type, handled) -> n
@@ -75,8 +81,16 @@ _ID_ATTRS = ("aircraftIdentification", "acid", "callsign", "callSign", "registra
              "aircraftRegistration", "aircraftAddress", "icao24", "modeSCode", "mode_s",
              "beaconCode", "squawk", "tailNumber", "flightIdentification",
              "aircraftId", "gufi", "igtd", "idNumber")
-_ATTR_RE = re.compile(r'\b(' + "|".join(_ID_ATTRS) + r')="[^"]*"')
-_ELEM_RE = re.compile(r'<((?:\w+:)?(' + "|".join(_ID_ATTRS) + r'))(\s[^>]*)?>[^<]*</\1>')
+# 2026-12-08 (census survey): matching was exact and case-sensitive, so acAddress (ICAO address), TBFM aid
+# (callsign), aircraftID, flightID, computerID, mode3ACode, reported/assignedBeaconCode, eramGufi, sfdpsGufi,
+# cid, tmaId, ECID and sfpn went through in every sample. Names now match case-insensitively on their ENDING,
+# with or without a namespace prefix: a new *Gufi or *BeaconCode is caught without a code change.
+_ID_SUFFIXES = tuple(sorted({n.lower() for n in _ID_ATTRS} | {
+    "acaddress", "aid", "aircraftid", "flightid", "computerid", "mode3acode", "beaconcode", "gufi", "cid",
+    "tmaid", "ecid", "sfpn", "fltid", "acregistration"}, key=len, reverse=True))
+_SUF = "|".join(re.escape(n) for n in _ID_SUFFIXES)
+_ATTR_RE = re.compile(r'(?<![\w.:-])((?:[\w.-]+:)?[\w.-]*?(?:' + _SUF + r'))="[^"]*"', re.I)
+_ELEM_RE = re.compile(r'<((?:[\w.-]+:)?[\w.-]*?(?:' + _SUF + r'))(\s[^>]*)?>[^<]*</\1>', re.I)
 _SAFE = re.compile(r"[^A-Za-z0-9_.-]+")
 
 
@@ -91,7 +105,7 @@ def _day(t: float) -> str:
 def redact(text: str) -> str:
     """Replace aircraft-identifying values with REDACTED; keep tags and every other value."""
     text = _ATTR_RE.sub(lambda m: f'{m.group(1)}="REDACTED"', text)
-    return _ELEM_RE.sub(lambda m: f"<{m.group(1)}{m.group(3) or ''}>REDACTED</{m.group(1)}>", text)
+    return _ELEM_RE.sub(lambda m: f"<{m.group(1)}{m.group(2) or ''}>REDACTED</{m.group(1)}>", text)
 
 
 def record(feed: str, msg_type: str | None, handled: bool, sample: bytes | str | None = None,
@@ -121,12 +135,33 @@ def record(feed: str, msg_type: str | None, handled: bool, sample: bytes | str |
 _DIGITS = re.compile(r"\d+")
 
 
+_TBFM_SYNC = ("PER", "RTM")
+_TBFM_CHANNELS = frozenset({"air", "con", "oth", "hb", "mis", "adp"})
+
+
 def dest_kind(dest: str | None) -> str:
-    """A destination with its run-varying numbers folded ("#"), trimmed to DEST_MAX_CHARS."""
+    """A destination with its run-varying numbers folded ("#"), trimmed to DEST_MAX_CHARS.
+    2026-12-08: TBFM destinations fold to TBFM/All/<artcc>/<channel>/<kind>[/<PER|RTM>]: the airport pair in
+    segments 5-6 made one key per pair, so the per-hour cap folded nearly all TBFM into "~other"."""
     d = (dest or "").strip()
     if not d:
         return "?"
-    return "/".join("#" if _DIGITS.fullmatch(seg) else seg for seg in d.split("/"))[:DEST_MAX_CHARS]
+    segs = d.split("/")
+    if segs[0].upper() == "TBFM" and len(segs) >= 5:
+        # the kind is the channel token (air, con, oth, hb, mis, adp) and the one after it, wherever it sits
+        i = next((j for j in range(2, len(segs) - 1) if segs[j].lower() in _TBFM_CHANNELS), 3)
+        sync = next((x for x in segs[i + 2:] if x.upper() in _TBFM_SYNC), None)
+        segs = segs[:i + 2] + ([sync] if sync else [])
+    return "/".join("#" if _DIGITS.fullmatch(seg) else seg for seg in segs)[:DEST_MAX_CHARS]
+
+
+def tbfm_sample_kind(dest: str | None) -> str | None:
+    """<channel>/<kind>[/<sync>] of a TBFM destination, for sampling one of each kind (not one per centre)."""
+    segs = dest_kind(dest).split("/")
+    if len(segs) >= 5 and segs[0].upper() == "TBFM":
+        i = next((j for j in range(2, len(segs) - 1) if segs[j].lower() in _TBFM_CHANNELS), 3)
+        return "/".join(segs[i:])
+    return None
 
 
 def record_destination(feed: str, dest: str | None, nbytes: int, now: float | None = None) -> None:

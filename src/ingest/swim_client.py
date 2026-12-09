@@ -951,7 +951,10 @@ def _census_wrap(feed: str, fn):
             else:
                 dt = "doc:" + _census.doc_type(payload)
             _census.record(feed, dt, True)
-            _census.sample(feed, dt, payload)
+            # 2026-12-08: every TBFM document is <env>, so "doc:env" sampled 5 air/eta messages a day and never an
+            # interface, release-mode, heartbeat or STA message; sample one of each TBFM kind instead.
+            kind = _census.tbfm_sample_kind(hdr.get(DEST_HEADER) if hdr else None) if feed == "tbfm" else None
+            _census.sample(feed, f"{dt}@{kind}" if kind else dt, payload)
         except Exception:
             pass
         return fn(payload, *args, **kwargs)
@@ -1041,6 +1044,8 @@ def _handle_fdps_message(payload: bytes, headers: dict | None = None) -> bool:
         # A document that yielded no flight (STATUS heartbeat family, anything new) was invisible to the
         # census; count it by root so the next census shows it. handled=True: counts only, no alert.
         _census.record("fdps", "noparse:" + _census.doc_type(payload), True)
+        # 2026-12-08: and sample it (the STATUS heartbeat and SH_AIXM had counts but no sample to decode from)
+        _census.sample("fdps", "noparse:" + _census.doc_type(payload), payload)
     return accepted
 
 

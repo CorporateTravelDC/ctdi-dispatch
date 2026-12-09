@@ -212,12 +212,13 @@ def test_destination_numbers_fold_and_keys_are_capped(monkeypatch):
     assert census.dest_kind(None) == "?"
     assert len(census.dest_kind("x/" * 200)) == census.DEST_MAX_CHARS
     monkeypatch.setattr(census, "DEST_KEYS_PER_FEED_HOUR", 2)
+    # 2026-12-08: ISMC destinations are always keyed now (spec v4), so the cap is shown on another family
     for site in ("QA", "QB", "QC", "QD"):
-        census.record_destination("stdds", f"ISMC/all/false/LS/{site}", 10, now=HOUR)
+        census.record_destination("stdds", f"SMES/all/false/SE/{site}", 10, now=HOUR)
     db = _FakeDB()
     census.flush(now=HOUR + 20, db=db)
     keys = {r[2] for r in db.rows if r[1] == "stdds@dest"}
-    assert keys == {"ISMC/all/false/LS/QA", "ISMC/all/false/LS/QB", "~other"}
+    assert keys == {"SMES/all/false/SE/QA", "SMES/all/false/SE/QB", "~other"}
     assert [r for r in db.rows if r[1] == "stdds@dest" and r[2] == "~other"][0][4] == 2
 
 
@@ -306,3 +307,43 @@ def test_tfms_and_itws_debug_writers_go_through_the_private_capture(tmp_path, mo
         assert oct(os.stat(f).st_mode & 0o777) == "0o600"
         body = f.read_text()
         assert "QZZ901" not in body and "QGUFI-0002" not in body and "QQQ456" not in body
+
+
+# 2026-12-08 (census survey): names that went through unredacted, matched on their ending, any case, any prefix
+@pytest.mark.parametrize("frag", [
+    '<x acAddress="000001"/>', '<x aid="QQQ123"/>', '<aid>QQQ123</aid>', '<aircraftID>QQQ123</aircraftID>',
+    '<flightID>UAL9999</flightID>', '<computerID>999</computerID>', '<mode3ACode>7777</mode3ACode>',
+    '<reportedBeaconCode>7777</reportedBeaconCode>', '<assignedBeaconCode>7777</assignedBeaconCode>',
+    '<ns:eramGufi>x-1</ns:eramGufi>', '<sfdpsGufi>x-2</sfdpsGufi>', '<x cid="999"/>', '<x tmaId="999"/>',
+    '<ECID>999</ECID>', '<x sfpn="999"/>'])
+def test_identifiers_are_redacted_whatever_their_case_or_prefix(frag):
+    out = census.redact(frag)
+    assert "REDACTED" in out
+    for v in ("000001", "QQQ123", "UAL9999", "7777", "x-1", "x-2", "999"):
+        assert v not in out
+
+
+def test_redaction_keeps_infrastructure_fields():
+    x = '<l><name>KTST_RVR</name><linkStatus>Failed</linkStatus><x detail="keep" sta_rwy="1200"/></l>'
+    assert census.redact(x) == x
+
+
+def test_tbfm_destinations_fold_to_kind_and_sync():
+    assert census.dest_kind("TBFM/All/ZAB/con/scc/KTST/KTSU/PER/STDCHG/1.1.0") == "TBFM/All/ZAB/con/scc/PER"
+    assert census.dest_kind("TBFM/All/ZOA/air/eta/KTST/KTSU") == "TBFM/All/ZOA/air/eta"
+    assert census.tbfm_sample_kind("TBFM/All/ZAB/con/scc/KTST/KTSU/RTM/STDCHG/1.1.0") == "con/scc/RTM"
+    assert census.tbfm_sample_kind("FDPS/STATUS/status/ZDC") is None
+
+
+def test_status_kinds_stay_keyed_past_the_cap(monkeypatch):
+    census._reset_for_tests()
+    monkeypatch.setattr(census, "DEST_KEYS_PER_FEED_HOUR", 1)
+    census.record_destination("tbfm", "TBFM/All/ZAB/air/eta/KTST/KTSU", 10, now=1_000_000.0)
+    for d in ("TBFM/All/ZAB/oth/int/X/Y/PER", "TBFM/All/ZAB/con/scc/X/Y/PER", "TBFM/All/ZOA/hb/hb"):
+        census.record_destination("tbfm", d, 10, now=1_000_000.0)
+    keys = {k[2] for k in census._counts if k[1] == "tbfm@dest"}
+    assert "~other" not in keys and "TBFM/All/ZAB/con/scc/PER" in keys and "TBFM/All/ZAB/oth/int/PER" in keys
+
+
+def test_stdds_status_gets_the_large_sample_size():
+    assert census.LARGE_SAMPLE_RE.search("doc:STDDSStatus") and census.LARGE_SAMPLE_RE.search("fi/RAPT")

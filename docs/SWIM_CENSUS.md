@@ -48,3 +48,17 @@ The poller runs `common/flight_expiry.sweep()` every 30 minutes. A row still `ac
 existing `updated_at` index: a recent window (30 h) and the older backlog from a cursor in
 `flight_expiry_state`. `db.get_flight_plan_by_callsign` never returns an expired row. A new message for
 the same GUFI writes the row's status again.
+
+## 2026-12-08: redaction by name ending, TBFM kinds, status kinds always keyed
+
+- **Redaction** matches identifier names case-insensitively on their ending, with or without a namespace prefix.
+  Before, matching was exact, so `acAddress`, TBFM `aid`, `aircraftID`, `flightID`, `computerID`, `mode3ACode`,
+  `reportedBeaconCode`/`assignedBeaconCode`, `eramGufi`, `sfdpsGufi`, `cid`, `tmaId`, `ECID` and `sfpn` were stored in
+  samples. Samples written before this change should be purged (operator).
+- **TBFM destinations** fold to `TBFM/All/<artcc>/[<channel>/]<kind pair>[/PER|RTM]`: the airport pair made one key per
+  pair, and the per-hour cap folded about 97 % of TBFM into `~other`. TBFM is sampled once per kind
+  (`doc:env@<kind>`), not as five `air/eta` messages a day.
+- **Always keyed:** TBFM `oth/int`, `con/scc`, `hb`, `mis`; ISMC service status, STDDSStatus and asset monitor
+  messages; the SFDPS `FDPS/STATUS` heartbeat. STDDSStatus samples use the large-sample size.
+- **FDPS documents that yield no flight** (STATUS heartbeat, SH_AIXM) are sampled as well as counted.
+
