@@ -114,7 +114,10 @@ def assess(data, now, previous):
     issues = []
     warnings = []
     pool=data.get('heavy_pool') or {}
-    if len(pool.get('active_jobs',[]))>2:issues.append('heavy_pool_concurrency_exceeds_two')
+    # 2026-12-10: frequent-tier jobs run beside the two slot-counted heavy jobs; count only the slot-counted ones.
+    counted=pool.get('counted_active_jobs')
+    if len(counted if isinstance(counted,list) else pool.get('active_jobs',[]))>2:
+        issues.append('heavy_pool_concurrency_exceeds_two')
     if pool.get('unmanaged_jobs'):issues.append('untracked_running_pool_members')
     for name,outcome in pool.get('unit_outcomes',{}).items():
         if outcome.get('ActiveState')=='failed':issues.append('pool_member_unit_failed:'+name)

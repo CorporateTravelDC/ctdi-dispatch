@@ -133,6 +133,8 @@ def main():
     try:
         run(['bash',str(ROOT/'scripts/verify-manifest.sh')],timeout=180)
         run(['/usr/bin/python3','-B',str(ROOT/'scripts/render-heavy-job-profiles.py'),'--check'])
+        # 2026-12-10: every member's tier must agree with its timer (heavy-job-policy.py validate).
+        run(['/usr/bin/python3','-B',str(ROOT/'scripts/heavy-job-policy.py'),'validate'],timeout=120)
         spec=importlib.util.spec_from_file_location('signed_heavy_policy',ROOT/'scripts/heavy-job-policy.py')
         m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m);p=m.policy()
         install(p,Path.home(),m)

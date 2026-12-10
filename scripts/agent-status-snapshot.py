@@ -183,6 +183,22 @@ def failed_system_units() -> list[str]:
     return sorted(r["unit"] for r in rows)
 
 
+HEAVY_POLICY = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "config", "heavy-job-policy.json")
+SAFE_TIER = re.compile(r"[a-z][a-z0-9_-]{0,31}")
+
+
+def heavy_tiers() -> dict:
+    # 2026-12-10 (operator: heavy-job tiers): each member's tier from the signed policy, so readers can filter
+    # (a relay never waits for a tier with relay_hold false). Unreadable policy -> {} and each tier reads null.
+    try:
+        with open(HEAVY_POLICY) as f:
+            p = json.load(f)
+        return {u: e.get("tier", "standard") for u, e in (p.get("members") or {}).items()
+                if SAFE_UNIT_NAME.fullmatch(u) and SAFE_TIER.fullmatch(str(e.get("tier", "standard")))}
+    except Exception:  # noqa: BLE001 -- tiers are advisory in the snapshot
+        return {}
+
+
 def heavy_jobs() -> dict:
     # Publish aggregate pool state only; never copy the private state,
     # receipts, errors, paths or arbitrary keys into the shared snapshot.
@@ -190,16 +206,19 @@ def heavy_jobs() -> dict:
         raw=f.read(1024*1024+1)
     if len(raw)>1024*1024:raise ValueError('bounded state exceeded')
     state=json.loads(raw)
+    tiers=heavy_tiers()
     active=[]
     for unit,lease in state.get('leases',{}).items():
         if not SAFE_UNIT_NAME.fullmatch(unit):continue
         values={key:lease[key] for key in ('budget','reserve')
                 if isinstance(lease.get(key),int) and 0<=lease[key]<=4*1024**3}
         active.append({'unit':unit,'swap_allowance_bytes':values.get('budget'),
-                       'reserved_swap_bytes':values.get('reserve'),'controller_fault':lease.get('fault') is True})
+                       'reserved_swap_bytes':values.get('reserve'),'controller_fault':lease.get('fault') is True,
+                       'tier':tiers.get(unit)})
     queue=sorted(u for u in state.get('queue',{}) if SAFE_UNIT_NAME.fullmatch(u))
     return {'max_parallel':2,'active':sorted(active,key=lambda row:row['unit']),
-            'queued':queue,'host_swap_over_budget':state.get('host_swap_over_budget') is True}
+            'queued':queue,'queued_tiers':{u:tiers.get(u) for u in queue},
+            'host_swap_over_budget':state.get('host_swap_over_budget') is True}
 
 
 COLLECTORS = {

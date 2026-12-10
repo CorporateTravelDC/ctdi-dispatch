@@ -3,7 +3,8 @@
 
 ExecCondition admits or durably queues a request; it never spends a job's
 run timeout waiting. A separate manager dispatches and observes at most two
-admitted jobs. RAM remains 2.5 GiB/job, swap starts at zero, first grant is
+slot-counted admitted jobs (2026-12-10: frequent-tier jobs, counts_toward_parallel
+false, run beside them under the same budget and gates). RAM remains 2.5 GiB/job, swap starts at zero, first grant is
 1 GiB at 90% RAM, subsequent grants are 256 MiB, at most 4 GiB swap/job.
 Reservations include the host's other swap consumers and stay within 60%
 at admission/grant decisions. Other services can independently exceed that
@@ -20,6 +21,7 @@ from pathlib import Path
 import pwd
 import re
 import subprocess
+import sys
 import tempfile
 import time
 
@@ -67,7 +69,168 @@ def policy():
     if any(p.get(k)!=v for k,v in required.items()):raise RuntimeError('unreviewed policy constants')
     if not p.get('members') or any(not re.fullmatch(r'corporatetraveldc-[a-z0-9-]+\.service',u)
                                    for u in p['members']):raise RuntimeError('invalid pool members')
+    validate_tiers(p)
     return p
+
+
+# 2026-12-10 (operator): job TIERS, the way the slices carry CPU/memory weights. A relay held for 80+ minutes on
+# personal-notes-import (OnUnitActiveSec=2min, timeout 300 s): it is almost always running, and relays waited for
+# every running member. Each member names a tier (absent = "standard"). A tier says
+#   relay_hold: true (a relay waits while the member runs or is dispatchable), false (never), or
+#               "maintenance_window" (only while scripts/maintenance-window-guard.sh --check passes, --rolling for a
+#               rolling-mode member); a member may override it with its own "relay_hold" (personal-notes-import: false);
+#   counts_toward_parallel: false lets the member run beside the max_parallel heavy jobs ("trivial dual running");
+#               admission, the swap budget, the soft load tier and every other gate still apply to it;
+#   max_interval_s (frequent only): any member whose timer repeats at least this often must be tiered frequent
+#               (`validate`); the frequent tier may also hold slower members.
+DEFAULT_TIER='standard'
+FREQUENT_TIER='frequent'
+TIER_KEYS={'max_interval_s','relay_hold','counts_toward_parallel','description'}
+HOLD_RULES=(True,False,'maintenance_window')
+TIMER_DIR=ROOT/'.config/systemd/user'
+
+
+def validate_tiers(p):
+    tiers=p.get('tiers')
+    if not isinstance(tiers,dict) or DEFAULT_TIER not in tiers:raise RuntimeError('invalid heavy-job tiers')
+    for name,t in tiers.items():
+        if (not re.fullmatch(r'[a-z][a-z0-9_-]{0,31}',name) or not isinstance(t,dict) or set(t)-TIER_KEYS
+                or not valid_hold(t.get('relay_hold')) or not isinstance(t.get('counts_toward_parallel'),bool)):
+            raise RuntimeError('invalid heavy-job tier')
+        if 'max_interval_s' in t and (type(t['max_interval_s']) is not int or t['max_interval_s']<=0):
+            raise RuntimeError('invalid heavy-job tier interval')
+    if tiers[DEFAULT_TIER]['relay_hold'] is not True or tiers[DEFAULT_TIER]['counts_toward_parallel'] is not True:
+        raise RuntimeError('unreviewed policy constants')
+    if FREQUENT_TIER in tiers and 'max_interval_s' not in tiers[FREQUENT_TIER]:
+        raise RuntimeError('invalid heavy-job tier interval')
+    for entry in p['members'].values():
+        if entry.get('tier',DEFAULT_TIER) not in tiers:raise RuntimeError('unknown heavy-job tier')
+        if 'relay_hold' in entry and not valid_hold(entry['relay_hold']):raise RuntimeError('invalid heavy-job tier')
+
+
+def valid_hold(value):return any(value is v if isinstance(v,bool) else value==v for v in HOLD_RULES)
+
+
+def tier_of(p,unit):return p['members'][unit].get('tier',DEFAULT_TIER)
+
+
+def tier_conf(p,unit):return p['tiers'][tier_of(p,unit)]
+
+
+def counts(p,unit):return tier_conf(p,unit)['counts_toward_parallel'] is True
+
+
+def counted_leases(state,p):return sum(1 for u in state['leases'] if counts(p,u))
+
+
+def hold_rule(p,unit):return p['members'][unit].get('relay_hold',tier_conf(p,unit)['relay_hold'])
+
+
+def window_mode(p,unit):return 'rolling' if p['members'][unit].get('maintenance_mode')=='rolling' else 'fixed'
+
+
+SPAN={'us':1e-6,'usec':1e-6,'ms':1e-3,'msec':1e-3,'s':1,'sec':1,'second':1,'seconds':1,
+      'm':60,'min':60,'minute':60,'minutes':60,'h':3600,'hr':3600,'hour':3600,'hours':3600,
+      'd':86400,'day':86400,'days':86400,'w':604800,'week':604800,'weeks':604800}
+
+
+def timespan_s(text):
+    """systemd time span ('2min', '1h 30min', '300') in seconds; None if unparseable."""
+    text=text.strip()
+    if re.fullmatch(r'\d+(\.\d+)?',text):return float(text)
+    parts=re.findall(r'(\d+(?:\.\d+)?)\s*([a-z]+)',text)
+    if not parts or re.sub(r'(\d+(?:\.\d+)?)\s*([a-z]+)','',text).strip():return None
+    if any(u not in SPAN for _,u in parts):return None
+    return sum(float(n)*SPAN[u] for n,u in parts)
+
+
+def calendar_times(expr):
+    """The next elapses of one OnCalendar expression (systemd-analyze, UTC epoch seconds); [] if unknown."""
+    try:
+        r=subprocess.run(['systemd-analyze','calendar','--iterations=8',expr],capture_output=True,text=True,
+                         timeout=20,env={**os.environ,'TZ':'UTC'})
+    except (OSError,subprocess.SubprocessError):return []
+    if r.returncode:return []
+    times=[]
+    for line in r.stdout.splitlines():
+        m=re.match(r'\s*(?:Next elapse|Iteration #\d+):\s+\w+ (\d{4}-\d\d-\d\d \d\d:\d\d:\d\d) UTC$',line)
+        if m:times.append(datetime.strptime(m.group(1),'%Y-%m-%d %H:%M:%S').replace(tzinfo=timezone.utc).timestamp())
+    return times
+
+
+def calendar_gap_s(exprs):
+    """Shortest gap between the next elapses of a timer's OnCalendar expressions taken together; None if unknown."""
+    lists=[t for t in (calendar_times(e) for e in exprs) if t]
+    if not lists:return None
+    horizon=min(max(t) for t in lists)  # compare only where every expression has been expanded
+    times=sorted({x for t in lists for x in t if x<=horizon})
+    gaps=[b-a for a,b in zip(times,times[1:])]
+    return min(gaps) if gaps else None
+
+
+def timer_interval_s(path):
+    """Shortest repeat interval of a timer unit (OnUnitActiveSec/OnUnitInactiveSec/OnCalendar, drop-ins applied;
+    an empty assignment resets the list, as in systemd). One-shot triggers (OnBootSec, OnActiveSec) are not repeats.
+    None when the timer does not exist or never repeats."""
+    if not path.exists():return None
+    files=[path,*sorted(Path(str(path)+'.d').glob('*.conf'))]
+    values={'OnUnitActiveSec':[],'OnUnitInactiveSec':[],'OnCalendar':[]}
+    for f in files:
+        section=None
+        for line in f.read_text().splitlines():
+            line=line.strip()
+            if line.startswith('['):section=line;continue
+            key,sep,value=line.partition('=')
+            if section!='[Timer]' or not sep or key.strip() not in values:continue
+            value=value.strip()
+            if not value:values[key.strip()]=[]
+            else:values[key.strip()].append(value)
+    found=[timespan_s(v) for k in ('OnUnitActiveSec','OnUnitInactiveSec') for v in values[k]]
+    if values['OnCalendar']:found.append(calendar_gap_s(values['OnCalendar']))
+    found=[v for v in found if v]
+    return min(found) if found else None
+
+
+def tier_findings(p,timer_dir=None):
+    """Members whose timer repeats within the frequent tier's max_interval_s but are not tiered frequent. The
+    frequent tier may also hold slower members (operator 2026-12-10), so the reverse is not a finding."""
+    timer_dir=TIMER_DIR if timer_dir is None else Path(timer_dir)
+    bar=p['tiers'].get(FREQUENT_TIER,{}).get('max_interval_s')
+    out=[]
+    for unit in sorted(p['members']):
+        tier=tier_of(p,unit)
+        if not bar or tier==FREQUENT_TIER:continue
+        every=timer_interval_s(timer_dir/(unit.removesuffix('.service')+'.timer'))
+        if every is not None and every<=bar:
+            out.append(f'{unit}: timer repeats every {every:.0f} s (<= {bar} s) but is tiered {tier}; tier it {FREQUENT_TIER}')
+    return out
+
+
+def relay_hold(p):
+    """Members a relay must wait for right now, checked LIVE. A member counts when its hold rule is true, or
+    "maintenance_window" and its window is open now (maintenance-window-guard.sh --check, --rolling for a
+    rolling-mode member), AND it is running (systemctl --user is-active) or queued in the manager's durable queue and
+    dispatchable now (its own maintenance window open, the guard's soft tier not holding the queue)."""
+    windows={}
+    def window(mode):
+        if mode not in windows:windows[mode]=maintenance_open(mode)
+        return windows[mode]
+    held=[]
+    for u in sorted(p['members']):
+        rule=hold_rule(p,u)
+        if rule is True or (rule=='maintenance_window' and window(window_mode(p,u))):held.append(u)
+    if not held:return []
+    r=subprocess.run(['systemctl','--user','is-active',*held],capture_output=True,text=True,timeout=20)
+    states=r.stdout.split()
+    if len(states)!=len(held):raise RuntimeError('unit observations incomplete')
+    out=[u for u,st in zip(held,states) if st in BUSY]
+    path=STATE/'state.json'
+    try:state=json.loads(path.read_text())
+    except FileNotFoundError:state={}
+    queue={u:q for u,q in (state.get('queue') or {}).items() if u in held and u not in out}
+    if queue and not soft_hold():
+        out+=sorted(eligible_queue({'queue':queue},p))
+    return out
 
 
 def fingerprint():
@@ -126,7 +289,7 @@ def locked(p):
         if not isinstance(state.get('queue'),dict) or not isinstance(state.get('leases'),dict):
             raise RuntimeError('invalid pool state')
         if (set(state['queue'])|set(state['leases']))-set(p['members']):raise RuntimeError('unknown state member')
-        if len(state['leases'])>p['max_parallel'] or set(state['queue'])&set(state['leases']):
+        if counted_leases(state,p)>p['max_parallel'] or set(state['queue'])&set(state['leases']):
             raise RuntimeError('invalid admission state')
         for lease in state['leases'].values():
             if (not re.fullmatch('[a-f0-9]{32}',lease.get('invocation',''))
@@ -275,10 +438,13 @@ def admit(unit,p):
             return 1  # Durable queue: the manager dispatches it once the soft tier clears.
         # Unknown already-running work blocks admission after lost state.
         escaped=[u for u in unmanaged(state,rows) if u!=unit]
-        eligible=eligible_queue(state,p)
+        # FIFO within the unit's class: a job that does not count toward max_parallel (a frequent-tier job) never
+        # waits behind, or holds up, the slot-counted heavy jobs; both still need the host swap budget.
+        eligible=[u for u in eligible_queue(state,p) if counts(p,u)==counts(p,unit)]
         head=min(eligible,key=lambda u:state['queue'][u]['ticket']) if eligible else None
         room,observation=budget_room(state,rows,p,p['initial_swap_bytes'])
-        if (not healthy_manager(state) or escaped or len(state['leases'])>=p['max_parallel']
+        full=counts(p,unit) and counted_leases(state,p)>=p['max_parallel']
+        if (not healthy_manager(state) or escaped or full
                 or head!=unit or not room):
             state['queue'][unit]['reason']='slots-or-host-budget-or-manager'
             return 1  # ExecCondition skip: durable request, not a completed workload.
@@ -393,10 +559,10 @@ def tick(p):
         state['host_swap_over_budget']=over
         state['manager']={'heartbeat':time.monotonic(),'boot_id':boot_id(),'pid':os.getpid()}
         held=soft_hold();state['soft_hold']=held
-        if (state['queue'] and len(state['leases'])<p['max_parallel'] and not state['unmanaged_jobs']
-                and not new_fault and not held):
-            room,_=budget_room(state,rows,p,p['initial_swap_bytes'])
+        if state['queue'] and not state['unmanaged_jobs'] and not new_fault and not held:
             eligible=eligible_queue(state,p)
+            if counted_leases(state,p)>=p['max_parallel']:eligible=[u for u in eligible if not counts(p,u)]
+            room=bool(eligible) and budget_room(state,rows,p,p['initial_swap_bytes'])[0]
             if room and eligible:
                 unit=min(eligible,key=lambda u:state['queue'][u]['ticket'])
                 q=state['queue'][unit]
@@ -477,11 +643,21 @@ def pilot(units,p,output):
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action',choices=('admit','release','manage','status','run'))
+    parser.add_argument('action',choices=('admit','release','manage','status','run','relay-hold','validate'))
     parser.add_argument('unit',nargs='?')
     parser.add_argument('--also',action='append',default=[])
     parser.add_argument('--receipt',type=Path)
+    parser.add_argument('--timer-dir',type=Path,default=None)
     args=parser.parse_args()
+    if args.action=='validate':
+        # Read-only over the tree it runs in (repo config + timer files); any account, no manifest check, so it
+        # can run in a guard worktree before signing. Exit 1 on any finding.
+        try:
+            findings=tier_findings(policy(),args.timer_dir)
+        except (OSError,ValueError,KeyError,TypeError,RuntimeError) as e:
+            findings=[f'policy refused: {e}']
+        print(json.dumps({'ok':not findings,'findings':findings}))
+        return 1 if findings else 0
     if os.getuid()==0 or pwd.getpwuid(os.getuid()).pw_name!='corporatetraveldc':
         print('Run from the operator account; no pool changes performed.');return 77
     try:
@@ -496,15 +672,22 @@ def main():
             return pilot([args.unit,*args.also],p,args.receipt)
         if args.action=='manage':
             while True:tick(p);time.sleep(1)
+        if args.action=='relay-hold':
+            for unit in relay_hold(p):print(unit)
+            return 0
         with locked(p) as state:
             rows=properties(set(p['members']));room,host=budget_room(state,rows,p)
             print(json.dumps({'active_jobs':sorted(state['leases']),'queued_jobs':sorted(state['queue']),
                               'max_parallel':2,'current_reservations_within_budget':room,
                               'unmanaged_jobs':unmanaged(state,rows),
+                              'counted_active_jobs':sorted(u for u in state['leases'] if counts(p,u)),
+                              'tiers':{u:tier_of(p,u) for u in sorted(p['members'])},
                               'unit_outcomes':{u:{k:r.get(k) for k in ('ActiveState','SubState','Result','ExecMainStatus')} for u,r in rows.items()},**host}))
         return 0
     except (OSError,ValueError,KeyError,TypeError,RuntimeError,subprocess.SubprocessError):
-        print(json.dumps({'ok':False,'reason':'pool policy unavailable; inspect operator logs'}))
+        # relay-hold prints unit names on stdout; its failure goes to stderr so no reader takes it for a unit.
+        print(json.dumps({'ok':False,'reason':'pool policy unavailable; inspect operator logs'}),
+              file=sys.stderr if args.action=='relay-hold' else None)
         return 255 if args.action=='admit' else 1
 
 

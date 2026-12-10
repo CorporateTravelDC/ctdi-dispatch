@@ -137,6 +137,62 @@ that moved with the baseline would let a rising normal erode exactly that margin
   `/var/lib/corporatetraveldc/load-baseline-review.txt` (`LOAD_BASELINE_REVIEW_OUT`) for the EA mirror.
   `--dry-run` prints and writes nothing.
 
+## Heavy-job tiers (operator 2026-12-10)
+
+`config/heavy-job-policy.json` has a top-level `tiers` table and a per-member `tier` (absent = `standard`), the way
+the slices carry CPU and memory weights:
+
+| tier | `relay_hold` | `counts_toward_parallel` | `max_interval_s` | members |
+|---|---|---|---|---|
+| `frequent` | `"maintenance_window"`: a relay waits for the member only while `scripts/maintenance-window-guard.sh --check` passes (`--rolling` for a rolling-mode member); outside the window it never holds a relay | `false`: it takes none of the two heavy slots, so it may run beside the two heavy jobs and beside a relay ("trivial dual running") | 600 | the seven below |
+| `standard` | `true`: a relay waits while it runs or is queued and dispatchable now | `true` | none | the other 18 |
+
+- A member may override its tier's hold rule. `personal-notes-import` sets `"relay_hold": false`: it is a 2-minute
+  poller and is never waited for, even inside a maintenance window. The guarded land still pauses it for its few
+  seconds (`hj_pause`).
+- Nothing else is relaxed for the frequent tier. Admission (`ExecCondition`), the 60% host swap budget, the soft load
+  tier (queues new admissions), the LOCKDOWN shed and every load gate apply as before. `semantic-compile-daily`,
+  `knowledge-graph-compile` and `second-brain-weekly` are much heavier than the pollers (model or compile work, 30 min
+  to 2.5 h timeouts), so the soft tier still queues them when load is high. Frequent-tier jobs have their own first-come
+  order; they never wait behind, or hold up, the two slot-counted jobs.
+- Validation (`scripts/heavy-job-policy.py validate`, also run by `install-heavy-job-policy.py`): any member whose
+  timer (OnUnitActiveSec, OnUnitInactiveSec or OnCalendar, drop-ins applied) repeats every 600 s or faster must be
+  tiered `frequent`. The frequent tier may also hold slower members. An unknown tier or hold rule, or a `standard`
+  tier that does not hold relays or count toward `max_parallel`, is refused when the policy loads.
+- `scripts/heavy-job-policy.py relay-hold` prints the members a relay must wait for now, one per line (exit 0), checked
+  live: `systemctl --user is-active`, plus the manager's durable queue (only entries dispatchable now: their own
+  window open and the soft tier not holding). `status` includes each member's `tier` and `counted_active_jobs`.
+  The status snapshot (`/srv/ctdc-handoff/status/status.json`, `heavy_jobs`) carries `tier` on each active job and
+  `queued_tiers` for the queue.
+- Relays: `scripts/lib/relay-gate.sh` `relay_gate`, the default `gate()` of `scripts/lib/guarded-land.sh`
+  (`docs/DEV_RELAY.md` "Guarded land"). It replaces the box stopgap `/srv/ctdc-ea/lib/gate.sh`.
+
+Why: on 2026-12-10 a relay held for 80+ minutes because `personal-notes-import` (OnUnitActiveSec=2min, timeout 300 s)
+is almost always running, and the gate waited for every running member, read from a snapshot taken every 5 minutes.
+Audit of the 25 members (2026-12-10, timers in `.config/systemd/user`; times ET):
+
+| member | schedule | tier |
+|---|---|---|
+| personal-notes-import | every 2 min (OnUnitActiveSec=2min) | frequent, never holds |
+| research-board-mirror | every 15 min (OnUnitActiveSec=15min) | frequent |
+| second-brain-rss | every 2 h at :10 | frequent |
+| semantic-compile-daily | 02:52, 06:02, 12:02, 18:02 | frequent |
+| knowledge-graph-compile | 00:08, 06:08, 12:08, 18:08 | frequent |
+| second-brain-index-scan | daily 04:00 | frequent |
+| second-brain-weekly | Mon 04:30 (maintenance window, fixed) | frequent |
+| claude-weekly-llama-fallback | 00:00, 06:00, 12:00, 18:00 (host time) | standard |
+| entity-tracking-digest | 00:12, 06:12, 12:12, 18:12 | standard |
+| retrofit-links | 00:05, 06:05, 12:05, 18:05 (held timer) | standard |
+| second-brain-daily | daily 23:45 | standard |
+| aam-weekly-watch | Mon 02:00 | standard |
+| dispatch-desk-memo | Mon 03:00 | standard |
+| weekly-summary | Mon 03:45 | standard |
+| second-brain-weekly-dump | Sun 02:00 | standard |
+| personal-export-watch | Sat 10:00 | standard |
+| executive-protection-daily-watch, aam-daily-watch, aviation-daily-watch, concierge-travel-daily-watch, gig-economy-daily-watch, trains-yachts-daily-watch, disruption-weather-digest, transport-pattern-digest, ep-advance-venues | no timer of their own: `scripts/maintenance-dispatch.sh` (`corporatetraveldc-maintenance-dispatch.timer`, every 20 min at :00/:20/:40) starts each once per operational day, one at a time, inside the rolling quiet window, in `scripts/lib/maintenance-queue.txt` order; the first five can also be started by hand with `scripts/rss-watch-trigger.sh` | standard |
+
+`counts_toward_parallel` is the knob for any later change to which jobs take a heavy slot.
+
 ## Relays pause the heavy jobs (2026-12-07, 2026-12-10)
 
 - Operator 2026-12-07: a relay that changes model or load code stops the model-heavy and heavy-job timers at

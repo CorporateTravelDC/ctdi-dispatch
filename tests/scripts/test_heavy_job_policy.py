@@ -45,7 +45,9 @@ def pool(monkeypatch,tmp_path):
     monkeypatch.setattr(m,'memory',lambda:(16*1024**3,outside[0]+sum(int((g/'memory.swap.current').read_text()) for g in paths.values())))
     with m.locked(p) as state:state['manager']={'heartbeat':clock[0],'boot_id':'boot-fixture'}
     return SimpleNamespace(m=m,p=p,clock=clock,outside=outside,rows=rows,paths=paths,
-                           units=[u for u,e in p['members'].items() if not e['maintenance']])
+                           # slot-counted (standard-tier) jobs; frequent-tier jobs run beside them (2026-12-10)
+                           units=[u for u,e in p['members'].items() if not e['maintenance'] and m.counts(p,u)],
+                           frequent=[u for u,e in p['members'].items() if not e['maintenance'] and not m.counts(p,u)])
 
 
 def read(pool):return json.loads((pool.m.STATE/'state.json').read_text())
@@ -295,3 +297,34 @@ def test_manager_starts_no_queued_work_while_held(pool,monkeypatch):
     guard(pool,hold=False)
     pool.m.tick(pool.p)
     assert started and started[-1][-1]==unit
+
+
+# -- 2026-12-10 (operator: heavy-job tiers): a frequent-tier job takes no heavy slot ("trivial dual running") -------
+def test_frequent_job_runs_beside_two_heavy_jobs_and_the_third_heavy_job_still_queues(pool):
+    a,b,c=pool.units[:3];f=pool.frequent[0]
+    assert [admit(pool,u) for u in (a,b,f,c)]==[0,0,0,1]
+    state=read(pool)
+    assert set(state['leases'])=={a,b,f} and c in state['queue']
+    assert pool.m.counted_leases(state,pool.p)==2
+    with pool.m.locked(pool.p):pass                       # three leases, two counted: valid state
+
+
+def test_frequent_job_is_still_held_by_the_soft_tier_and_the_swap_budget(pool):
+    f=pool.frequent[0]
+    guard(pool)
+    assert admit(pool,f)==1 and read(pool)['queue'][f]['reason']=='load-soft-tier'
+    guard(pool,hold=False)
+    pool.outside[0]=16*1024**3*60//100                    # whole-host swap budget exhausted
+    g=pool.frequent[1]
+    assert admit(pool,g)==1
+
+
+def test_manager_dispatches_a_queued_frequent_job_while_both_heavy_slots_are_full(pool,monkeypatch):
+    a,b,c=pool.units[:3];f=pool.frequent[0]
+    assert admit(pool,a)==0 and admit(pool,b)==0
+    assert admit(pool,c)==1                               # queued first (older ticket)
+    guard(pool);assert admit(pool,f)==1;guard(pool,hold=False)
+    started=[];real=pool.m.command
+    monkeypatch.setattr(pool.m,'command',lambda args,**kw:started.append(args) if args[:3]==['systemctl','--user','start'] else real(args,**kw))
+    pool.m.tick(pool.p)
+    assert started and started[-1][-1]==f                 # the heavy job c keeps waiting for a slot

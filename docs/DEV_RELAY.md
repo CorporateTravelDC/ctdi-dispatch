@@ -141,6 +141,18 @@ on every admit, so the heavy-job manager crash-looped 1,806 times, every heavy j
 refused and the health alerts fired (06:09Z). The rerun succeeded, but its unsigned window
 lasted minutes and did it again (12:20Z); smaller patches had the same exposure for seconds.
 
+**The relay gate (2026-12-10).** `land_guarded` calls `gate NAME` first. A relay that does not
+define `gate()` before sourcing the library (or redefine it after) gets `relay_gate` from
+`scripts/lib/relay-gate.sh`. It checks live every 60 s (`RELAY_GATE_POLL_S`) and holds while
+`scripts/heavy-job-policy.py relay-hold` lists a member, while the load guard's tier is not 0, or
+while the policy cannot answer (fail closed, named in the hold line). It never waits for a member
+whose tier does not hold relays now: the `frequent` tier (personal-notes-import, research-board-mirror,
+second-brain-rss, semantic-compile-daily, knowledge-graph-compile, second-brain-index-scan,
+second-brain-weekly) holds a relay only inside a maintenance window, and personal-notes-import never
+does. Before this, a relay held for 80+ minutes on personal-notes-import, a 2-minute poller that is
+almost always running. Tiers, the audit table and the reasons are in `docs/LOAD_BUDGET.md`
+"Heavy-job tiers". It replaces the box stopgap `/srv/ctdc-ea/lib/gate.sh`.
+
 `scripts/relay-lint.py` rule `unguarded_land` refuses a relay that runs the manifest
 signature and a `git apply` outside a guard worktree subshell (or calls `land_guarded`
 without sourcing the library). The drift check resolves the git hooks directory with

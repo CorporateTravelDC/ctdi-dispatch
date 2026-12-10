@@ -38,7 +38,11 @@ sudden memory burst.
 
 ## Shared queue and host swap budget
 
-A persistent FIFO queue admits **at most two registered jobs at once**.
+A persistent FIFO queue admits **at most two registered jobs at once**
+(`max_parallel`). Since 2026-12-10 that counts only members whose tier has
+`counts_toward_parallel: true` (the `standard` tier); a `frequent`-tier member
+runs beside them, still behind the same swap budget, soft load tier and
+ExecCondition, with its own first-come queue order (`docs/LOAD_BUDGET.md` "Heavy-job tiers").
 Waiting jobs leave ExecCondition cleanly and are retried by the manager when a
 slot becomes available. Existing model-lane locks remain, so long model calls
 are still serialized. A lease lasts through all container cleanup; a third job

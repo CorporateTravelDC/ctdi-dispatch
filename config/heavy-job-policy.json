@@ -8,181 +8,220 @@
   "swap_step_bytes": 268435456,
   "max_swap_bytes": 4294967296,
   "free_swap_reserve_bytes": 536870912,
+  "tiers": {
+    "frequent": {
+      "description": "Frequent or light members: never take one of the max_parallel heavy slots (they may run beside the two heavy jobs and beside a relay); a relay waits for them only while their maintenance window is open. Any member whose timer repeats every max_interval_s or faster must be in this tier; slower members may be too. Admission, the swap budget, the soft load tier and the LOCKDOWN shed still apply.",
+      "max_interval_s": 600,
+      "relay_hold": "maintenance_window",
+      "counts_toward_parallel": false
+    },
+    "standard": {
+      "description": "Every other member: takes a heavy slot; a relay waits while one is running or dispatchable from the queue.",
+      "relay_hold": true,
+      "counts_toward_parallel": true
+    }
+  },
   "members": {
     "corporatetraveldc-aam-daily-watch.service": {
       "kind": "container",
       "timeout_s": 12300,
       "maintenance": true,
       "held_timer": false,
-      "maintenance_mode": "rolling"
+      "maintenance_mode": "rolling",
+      "tier": "standard"
     },
     "corporatetraveldc-aam-weekly-watch.service": {
       "kind": "container",
       "timeout_s": 11300,
       "maintenance": true,
       "held_timer": false,
-      "maintenance_mode": "fixed"
+      "maintenance_mode": "fixed",
+      "tier": "standard"
     },
     "corporatetraveldc-aviation-daily-watch.service": {
       "kind": "container",
       "timeout_s": 10700,
       "maintenance": true,
       "held_timer": false,
-      "maintenance_mode": "rolling"
+      "maintenance_mode": "rolling",
+      "tier": "standard"
     },
     "corporatetraveldc-claude-weekly-llama-fallback.service": {
       "kind": "container",
       "timeout_s": 5600,
       "maintenance": false,
       "held_timer": false,
-      "maintenance_mode": "none"
+      "maintenance_mode": "none",
+      "tier": "standard"
     },
     "corporatetraveldc-concierge-travel-daily-watch.service": {
       "kind": "container",
       "timeout_s": 11000,
       "maintenance": true,
       "held_timer": false,
-      "maintenance_mode": "rolling"
+      "maintenance_mode": "rolling",
+      "tier": "standard"
     },
     "corporatetraveldc-dispatch-desk-memo.service": {
       "kind": "container",
       "timeout_s": 14100,
       "maintenance": true,
       "held_timer": false,
-      "maintenance_mode": "fixed"
+      "maintenance_mode": "fixed",
+      "tier": "standard"
     },
     "corporatetraveldc-disruption-weather-digest.service": {
       "kind": "container",
       "timeout_s": 6700,
       "maintenance": true,
       "held_timer": false,
-      "maintenance_mode": "rolling"
+      "maintenance_mode": "rolling",
+      "tier": "standard"
     },
     "corporatetraveldc-entity-tracking-digest.service": {
       "kind": "container",
       "timeout_s": 300,
       "maintenance": false,
       "held_timer": false,
-      "maintenance_mode": "none"
+      "maintenance_mode": "none",
+      "tier": "standard"
     },
     "corporatetraveldc-ep-advance-venues.service": {
       "kind": "container",
       "timeout_s": 8900,
       "maintenance": true,
       "held_timer": false,
-      "maintenance_mode": "rolling"
+      "maintenance_mode": "rolling",
+      "tier": "standard"
     },
     "corporatetraveldc-executive-protection-daily-watch.service": {
       "kind": "container",
       "timeout_s": 11300,
       "maintenance": true,
       "held_timer": false,
-      "maintenance_mode": "rolling"
+      "maintenance_mode": "rolling",
+      "tier": "standard"
     },
     "corporatetraveldc-gig-economy-daily-watch.service": {
       "kind": "container",
       "timeout_s": 10700,
       "maintenance": true,
       "held_timer": false,
-      "maintenance_mode": "rolling"
+      "maintenance_mode": "rolling",
+      "tier": "standard"
     },
     "corporatetraveldc-knowledge-graph-compile.service": {
       "kind": "container",
       "timeout_s": 1800,
       "maintenance": false,
       "held_timer": false,
-      "maintenance_mode": "none"
+      "maintenance_mode": "none",
+      "tier": "frequent"
     },
     "corporatetraveldc-personal-export-watch.service": {
       "kind": "container",
       "timeout_s": 2900,
       "maintenance": false,
       "held_timer": false,
-      "maintenance_mode": "none"
+      "maintenance_mode": "none",
+      "tier": "standard"
     },
     "corporatetraveldc-personal-notes-import.service": {
       "kind": "container",
       "timeout_s": 300,
       "maintenance": false,
       "held_timer": false,
-      "maintenance_mode": "none"
+      "maintenance_mode": "none",
+      "tier": "frequent",
+      "relay_hold": false
     },
     "corporatetraveldc-research-board-mirror.service": {
       "kind": "container",
       "timeout_s": 300,
       "maintenance": false,
       "held_timer": false,
-      "maintenance_mode": "none"
+      "maintenance_mode": "none",
+      "tier": "frequent"
     },
     "corporatetraveldc-retrofit-links.service": {
       "kind": "container",
       "timeout_s": 1800,
       "maintenance": false,
       "held_timer": true,
-      "maintenance_mode": "none"
+      "maintenance_mode": "none",
+      "tier": "standard"
     },
     "corporatetraveldc-second-brain-daily.service": {
       "kind": "container",
       "timeout_s": 6300,
       "maintenance": true,
       "held_timer": false,
-      "maintenance_mode": "fixed"
+      "maintenance_mode": "fixed",
+      "tier": "standard"
     },
     "corporatetraveldc-second-brain-index-scan.service": {
       "kind": "container",
       "timeout_s": 300,
       "maintenance": false,
       "held_timer": false,
-      "maintenance_mode": "none"
+      "maintenance_mode": "none",
+      "tier": "frequent"
     },
     "corporatetraveldc-second-brain-rss.service": {
       "kind": "container",
       "timeout_s": 900,
       "maintenance": false,
       "held_timer": false,
-      "maintenance_mode": "none"
+      "maintenance_mode": "none",
+      "tier": "frequent"
     },
     "corporatetraveldc-second-brain-weekly-dump.service": {
       "kind": "host",
       "timeout_s": 1800,
       "maintenance": true,
       "held_timer": false,
-      "maintenance_mode": "fixed"
+      "maintenance_mode": "fixed",
+      "tier": "standard"
     },
     "corporatetraveldc-second-brain-weekly.service": {
       "kind": "container",
       "timeout_s": 9200,
       "maintenance": true,
       "held_timer": false,
-      "maintenance_mode": "fixed"
+      "maintenance_mode": "fixed",
+      "tier": "frequent"
     },
     "corporatetraveldc-semantic-compile-daily.service": {
       "kind": "container",
       "timeout_s": 1800,
       "maintenance": false,
       "held_timer": false,
-      "maintenance_mode": "none"
+      "maintenance_mode": "none",
+      "tier": "frequent"
     },
     "corporatetraveldc-trains-yachts-daily-watch.service": {
       "kind": "container",
       "timeout_s": 10700,
       "maintenance": true,
       "held_timer": false,
-      "maintenance_mode": "rolling"
+      "maintenance_mode": "rolling",
+      "tier": "standard"
     },
     "corporatetraveldc-transport-pattern-digest.service": {
       "kind": "container",
       "timeout_s": 3300,
       "maintenance": true,
       "held_timer": false,
-      "maintenance_mode": "rolling"
+      "maintenance_mode": "rolling",
+      "tier": "standard"
     },
     "corporatetraveldc-weekly-summary.service": {
       "kind": "container",
       "timeout_s": 6500,
       "maintenance": true,
       "held_timer": false,
-      "maintenance_mode": "fixed"
+      "maintenance_mode": "fixed",
+      "tier": "standard"
     }
   },
   "legacy_hashes": {

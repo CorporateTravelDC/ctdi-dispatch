@@ -17,12 +17,17 @@
 #      Verify the manifest on the live tree before resuming.
 #   4. A failure anywhere before step 3 leaves the live checkout exactly as it was; the guard worktree is removed.
 #
-# Needs from the relay: cd into the live checkout ($R), a gate() function, `declare -A RES`.
+# Needs from the relay: cd into the live checkout ($R), `declare -A RES`. gate(): the relay's own if it defined one
+# before sourcing this file (or redefines it after); otherwise relay_gate from scripts/lib/relay-gate.sh, the live
+# policy-driven hold that never waits for a member whose tier has relay_hold false (operator 2026-12-10).
 # Usage: land_guarded NAME PATCH SHA256 "COMMIT MESSAGE" "TEST FILES" [PRE_DRIFT_FN]
 #   PRE_DRIFT_FN runs inside the guard worktree after the tests, before the drift check (install units, live configs).
 #   Works called plainly under `set -euo pipefail` or as `land_guarded ... || ...`: no guard step relies on errexit
 #   (bash ignores `set -e` inside a subshell that is an `if`/`||` condition, so each step checks itself).
 # Overridable: GUARD_BASE (guard worktrees), HJ_PAUSE_BASE (pause records).
+
+source "$(dirname "${BASH_SOURCE[0]}")/relay-gate.sh"
+declare -F gate >/dev/null || gate() { relay_gate "$@"; }
 
 GUARD_BASE="${GUARD_BASE:-$HOME/.cache/ctdc-guard}"
 HJ_PAUSE_BASE="${HJ_PAUSE_BASE:-/srv/ctdc-ea}"
