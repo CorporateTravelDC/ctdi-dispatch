@@ -110,6 +110,13 @@ _RSS_CATALOG: dict[str, list[dict]] = {
     # verified live.
     "concierge_luxury_travel": [
         {"name": "Robb Report",               "url": "https://robbreport.com/feed/"},
+        # 2026-12-10 (operator): Jetset Magazine (affluent lifestyle: private aviation, yachts, luxury real estate,
+        # autos, travel) and its YouTube channel (@JetsetMag). Magazine feed checked 2026-12-10: HTTP 200, 9 items.
+        # YouTube through the box's own RSS-Bridge, like ESL and Black Hat; channel id from the channel's own feed,
+        # checked 2026-12-10: 15 entries.
+        {"name": "Jetset Magazine",            "url": "https://jetsetmag.com/feed/"},
+        {"name": "Jetset Magazine (YouTube)",
+         "url": "http://100.x.x.x:3001/?action=display&bridge=Youtube&context=By%20channel%20id&c=UCgVWc99EH59rcXsNNcfntHw&format=Atom"},
     ],
     # Added 2026-08-07 per operator request -- rail/marine industry
     # "first-mover" signal worth tracking (shipbuilder output shifts, new
