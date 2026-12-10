@@ -111,7 +111,8 @@ COVERAGE_MIN_USES = 3
 TOKEN = re.compile(r"(?<![A-Za-z0-9_./-])([A-Z][A-Z0-9]{1,6}(?:-[A-Z0-9]{1,3})?)(?![A-Za-z0-9_/-])")
 IDENT_SHAPED = re.compile(r"^[A-Z]+[0-9]{3,}$")       # callsign / dataset code shapes: never vocabulary
 DATED = re.compile(r"\d{4}-\d{2}-\d{2}")
-COVERAGE_SKIP = {"docs/RETIRED.md", GLOSSARY_MD}
+# docs/DONT_DO_AGAIN.md (2026-12-10) is a record keyed by entry ids (DDA-NNN) and source shorthands, like RETIRED.md
+COVERAGE_SKIP = {"docs/RETIRED.md", "docs/DONT_DO_AGAIN.md", GLOSSARY_MD}
 
 
 # ---------------------------------------------------------------- loading

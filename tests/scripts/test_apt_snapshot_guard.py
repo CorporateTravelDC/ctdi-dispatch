@@ -241,7 +241,9 @@ def test_units_and_template_shape():
     assert "RELAY_DONE=1" in t and "set -euo pipefail" in t
     # the handover to a fresher prepared pin comes before sudo and before anything is applied
     i = t.index("--freshest")
-    assert i < t.index("git apply")
+    assert i < t.index("land_guarded aptsnap")
+    # 2026-12-10 (casebook G59): the pin move lands guarded, never applied to the live checkout
+    assert "git apply" not in t and ". \"$REPO/scripts/lib/guarded-land.sh\"" in t
     # sudo is warmed beforehand like the ssh/gpg caches (operator 2026-12-06): checked first, never prompted for
     assert "sudo -v </dev/tty" not in t
     assert t.index("sudo -n true") < i

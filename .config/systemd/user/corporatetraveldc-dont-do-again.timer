@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily 05:50 UTC -- Don't Do Again recurrence scan and render (scripts/dont-do-again.py)
+# no Requires=/Wants= on the service (docs/BOOT_STORM_TIMER_REQUIRES.md)
+
+[Timer]
+OnCalendar=*-*-* 05:50:00 UTC
+RandomizedDelaySec=60s
+Persistent=true
+
+[Install]
+WantedBy=timers.target

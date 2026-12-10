@@ -148,6 +148,30 @@ without sourcing the library). The drift check resolves the git hooks directory 
 file. The heavy-job pause is the same pattern as the model/load relay pause in
 `docs/LOAD_BUDGET.md` "Relays pause the heavy jobs".
 
+## Don't Do Again (operator 2026-12-10)
+
+Before writing or handing over any relay or patch, read `docs/DONT_DO_AGAIN.md` (installed as
+`DONT_DO_AGAIN.md` in every agent home) and run the "check before acting" lines of the family
+that matches the change; the relay families (1, 2, 9 and 10) cover most repeats. The list's
+"No guardrail yet" table is the backlog for new relay-lint rules and tests; none is added
+with the list itself.
+
+`corporatetraveldc-dont-do-again.timer` (user, daily 05:50 UTC, `Persistent=true`) runs
+`scripts/dont-do-again.py scan --load-gate` and `render`. The scan matches relay and warm logs
+(`/srv/ctdc-ea/*.log`, `/srv/ctdc-codex/*.log`, `.log` files under `/srv/ctdc-handoff/*-from-*/`)
+against `config/dont-do-again-signatures.yaml` and records one recurrence per entry per log in
+the ledger (`DDA_STATE`, default `/var/lib/corporatetraveldc/dont-do-again/recurrences.jsonl`):
+entry id, UTC date, account, folder, file name and line number, never the matched text; a rerun
+adds nothing. `render` writes `/srv/ctdc-context/DONT_DO_AGAIN.md` (the signed list plus a
+"Recurrences" section) and once per ISO week
+`/srv/ctdc-handoff/dont-do-again-from-corporatetraveldc/DDA-RECURRENCES-<date>.md`.
+A repeat with no log line is filed with
+`scripts/dont-do-again.py add --id DDA-NNN --date YYYY-MM-DD --account ACCOUNT --note TEXT`:
+the operator's run writes the ledger; an agent's run writes its own
+`/srv/ctdc-handoff/dont-do-again-from-<account>/reports.jsonl`, which the next scan ingests
+only when that folder's owner is the named account. Notes refuse addresses, keys and other
+secret-shaped values.
+
 ## Verification still required on the real tree
 
 Isolated checks of this change cover plan output, collision refusal and the

@@ -43,6 +43,28 @@ binds. When a task falls in another account's row, hand it over on the board ins
   the same live system at once.
 - **Your row is `{{NAME}}`.** If it isn't in the table, you have no standing role: ask the operator on the board.
 
+## Don't Do Again (operator 2026-12-10)
+
+> **Read `DONT_DO_AGAIN.md` in your home (`{{HOME}}/DONT_DO_AGAIN.md`; cloud clients: `research_read
+> 01-Sources/personal-notes/Series/agents/{{NAME}}/DONT_DO_AGAIN.md`) before any relay, patch, deletion, watch add,
+> draft or claim of done.** It is the agents' record of every mistake made more than once (70 entries, 11 families),
+> each with the rule and the check to run before acting. It binds every account, this one included. Installed
+> root-owned and read-only from the signed `docs/DONT_DO_AGAIN.md`, like this pamphlet.
+
+The 10 read-first rules (the most repeated):
+
+{{DDA_READ_FIRST}}
+
+- **Kept current automatically.** `corporatetraveldc-dont-do-again.timer` (daily 05:50 UTC) scans the relay and
+  warm logs for each entry's signatures and records every repeat it finds; the shared copy (and the one in your
+  home) gains a "Recurrences" section with counts, last-seen dates and what repeated since last week, and a weekly
+  digest goes to the handoff mirror. Repeats with no log line are filed with
+  `scripts/dont-do-again.py add --id DDA-NNN --date YYYY-MM-DD --account {{NAME}} --note "<what was redone>"`.
+- **If you repeat an entry, say so** to the operator in the same message, and file `add` (cloud agents: post it on
+  the board for the primary on-box operator to file). Never a secret, identifier or log text in the note.
+- A new kind of mistake becomes a new entry in a signed change to `docs/DONT_DO_AGAIN.md`; draft it, the operator
+  lands it.
+
 ## What you may touch
 
 - Repositories -- READ via `ctdc-dev`; you cannot write the operator's checkout

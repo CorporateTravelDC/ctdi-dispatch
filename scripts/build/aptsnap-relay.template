@@ -3,9 +3,8 @@ set -euo pipefail
 # aptsnap.relay -- generated @@GENERATED@@ by scripts/build/apt-snapshot-guard.py (timer). Run as corporatetraveldc in screen claude-ea.
 # Debian snapshot pin @@OLD@@ -> @@NEW@@ in @@COUNT@@ Containerfile(s). The old pin's earliest Valid-Until is @@OLD_EXPIRY@@;
 # the new pin is valid to @@NEW_EXPIRY@@ (InRelease signature: @@SIGNATURE@@). Prepared on a clone of @@BASE@@.
-#   A  apply the hash-pinned patch (only APT_SNAPSHOT lines); Known-bad, drift, sign, commit
-#   B  dependency audit must exit 0 before any push
-#   C  push origin main + push-public
+#   A-C guarded land (scripts/lib/guarded-land.sh): the hash-pinned patch (only APT_SNAPSHOT lines), checks, drift,
+#       sign and commit in a guard worktree; live fast-forwards; dependency audit must pass; push origin main + push-public
 #   D  full serialized rollout (every image rebuilds on the new snapshot); log kept and copied
 # ROLLBACK: git revert of this commit (the old pin is expiring, so a revert will not build for long).
 REPO=/opt/corporatetraveldc/private/ctdi-dispatch-internal
@@ -54,52 +53,30 @@ TICKER=$!
 step() { echo "== $*"; echo "$*" > "$TICK"; }
 trap 'kill "${SUDO_KEEPALIVE}" "${TICKER}" 2>/dev/null || true; rm -f "$TICK"' EXIT
 
-step "A. Apply the pin move, sign, commit"
+# 2026-12-10 (operator standing rule, casebook G59): every land is GUARDED. The pin move is applied, checked, drift-
+# checked, signed and committed in a guard worktree; the live checkout only fast-forwards to the signed commit, with the
+# heavy jobs paused for that moment; the dependency audit and the pushes follow (scripts/lib/guarded-land.sh).
+. "$REPO/scripts/lib/guarded-land.sh"
+gate() { scripts/relay-wait-load.sh; }
+declare -A RES
+aptsnap_checks() {   # runs inside the guard worktree, after the apply (land_guarded's pre-drift step)
+  local OTHER STRAY N
+  OTHER="$(git status --porcelain | grep -v -E '^[ M][ M] Containerfile[A-Za-z0-9._-]*$' || true)"
+  [[ -z "$OTHER" ]] || { echo "!! the change touches more than Containerfiles; stopping:"; printf '   %s\n' "$OTHER"; return 1; }
+  STRAY="$(git diff -U0 HEAD -- 'Containerfile*' | grep -E '^[-+][^-+]' | grep -v -E '^[-+]ARG APT_SNAPSHOT=' || true)"
+  [[ -z "$STRAY" ]] || { echo "!! a Containerfile changed beyond its APT_SNAPSHOT line; stopping:"; printf '   %s\n' "$STRAY"; return 1; }
+  N="$(git diff -U0 HEAD -- 'Containerfile*' | grep -c "^+ARG APT_SNAPSHOT=${NEW}$" || true)"
+  [[ "$N" == "$COUNT" ]] || { echo "!! expected ${COUNT} Containerfiles on ${NEW}, found ${N}; stopping"; return 1; }
+  echo "-- ${N} Containerfile(s), APT_SNAPSHOT only, all on ${NEW}"
+}
+
+step "A-C. Guarded land of the pin move: checks, drift, sign and commit in a guard worktree; fast-forward; audit; push"
 git log -1 --format='%h %s' | cut -c1-80
 [[ "$(git log --format=%H | grep -c "^${BASE}")" == 1 ]] || { echo "!! the prepared base ${BASE} is not in history; the guard re-prepares on its next run"; exit 1; }
-if grep -E "^ARG APT_SNAPSHOT=${NEW}$" Containerfile.ingest >/dev/null; then
-  echo "-- the pin is already ${NEW} in the working tree"
-else
-  [[ -z "$(git status --porcelain)" ]] || { echo "!! checkout not clean; stopping"; git status --porcelain; exit 1; }
-  echo "${PATCH_SHA}  ${PATCH}" | sha256sum -c -
-  git apply --index "$PATCH"
-fi
-OTHER="$(git status --porcelain | grep -v -E '^[ M][ M] Containerfile[A-Za-z0-9._-]*$' || true)"
-[[ -z "$OTHER" ]] || { echo "!! the checkout has changes other than Containerfiles; stopping:"; printf '   %s\n' "$OTHER"; exit 1; }
-STRAY="$(git diff -U0 HEAD -- 'Containerfile*' | grep -E '^[-+][^-+]' | grep -v -E '^[-+]ARG APT_SNAPSHOT=' || true)"
-[[ -z "$STRAY" ]] || { echo "!! a Containerfile changed beyond its APT_SNAPSHOT line; stopping:"; printf '   %s\n' "$STRAY"; exit 1; }
-N="$(git diff -U0 HEAD -- 'Containerfile*' | grep -c "^+ARG APT_SNAPSHOT=${NEW}$" || true)"
-[[ "$N" == "$COUNT" ]] || { echo "!! expected ${COUNT} Containerfiles on ${NEW}, found ${N}; stopping"; exit 1; }
-echo "-- ${N} Containerfile(s), APT_SNAPSHOT only, all on ${NEW}"
-for e in $(systemctl --user list-units 'corporatetraveldc-*' --all --plain --no-legend --state=failed,auto-restart --no-pager | awk '{print $1 ":user"}') \
-         $(systemctl list-units --all --plain --no-legend --state=failed,auto-restart --no-pager | awk '{print $1 ":system"}'); do
-  u="${e%:*}"; u="${u%.service}"; kind="${e##*:}"
-  grep -qF "$u" config/platform-context.md || echo "- \`$u\` ($kind): failed at the $(date -u +%H:%MZ) pre-sign check; cause unverified, not reset." >> config/platform-context.md
-done
-git add -A
-scripts/relay-wait-load.sh
-scripts/check-platform-drift.sh --pre-sign
-scripts/relay-wait-load.sh
-scripts/sign-manifest.sh
-git add -A
-git commit -m "Debian snapshot pin @@OLD@@ -> ${NEW} in ${COUNT} Containerfile(s), prepared by apt-snapshot-guard (old pin expires @@OLD_EXPIRY@@; new pin valid to @@NEW_EXPIRY@@)"
+land_guarded aptsnap "$PATCH" "$PATCH_SHA" \
+  "Debian snapshot pin @@OLD@@ -> ${NEW} in ${COUNT} Containerfile(s), prepared by apt-snapshot-guard (old pin expires @@OLD_EXPIRY@@; new pin valid to @@NEW_EXPIRY@@)" \
+  "" aptsnap_checks || { echo "!! the guarded land stopped; the live checkout is unchanged unless it printed a fast-forward"; exit 1; }
 git log -1 --format='%h %s' | cut -c1-90
-
-step "B. Dependency audit (must be clean before any push)"
-scripts/relay-wait-load.sh
-set +e
-python3 scripts/dependency-audit.py --repo . </dev/null
-AUDIT_RC=$?
-set -e
-if [[ $AUDIT_RC -ne 0 ]]; then
-  echo "!! dependency-audit exited $AUDIT_RC; the commit is local and signed; NOTHING was pushed or rolled out."
-  exit 1
-fi
-
-step "C. Push and mirror"
-git log origin/main..main --format='   %h %s' | cut -c1-100
-git push origin main
-scripts/push-public.sh
 
 step "D. Full serialized rollout on the new snapshot"
 RLOG="$HOME/rollout-$(date +%Y%m%d-%H%M).log"

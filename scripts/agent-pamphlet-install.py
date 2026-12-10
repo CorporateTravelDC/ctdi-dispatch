@@ -27,6 +27,14 @@ LOCAL_SERVICES = Path('/etc/ctdc-pamphlet-local-services.conf')
 ROOT = Path('/var/lib/ctdc-agent-pamphlets')
 OPERATOR = 'corporatetraveldc'
 LIMIT = 1024 * 1024
+# Don't Do Again (operator 2026-12-10): the signed list goes next to the pamphlet in every local agent home.
+# The daily render (scripts/dont-do-again.py, as the operator) appends a "Recurrences" section; that copy is used
+# only when it is byte-for-byte the signed text followed by that section, else the signed text alone.
+DDA_NAME = 'DONT_DO_AGAIN.md'
+DDA_SOURCE = 'docs/DONT_DO_AGAIN.md'
+DDA_RENDERED = Path('/srv/ctdc-context/DONT_DO_AGAIN.md')
+DDA_MARKER = "# Don't Do Again"
+DDA_RECURRENCES = '\n## Recurrences\n'
 
 
 def trusted_text(path, owner_uid=0, limit=LIMIT):
@@ -118,7 +126,10 @@ def check_target(fd, name, account, owner_uid=0):
         if not stat.S_ISREG(meta.st_mode) or meta.st_uid != owner_uid or meta.st_mode & 0o022:
             raise ValueError('refusing to replace an unmanaged target')
         prefix = f.read(8192)
-        if account not in prefix or 'onboarding pamphlet' not in prefix:
+        if name == DDA_NAME:
+            if not prefix.startswith(DDA_MARKER):
+                raise ValueError('refusing to replace an unrelated list')
+        elif account not in prefix or 'onboarding pamphlet' not in prefix:
             raise ValueError('refusing to replace unrelated native instructions')
 
 
@@ -191,6 +202,48 @@ def render(account, operator):
     return data
 
 
+def manifest_hash(manifest, relpath):
+    return next((line.split()[0] for line in manifest.splitlines() if line.split()[-1:] == [relpath]), None)
+
+
+def dont_do_again_document(operator, manifest):
+    """The list to deliver: signed text, plus the rendered recurrences when they extend it exactly.
+
+    None when the signed manifest does not list the file yet (nothing to deliver, nothing removed)."""
+    expected = manifest_hash(manifest, DDA_SOURCE)
+    if expected is None:
+        return None
+    signed = trusted_text(REPO / DDA_SOURCE, owner_uid=operator.pw_uid)
+    if hashlib.sha256(signed.encode()).hexdigest() != expected:
+        raise ValueError('list differs from the signed manifest')
+    text = signed
+    try:
+        rendered = trusted_text(DDA_RENDERED, owner_uid=operator.pw_uid)
+    except (OSError, ValueError):
+        rendered = None
+    if rendered and rendered.startswith(signed) and rendered[len(signed):].startswith(DDA_RECURRENCES):
+        text = rendered
+    data = text.encode()
+    if len(data) > LIMIT or not text.startswith(DDA_MARKER) or '{{' in text:
+        raise ValueError('invalid list')
+    return data
+
+
+def deliver_dont_do_again(account, homefd, mfd, user, operator, data):
+    """Home and operator mirror copies, root-owned 0444 like the pamphlet; written only when changed."""
+    digest = hashlib.sha256(data).hexdigest()
+    targets_ = [(homefd, user.pw_gid), (mfd, operator.pw_gid)]
+    for fd, _ in targets_:
+        check_target(fd, DDA_NAME, account)
+    if all(output_matches(fd, DDA_NAME, digest) for fd, _ in targets_):
+        return digest, False
+    for fd, gid in targets_:
+        atomic_markdown(fd, DDA_NAME, data, gid, account)
+    if not all(output_matches(fd, DDA_NAME, digest) for fd, _ in targets_):
+        raise RuntimeError('list readback mismatch')
+    return digest, True
+
+
 def save_receipt(path, data):
     fd, temporary = tempfile.mkstemp(dir=path.parent, prefix='.receipt-')
     try:
@@ -204,7 +257,7 @@ def save_receipt(path, data):
             os.unlink(temporary)
 
 
-def deliver(account, login, user, operator, inputs):
+def deliver(account, login, user, operator, inputs, dda=None):
     mirror = ROOT / account
     mirror.mkdir(mode=0o750, exist_ok=True)
     mfd = open_directory(mirror, 0)
@@ -227,24 +280,27 @@ def deliver(account, login, user, operator, inputs):
                 output_matches(fd, name, receipt.get('document_sha256'))
                 for fd, names in all_targets for name in names):
             receipt['checked_at'] = time.time()
-            save_receipt(receipt_path, receipt)
-            os.chown(receipt_path, 0, operator.pw_gid)
-            os.chmod(receipt_path, 0o440)
-            print(account + ': current and read-back verified')
-            return
-        data = render(account, operator)
-        for fd, names in all_targets:
-            gid = operator.pw_gid if fd == mfd else user.pw_gid
-            for name in names:
-                atomic_markdown(fd, name, data, gid, account)
-        digest = hashlib.sha256(data).hexdigest()
-        if not all(output_matches(fd, name, digest) for fd, names in all_targets for name in names):
-            raise RuntimeError('pamphlet readback mismatch')
-        save_receipt(receipt_path, dict(account=account, inputs=key, document_sha256=digest,
-                                       delivered_at=time.time(), checked_at=time.time()))
+            status = ': current and read-back verified'
+        else:
+            data = render(account, operator)
+            for fd, names in all_targets:
+                gid = operator.pw_gid if fd == mfd else user.pw_gid
+                for name in names:
+                    atomic_markdown(fd, name, data, gid, account)
+            digest = hashlib.sha256(data).hexdigest()
+            if not all(output_matches(fd, name, digest) for fd, names in all_targets for name in names):
+                raise RuntimeError('pamphlet readback mismatch')
+            receipt = dict(account=account, inputs=key, document_sha256=digest,
+                           delivered_at=time.time(), checked_at=time.time())
+            status = ': installed and read-back verified'
+        if dda is not None:
+            receipt['dont_do_again_sha256'], changed = deliver_dont_do_again(
+                account, opened[0][0], mfd, user, operator, dda)
+            status += '; ' + DDA_NAME + (' installed' if changed else ' current')
+        save_receipt(receipt_path, receipt)
         os.chown(receipt_path, 0, operator.pw_gid)
         os.chmod(receipt_path, 0o440)
-        print(account + ': installed and read-back verified')
+        print(account + status)
     finally:
         for fd, _ in opened:
             os.close(fd)
@@ -275,7 +331,9 @@ def check_delivery(since=0):
                     or actual.get('uid') != user.pw_uid or actual.get('home') != user.pw_dir
                     or actual.get('gid') != user.pw_gid or actual.get('login') != login
                     or float(receipt.get('checked_at', 0)) < since
-                    or not output_matches(fd, 'PAMPHLET.md', receipt.get('document_sha256'))):
+                    or not output_matches(fd, 'PAMPHLET.md', receipt.get('document_sha256'))
+                    or ('dont_do_again_sha256' in receipt
+                        and not output_matches(fd, DDA_NAME, receipt['dont_do_again_sha256']))):
                 return False
         finally:
             os.close(fd)
@@ -320,8 +378,7 @@ def main():
     if r.returncode:
         raise RuntimeError('unsigned or divergent source; delivery held')
     manifest = trusted_text(REPO / 'MANIFEST.sha256', owner_uid=operator.pw_uid)
-    expected = next((line.split()[0] for line in manifest.splitlines()
-                     if line.split()[-1:] == ['scripts/agent-pamphlet-install.py']), None)
+    expected = manifest_hash(manifest, 'scripts/agent-pamphlet-install.py')
     ownfd = os.open(__file__, os.O_RDONLY | os.O_NOFOLLOW)
     with os.fdopen(ownfd, 'rb') as own:
         if hashlib.sha256(own.read()).hexdigest() != expected:
@@ -344,9 +401,15 @@ def main():
             # Catch a deployment request arriving while an earlier pass is active.
             for _ in range(2):
                 started = time.time()
+                try:
+                    dda = dont_do_again_document(operator, manifest)
+                except Exception as e:
+                    # the pamphlets still go out; an unsigned or unsafe list is held, never delivered
+                    print(DDA_NAME + ': delivery held (' + type(e).__name__ + ')')
+                    dda, failed = None, True
                 for account, login, user in accounts:
                     try:
-                        deliver(account, login, user, operator, inputs)
+                        deliver(account, login, user, operator, inputs, dda)
                     except Exception as e:
                         print(account + ': delivery failed (' + type(e).__name__ + ')')
                         failed = True

@@ -81,19 +81,24 @@ GLOSSARY=$(python3 "$REPO_ROOT/scripts/render-glossary.py" --repo "$REPO_ROOT" -
 # 2026-10-20: the deployment profiles themselves (verticals, modules, sources,
 # approvals, live loader consumers), rendered from the profile files.
 PROFILES=$(python3 "$HERE/render-profiles.py" --repo "$REPO_ROOT" 2>/dev/null || echo "_(profiles unavailable -- read docs/deployment-profiles/STAGED.md)_")
+# 2026-12-10 (operator): the Don't Do Again list's 10 read-first rules, inline in the pamphlet, from the
+# signed docs/DONT_DO_AGAIN.md (the full list is installed beside the pamphlet). Never fails the render.
+DDA_READ_FIRST=$(python3 "$REPO_ROOT/scripts/dont-do-again.py" read-first 2>/dev/null \
+  || echo "_(read-first rules unavailable -- read DONT_DO_AGAIN.md)_")
 CAPABILITY_ADDENDUM=""
 if [[ "$KIND" == agent || "$KIND" == service ]]; then
   CAPABILITY_ADDENDUM=$(python3 "$HERE/render-agent-capabilities.py" --account "$NAME" --registry "$REGISTRY")
 fi
 render() {
-python3 - "$TPL" "$NAME" "$UIDN" "$KIND" "$ROLE" "$GROUPS_CSV" "$HOME_DIR" "$SLICE" "$SUBSET" "$REPOS" "$LOGIN_MODE" "$LOGIN_TEXT" "$PRELOAD_BANNER" "$SKILLS" "$GLOSSARY" "$DEPLOYMENT_PROFILE" "$PROFILES" "$CAPABILITY_ADDENDUM" <<'PYEOF'
+python3 - "$TPL" "$NAME" "$UIDN" "$KIND" "$ROLE" "$GROUPS_CSV" "$HOME_DIR" "$SLICE" "$SUBSET" "$REPOS" "$LOGIN_MODE" "$LOGIN_TEXT" "$PRELOAD_BANNER" "$SKILLS" "$GLOSSARY" "$DEPLOYMENT_PROFILE" "$PROFILES" "$CAPABILITY_ADDENDUM" "$DDA_READ_FIRST" <<'PYEOF'
 import sys, datetime
-tpl, name, uid, kind, role, groups, home, slice_, subset, repos, login_mode, login_text, preload_banner, skills, glossary, deployment_profile, profiles, capability_addendum = sys.argv[1:19]
+tpl, name, uid, kind, role, groups, home, slice_, subset, repos, login_mode, login_text, preload_banner, skills, glossary, deployment_profile, profiles, capability_addendum, dda_read_first = sys.argv[1:20]
 t = open(tpl).read()
 for k, v in {"NAME": name, "UID": uid, "KIND": kind, "ROLE": role, "GROUPS": groups, "HOME": home,
              "SLICE": slice_, "SUBSET": subset, "REPOS": repos.rstrip("\n"),
              "LOGIN_MODE": login_mode, "LOGIN_TEXT": login_text, "PRELOAD_BANNER": preload_banner, "SKILLS": skills.rstrip("\n"), "GLOSSARY": glossary.rstrip("\n"),
              "DEPLOYMENT_PROFILE": deployment_profile, "PROFILES": profiles.rstrip("\n"), "CAPABILITY_ADDENDUM": capability_addendum,
+             "DDA_READ_FIRST": dda_read_first.rstrip("\n"),
              "RENDERED": datetime.datetime.now().astimezone().strftime("%Y-%m-%d %H:%M %Z")}.items():
     t = t.replace("{{" + k + "}}", v)
 # 2026-10-26: the account's private folder, same rule as srv-layout.sh (last part of the name)
@@ -110,6 +115,8 @@ if [[ "$MODE" == --install ]]; then
   # codex-mode agent reads the same rules.
   install -m 0444 -o root -g "$NAME" "$tmp" "$HOME_DIR/AGENTS.md"
   [[ -d "$HOME_DIR/.codex" ]] && install -m 0444 -o root -g "$NAME" "$tmp" "$HOME_DIR/.codex/AGENTS.md"
+  # 2026-12-10: the signed Don't Do Again list goes beside the pamphlet (agent-pamphlet-install.py is the managed path)
+  [[ -f "$REPO_ROOT/docs/DONT_DO_AGAIN.md" ]] && install -m 0444 -o root -g "$NAME" "$REPO_ROOT/docs/DONT_DO_AGAIN.md" "$HOME_DIR/DONT_DO_AGAIN.md"
   rm -f "$tmp"; echo "installed $HOME_DIR/CLAUDE.md + AGENTS.md$([[ -d "$HOME_DIR/.codex" ]] && echo ' + .codex/AGENTS.md') ($(wc -l <"$HOME_DIR/CLAUDE.md") lines, root:$NAME 0444)"
 else
   render

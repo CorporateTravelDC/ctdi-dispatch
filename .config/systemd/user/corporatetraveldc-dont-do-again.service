@@ -1,0 +1,15 @@
+[Unit]
+Description=Don't Do Again: scan relay and warm logs for repeats of listed mistakes, then render the shared copy and the weekly digest (scripts/dont-do-again.py, operator 2026-12-10)
+OnFailure=corporatetraveldc-unit-failure-notify@%n.service
+
+[Service]
+Type=oneshot
+Nice=19
+IOSchedulingClass=idle
+CPUWeight=10
+TimeoutStartSec=600
+WorkingDirectory=/opt/corporatetraveldc/private/ctdi-dispatch-internal
+# light job: the scan skips itself above the measured baseline load bar (scripts/load-baseline.py gate 24 6 34);
+# render always runs, so the shared copy and the digest follow the ledger even on a skipped scan
+ExecStart=/usr/bin/python3 -B /opt/corporatetraveldc/private/ctdi-dispatch-internal/scripts/dont-do-again.py scan --load-gate
+ExecStart=/usr/bin/python3 -B /opt/corporatetraveldc/private/ctdi-dispatch-internal/scripts/dont-do-again.py render

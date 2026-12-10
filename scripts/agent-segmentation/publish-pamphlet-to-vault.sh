@@ -30,7 +30,7 @@ case "$ACCOUNT_KIND:$LOGIN_MODE" in
   *) echo "unsupported account kind/login mode; nothing published" >&2; exit 65 ;;
 esac
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; REPO="$(cd "$HERE/../.." && pwd)"
-tmp=$(mktemp); trap 'rm -f "$tmp"' EXIT
+tmp=$(mktemp); dda=$(mktemp); trap 'rm -f "$tmp" "$dda"' EXIT
 cat >"$tmp" <<EOF
 > **Account-specific connector edition -- read this first.** Account \`${NAME}\`:
 > ${CLIENT_CONTEXT}. This page does not determine where the current client runs.
@@ -51,6 +51,8 @@ cat >"$tmp" <<EOF
 >   current session actually has that account's authorized on-box filesystem access.
 > - Stable address: \`01-Sources/personal-notes/Series/agents/${NAME}/PAMPHLET.md\`;
 >   re-read it when the operator says it changed.
+> - Don't Do Again (operator 2026-12-10): \`01-Sources/personal-notes/Series/agents/${NAME}/DONT_DO_AGAIN.md\`,
+>   published beside this page; read it before any draft, research claim or claim of done.
 
 EOF
 # Derive the deployment text from the account registry, not a fixed cloud list.
@@ -62,7 +64,10 @@ if [[ "$MODE" == --render-only ]]; then
   exit 0
 fi
 DEST="01-Sources/personal-notes/Series/agents/${NAME}/PAMPHLET.md"
-SRC="$tmp" DEST="$DEST" NEXTCLOUD_ADMIN_USER="${NEXTCLOUD_ADMIN_USER:-corporatetraveldc}" \
+# 2026-12-10: the Don't Do Again list beside the pamphlet -- the signed docs file, plus the daily rendered
+# "Recurrences" section when that copy extends the signed text exactly (scripts/dont-do-again.py compose).
+python3 "$REPO/scripts/dont-do-again.py" compose >"$dda" || : >"$dda"
+SRC="$tmp" DEST="$DEST" DDA_SRC="$dda" NEXTCLOUD_ADMIN_USER="${NEXTCLOUD_ADMIN_USER:-corporatetraveldc}" \
   "$REPO/scripts/with-dispatch-env.sh" env PYTHONPATH="$REPO/src" python3 - <<'PYEOF'
 import os
 from second_brain import webdav_client
@@ -71,4 +76,12 @@ text = open(os.environ["SRC"]).read()
 gate(text, source="agent-pamphlet")          # raises on CUI/PII -- nothing is written
 webdav_client.put(f"{webdav_client.BUSINESS_ROOT}/{os.environ['DEST']}", text)
 print(f"published {os.environ['DEST']} ({len(text.splitlines())} lines)")
+dda = open(os.environ["DDA_SRC"]).read()
+if dda.startswith("# Don't Do Again"):
+    dest = os.environ["DEST"].rsplit("/", 1)[0] + "/DONT_DO_AGAIN.md"
+    gate(dda, source="agent-dont-do-again")  # raises on CUI/PII -- nothing is written
+    webdav_client.put(f"{webdav_client.BUSINESS_ROOT}/{dest}", dda)
+    print(f"published {dest} ({len(dda.splitlines())} lines)")
+else:
+    raise SystemExit("Don't Do Again list unavailable; pamphlet published, list not")
 PYEOF
