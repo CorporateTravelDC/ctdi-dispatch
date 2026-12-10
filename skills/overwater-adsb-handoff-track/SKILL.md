@@ -20,7 +20,7 @@ Extract the flight identifier (callsign, tail, flight number or hex). Format a c
 - callsign on this box's receiver: `shared.watchlist._local_ac_by_callsign("<ICAO_CALLSIGN>")`
 - FAA flight plan (NAS-wide): `shared.watchlist._local_fdps_ac("<ICAO_CALLSIGN>")` (the plan's hex is the aircraft address on the FAA plan; check the plan is today's leg, see flight-hifi-track Step 1c)
 - tail to hex: `shared.watchlist._local_registry_hex_lookup("<REG>")`
-- only when all of those are empty: `shared.watchlist._remote_ac_by_callsign(...)` / `_remote_ac_by_hex(...)`, the airplanes.live fallback (returns `None` when disabled or LADD-listed).
+- only when all of those are empty AND `shared.watchlist.remote_lookup_allowed(entry)` says yes (before departure, no FDPS plan for the leg, not a private aircraft; operator 2026-12-09): `_remote_ac_by_callsign(...)` / `_remote_ac_by_hex(...)`, the airplanes.live fallback (returns `None` when disabled or LADD-listed). An overwater leg is airborne, so this normally means no airplanes.live at all: the handoff is proven by this box's own receiver.
 
 **2. Poll by hex.** `shared.watchlist._local_ac_by_hex("<HEX>")` reads this box's own readsb `aircraft.json`. Its record carries readsb's `seen`, `rssi` and `type` fields: a `type` of `adsb_icao` there is ground ADS-B reception on this box's own receiver, which has no satellite input; `mlat` is multilateration, not yet the handoff. A remote (airplanes.live) hit is normalized to `hex/r/t/flight/lat/lon/alt_baro/gs/track/squawk/seen_pos` and has **no** `type` or `rssi`, so it can show position while the aircraft is still out of this box's range but cannot prove the handoff.
 

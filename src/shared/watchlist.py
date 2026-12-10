@@ -414,6 +414,40 @@ def _local_fdps_ac(callsign: str, entry: dict | None = None) -> dict | None:
     }
 
 
+_REGISTRATION_RE = re.compile(r"^(N[1-9][0-9A-HJ-NP-Z]{0,4}|[A-Z0-9]{1,2}-[A-Z0-9]{2,5})$")
+
+
+def is_private_watch(entry: dict, ident: str | None = None) -> bool:
+    """A watch that flies under its own registration (an N-number or a foreign mark), not an airline callsign.
+    Operator 2026-12-09: private aircraft are withheld by default -- their identifiers never leave the box."""
+    ident = (ident or entry.get("identifier") or "").upper().replace(" ", "")
+    reg = (entry.get("registration") or "").upper().replace(" ", "")
+    if not ident:
+        return False
+    if _REGISTRATION_RE.match(ident):
+        return True
+    return bool(reg) and ident in (reg, reg.replace("-", ""))   # flying under its own (foreign) registration
+
+
+def remote_lookup_allowed(entry: dict, ident: str | None = None, *, now: float | None = None) -> tuple[bool, str]:
+    """Operator 2026-12-09: airplanes.live is asked only BEFORE departure, when no FDPS plan exists for this leg,
+    and never for a private aircraft. Otherwise the only airplanes.live use is the hex position link
+    (globe.airplanes.live/?icao=<hex>) on a cleared, non-withheld airframe. Returns (allowed, reason)."""
+    if is_private_watch(entry, ident):
+        return False, "private aircraft: withheld by default, never sent off the box"
+    phase = (entry.get("oooi_phase") or "pre_departure").lower()
+    if phase not in ("", "pre_departure", "scheduled"):
+        return False, f"phase {phase}: past departure, local and SWIM sources only"
+    try:
+        from common import fdps_predeparture
+        if fdps_predeparture.leg_plan(entry, ident, now=now):
+            return False, "an FDPS plan exists for this leg"
+    except Exception as e:  # noqa: BLE001 -- an unanswerable plan check means "no remote lookup"
+        log.debug("remote_lookup_allowed: plan check failed (treated as plan present): %s", e)
+        return False, "plan check unavailable"
+    return True, "pre-departure, no FDPS plan for this leg"
+
+
 def _remote_ac_by_hex(hex_code: str) -> dict | None:
     """2026-10-08: airplanes.live FALLBACK (common.airplanes_live) -- only ever
     called after the local sources above returned nothing. Off unless
@@ -523,8 +557,12 @@ def resolve_flight_identity(entry: dict, ident: str, source: str = "sweep") -> d
     # ambiguous collision case, not real hex lookups (e.g. "A835F2").
     _looks_like_callsign = bool(_re.fullmatch(r'[A-Za-z]{2,3}\d{1,4}[A-Za-z]?', ident))
     ident_clean = ident.upper().replace(" ", "")
+    # 2026-12-09 (operator): airplanes.live only before departure with no FDPS plan, never for a private aircraft.
+    remote_ok, remote_why = remote_lookup_allowed(entry, ident)
+    _remote_hex = _remote_ac_by_hex if remote_ok else (lambda _h: None)
+    _remote_cs = _remote_ac_by_callsign if remote_ok else (lambda _c: None)
     if _re.fullmatch(r'[0-9a-f]{6}', ident.lower()) and not _looks_like_callsign:
-        ac = _local_ac_by_hex(ident.lower()) or _remote_ac_by_hex(ident.lower())
+        ac = _local_ac_by_hex(ident.lower()) or _remote_hex(ident.lower())
         resolved_via_hex = True
     elif expected_hex:
         # 2026-08-28 (operator directive, guardrail against a confirmed
@@ -561,7 +599,7 @@ def resolve_flight_identity(entry: dict, ident: str, source: str = "sweep") -> d
                 # identity-mismatch check handles a genuine disagreement.
         else:
             # local receiver first; airplanes.live only when it has no contact
-            ac = _local_ac_by_hex(expected_hex) or _remote_ac_by_hex(expected_hex)
+            ac = _local_ac_by_hex(expected_hex) or _remote_hex(expected_hex)
             resolved_via_hex = True
     else:
         # Bootstrap phase only -- no confirmed hex exists yet, callsign is
@@ -589,7 +627,9 @@ def resolve_flight_identity(entry: dict, ident: str, source: str = "sweep") -> d
             # 2026-10-08: every local source is dark -- airplanes.live fallback
             # (live ADS-B under this callsign; position/identity only, no OOOI
             # authority -- the sweep's confirmation gate still applies).
-            ac = _first_hit(_remote_ac_by_callsign, callsigns)
+            ac = _first_hit(_remote_cs, callsigns)
+            if not ac and not remote_ok:
+                log.debug("%s: airplanes.live not asked (%s)", ident, remote_why)
             # 2026-11-18: an aggregator contact is position only. It never binds the
             # watch's airframe (glossary: a tail comes only from SWIM, never from an
             # aggregator); the watch stays pending until local or same-occurrence SWIM
@@ -621,7 +661,7 @@ def resolve_flight_identity(entry: dict, ident: str, source: str = "sweep") -> d
             # an unverifiable LADD check) is confirmed with no identifier and no link.
             # SUPERSEDED: "Identity resolved: hex <hex> (<reg>)" with the link always.
             from shared.pending_identity import confirmed_summary
-            summary, withheld_id = confirmed_summary(hex_id, reg or None)
+            summary, withheld_id = confirmed_summary(hex_id, reg or None, private=is_private_watch(entry, ident))
             detail = {"watchlist_trigger": "identity_resolved", "source": source,
                       "lookup": ac.get("_source") or "local", "withheld": withheld_id}
             if not withheld_id:

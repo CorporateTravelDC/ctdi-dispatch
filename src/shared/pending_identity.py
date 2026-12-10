@@ -111,10 +111,11 @@ def is_withheld_identity(hex_id: str | None, registration: str | None) -> bool:
         return True
 
 
-def confirmed_summary(hex_id: str | None, registration: str | None) -> tuple[str, bool]:
+def confirmed_summary(hex_id: str | None, registration: str | None, private: bool = False) -> tuple[str, bool]:
     """('IDENTITY CONFIRMED <tail>/<hex>', withheld). A LADD-listed (or unverifiable) airframe
-    gets no identifier at all."""
-    if is_withheld_identity(hex_id, registration):
+    gets no identifier at all, and so does a private aircraft (one flying under its own registration):
+    operator 2026-12-09, private is withheld by default."""
+    if private or is_withheld_identity(hex_id, registration):
         return "IDENTITY CONFIRMED (withheld aircraft: identifier not shown)", True
     return f"IDENTITY CONFIRMED {registration or '?'}/{hex_id or '?'}", False
 

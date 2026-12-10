@@ -243,7 +243,8 @@ def bind_identity(entry: dict, rec: dict, now: float | None = None) -> str:
     db.set_watchlist_identity(entry["id"], hex_id=hx, registration=reg, source="tfdm")
     entry["hex_id"], entry["registration"] = hx, reg     # the 60 s watch cache must not re-bind
     from shared.pending_identity import confirmed_summary
-    summary, withheld = confirmed_summary(hx, reg)
+    from shared.watchlist import is_private_watch
+    summary, withheld = confirmed_summary(hx, reg, private=is_private_watch(entry))
     detail = {"watchlist_trigger": "identity_resolved", "lookup": "tfdm", "withheld": withheld,
               "off_block": off_block_epoch(rec)}
     if not withheld:

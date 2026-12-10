@@ -102,16 +102,18 @@ do not silently choose a conflicting value. Registry agreement proves the
 mapping in those caches, not assignment to this particular flight. Do not print
 registrant names, owner, address, serial number, unrelated records or raw JSON.
 
-**1f. Use only the platform fallback for missing identity/contact or a cross-check.**
-After local receiver, FDPS and registry checks, the authenticated routes
-`GET /api/v1/swim/aggregator?hex=<hex>` and
-`GET /api/v1/swim/aggregator?callsigns=<ICAO_CALLSIGN>` reach airplanes.live
-through the platform's shared helpers. This is a fallback/corroborator, never
-OOOI authority. It honors configuration, privacy refusal, backoff and cache.
-A 404 can mean disabled, blocked, backed off or no contact; it does not prove
-there is no aircraft. Compare returned callsign, hex, registration, type and
-`seen_pos`; record when you checked. Do not call an external tracking API
-directly or bypass a refusal. Never send a protected identifier externally.
+**1f. airplanes.live: before departure only, never for a private aircraft (operator 2026-12-09).**
+The authenticated routes `GET /api/v1/swim/aggregator?hex=<hex>` and
+`GET /api/v1/swim/aggregator?callsigns=<ICAO_CALLSIGN>` reach airplanes.live. Use them ONLY when all of
+these hold: the leg has not departed, no FDPS plan exists for it (Step 1c and the operating-carrier check
+found none), the local receiver and registries gave no answer, and the aircraft is NOT private. A private
+aircraft is one flying under its own registration (an N-number or a foreign mark, usually to or from an
+FBO); it is withheld by default whether or not it is LADD-listed, and nothing about it is sent off the box.
+After departure, or once a plan exists, the answer comes from SWIM and the local receiver only. The platform
+applies the same gate itself (`shared.watchlist.remote_lookup_allowed`). The only other airplanes.live use
+is the position link by hex for a cleared, non-withheld airframe (Step 6). A result is a lead, never OOOI
+authority; a 404 can mean disabled, blocked, backed off or no contact. Do not call an external tracking API
+directly or bypass a refusal. Never send a protected or private identifier externally.
 
 **1g. Identity acceptance.** A tail comes only from SWIM (FDPS, TDES-linked plan,
 TBFM or TFMS). Before departure, TFDM comes first (operator 2026-11-19): the platform binds a
@@ -262,11 +264,13 @@ registry mapping, SWIM identity, observed position, ETA and confirmed OOOI.
 Use UTC, optionally with America/New_York beside it; never an unlabelled local
 time. Include gate/baggage or ETA only as relevant/requested.
 
-Never display a LADD-listed identifier; withhold identifiers whenever privacy
-clearance is uncertain. Do not dump watch lists, raw registry responses, process
-arguments, credentials or customer notes. Public aircraft links may contain
-only a cleared ICAO hex (`https://globe.airplanes.live/?icao=<hex>` or
-`https://map.opensky-network.org/?icao=<hex>`), never tail/callsign in a URL.
+Never display a LADD-listed identifier, and treat a private aircraft (flying under its own registration)
+as withheld by default (operator 2026-12-09): no tail, no hex and no tracking link in any report, push text,
+file or tool output, even when the registry says it is not LADD-listed; withhold identifiers whenever
+privacy clearance is uncertain. Do not dump watch lists, raw registry responses, process arguments,
+credentials or customer notes. Public aircraft links may contain only a cleared, non-withheld ICAO hex
+(`https://globe.airplanes.live/?icao=<hex>` or `https://map.opensky-network.org/?icao=<hex>`), never a
+tail or callsign in a URL.
 
 ## Verification scope of this refresh
 

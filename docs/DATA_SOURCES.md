@@ -533,6 +533,18 @@ after the operator's feeder account was whitelisted. The rules are in
   receiver, ingested FDPS, local registry) has no contact. It is never first
   and never a second opinion. Callers: ~~`shared/watchlist.py:352-366`~~ (corrected 2026-10-26: `shared/watchlist.py:400,409`) (by hex,
   by callsign) and the poller's flight sweep (`_check_flight_airplanes_live`).
+- **Before departure only, never for a private aircraft (operator 2026-12-09).**
+  Identity resolution asks it only when the leg has not departed AND no FDPS
+  plan exists for the leg (`fdps_predeparture.leg_plan`) AND the watch is not
+  private (`shared.watchlist.remote_lookup_allowed`). A private aircraft, one
+  flying under its own registration (N-number or foreign mark, typically FBO
+  traffic), is withheld by default whether or not it is LADD-listed: nothing
+  about it is sent off the box, and its "identity confirmed" push carries no
+  tail, hex or link (`pending_identity.confirmed_summary(..., private=True)`).
+  After departure, or once a plan exists, SWIM and the local receiver answer.
+  The `/api/v1/swim/aggregator` route stays as the operator's manual lookup;
+  the skills allow agents the same pre-departure case only. The hex position
+  link below is the only other use.
 - **Position and identity only.** Its data is ADS-B, so it has no OOOI
   authority: it never asserts ON or IN.
 - **LADD guard.** An identifier on the LADD list is never sent. If the LADD
