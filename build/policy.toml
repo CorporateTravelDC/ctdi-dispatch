@@ -44,8 +44,9 @@ install_flags = ["--no-cache-dir", "--require-hashes", "--no-deps", "--only-bina
 input = "requirements.in"
 lock = "requirements.txt"
 python = "3.13"
+# 2026-12-10: Containerfile.demo retired with the standing demo stack (scripts/retired-20261210/).
 consumers = ["Containerfile.web", "Containerfile.poller", "Containerfile.pusher",
-             "Containerfile.demo", "Containerfile.amtrak-tracker"]
+             "Containerfile.amtrak-tracker"]
 
 [[python.lock]]
 input = "src/ingest/requirements.in"

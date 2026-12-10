@@ -6,13 +6,14 @@ database split: who may name which Postgres accessor.
 
 AST scan (imports, attribute access and bare names -- not docstrings) over
 src/ and scripts/:
-  * src/demo/profiles.py and src/demo/demo_api.py never name pg_conn: the
-    public demo has no code path to production;
+  * src/demo/profiles.py never names pg_conn: the demo side has no code
+    path to production (demo_api.py retired 2026-12-10 with the standing demo
+    stack, scripts/retired-20261210/);
   * scripts/scrub-demo-source.py is the ONLY file naming both: the one
     bridge, like push-public.sh for the public tree. common.db_backend
     defines both and is the only other file allowed to;
-  * src/demo/recorder.py and src/demo/db.py (the trusted-side producers
-    that write production's demo_snapshots) never name demo_pg_conn.
+  * src/demo/db.py (the trusted-side accessor for production's
+    demo_snapshots) never names demo_pg_conn. recorder.py retired 2026-12-10.
 """
 from __future__ import annotations
 
@@ -49,14 +50,9 @@ def python_files() -> list[Path]:
 
 
 def test_public_demo_modules_never_name_the_production_accessor():
-    for rel in ("src/demo/profiles.py", "src/demo/demo_api.py"):
+    for rel in ("src/demo/profiles.py",):
         used = names_used(REPO / rel)
         assert "pg_conn" not in used, f"{rel} names pg_conn"
-
-
-def test_promoted_archive_uses_only_the_demo_accessor():
-    used = names_used(REPO / "src/demo/promoted_archive.py")
-    assert used == {"demo_pg_conn"}
 
 
 def test_only_the_bridge_and_the_definer_name_both_accessors():
@@ -66,7 +62,7 @@ def test_only_the_bridge_and_the_definer_name_both_accessors():
 
 
 def test_trusted_side_producers_never_name_the_demo_accessor():
-    for rel in ("src/demo/recorder.py", "src/demo/db.py"):
+    for rel in ("src/demo/db.py",):
         assert "demo_pg_conn" not in names_used(REPO / rel), rel
 
 

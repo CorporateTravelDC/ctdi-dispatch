@@ -18,7 +18,7 @@
 #   census/unparsed-7d.txt         SWIM types the census saw but no parser handled, per feed, last 7 days
 #   census/feeds-24h.txt           per feed: handled / unhandled message counts, last 24 h
 #   census/samples/<feed>/<day>/   the census's own (already redacted) samples, last 3 days, as .xml.txt
-#   db/table-sizes.txt, db/demo-snapshots-age.txt, db/vault-growth.txt, db/compile-history.txt
+#   db/table-sizes.txt, db/vault-growth.txt, db/compile-history.txt
 #   UPDATED                        when this run published
 set -euo pipefail
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -94,11 +94,7 @@ ORDER BY 2 DESC LIMIT 30;
 SELECT 'database total', pg_database_size(current_database()), pg_size_pretty(pg_database_size(current_database()));
 SQL
 { echo "# table | bytes | size   (dispatch database, at $(date -u +%FT%TZ))"; psql_q "$Q"; } > "$W/db/table-sizes.txt" 2>&1 || true
-cat > "$Q" <<'SQL'
-WITH s AS (SELECT left(captured_at, 10) AS day, count(*) AS n, sum(octet_length(payload)) AS b FROM demo_snapshots GROUP BY 1)
-SELECT day, n, b, pg_size_pretty(b) FROM s ORDER BY day;
-SQL
-{ echo "# day | rows | payload bytes | size   (demo_snapshots by capture day)"; psql_q "$Q"; } > "$W/db/demo-snapshots-age.txt" 2>&1 || true
+# 2026-12-10: db/demo-snapshots-age.txt dropped -- the demo recorder and its archive are retired.
 # 2026-12-07 (operator: the longitudinal view of what the vault has learned): counts and dates only, no paths,
 # titles or content. Documents by the day they were indexed and how they came in, plus every compile run.
 cat > "$Q" <<'SQL'

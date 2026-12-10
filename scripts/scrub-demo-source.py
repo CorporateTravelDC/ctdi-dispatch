@@ -55,6 +55,11 @@ Options:
     --dry-run                 do everything but write nothing (no rows, no meta,
                               no ledger row); prints the counts it would have written
 Exit: 0 ok, 1 ledger broken, 2 usage/state, 5 fatal gate (manifest, LADD, identity).
+
+2026-12-10 (operator: the standing demo stack is retired, the demo is off by
+default): this scrubber stays live and is run BY HAND for a one-off demo; its
+nightly refresh timer, the recorder and the demo instance's Quadlet are
+retired (rebuild spec: scripts/retired-20261210/README.md).
 """
 from __future__ import annotations
 
@@ -87,7 +92,7 @@ from demo.ladd_timing import Charts, LegTimer, Scrubber, SwimLegs  # noqa: E402
 # operator's own coordination board), osint_feed (monitoring output) and
 # knowledge_graph_meta are recorded on the production side but NEVER
 # promoted. There is no "v2" endpoint set in the recorder today
-# (src/demo/recorder.py ENDPOINTS); a future public-safe endpoint is added
+# (recorder.py ENDPOINTS, scripts/retired-20261210/ since 2026-12-10); a future public-safe endpoint is added
 # here by name, never by pattern.
 ENDPOINT_ALLOWLIST: frozenset[str] = frozenset({
     "tfr", "weather", "alerts", "cps", "notams", "amtrak", "opsplan", "route", "brief",
@@ -107,7 +112,7 @@ DEMO_SECRETS_FILE = pathlib.Path("/etc/corporatetraveldc/pgsql-demo-secrets.env"
 # Shape sweeps (second line behind the LADD gate).
 TAIL_RE = re.compile(r"\bN[1-9][0-9A-Z]{1,4}\b")
 HEX24_RE = re.compile(r"\b[0-9A-Fa-f]{6}\b")
-# Hex tokens that are not aircraft: the colour codes demo_api.py's
+# Hex tokens that are not aircraft: the colour codes demo_api.py's (retired 2026-12-10)
 # AIRMET/SIGMET overlay and the live app's JSON carry. Extend with
 # SCRUB_HEX_ALLOWLIST=aaaaaa,bbbbbb (lower-case) -- never a real aircraft.
 HEX_ALLOWLIST: frozenset[str] = frozenset(

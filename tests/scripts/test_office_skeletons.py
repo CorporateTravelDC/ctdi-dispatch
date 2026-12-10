@@ -443,10 +443,20 @@ def test_write_keys_refuses_bad_shapes(ctl, tmp_path):
         ctl.write_keys(tmp_path / "firefly-secrets.env", {"DB_PASSWORD": "short"})
 
 
-def test_scram_verifier_is_a_byte_twin_of_demo_env(ctl):
-    demo = _load("demo_env_t", "scripts/demo-env.py")
-    salt = b"\x01" * 16
-    assert ctl.scram_verifier("x" * 30, salt) == demo.scram_verifier("x" * 30, salt)
+def test_scram_verifier_matches_rfc7677(ctl):
+    """Was a byte-twin check against scripts/demo-env.py, retired 2026-12-10 with the standing demo
+    stack (scripts/retired-20261210/); the RFC 7677 vector that script's own test used now holds it here."""
+    import base64
+    import hmac
+    salt = base64.b64decode("W22ZaJ0SNY7soEsUEjb6gQ==")
+    v = ctl.scram_verifier("pencil", salt, 4096)
+    assert v.startswith("SCRAM-SHA-256$4096:W22ZaJ0SNY7soEsUEjb6gQ==$")
+    stored_b64, server_b64 = v.split("$", 2)[2].split(":")
+    auth = (b"n=user,r=rOprNGfwEbeRWgbNEkqO,r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,"
+            b"s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096,c=biws,r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0")
+    assert base64.b64encode(hmac.new(base64.b64decode(server_b64), auth, "sha256").digest()).decode() == \
+        "6rriTRBi23WpRR/wtup+mMhUZUn/dB5nLTJRsjl95G4="
+    assert len(base64.b64decode(stored_b64)) == 32
 
 
 def test_set_passwords_uses_stdin_and_never_argv(ctl, tmp_path, monkeypatch, capsys):

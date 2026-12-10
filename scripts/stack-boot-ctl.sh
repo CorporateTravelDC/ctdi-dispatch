@@ -71,7 +71,6 @@ declare -A UNIT_NAME=(
   [ingest-tfdm]="${UNIT_PREFIX}ingest-tfdm"
   [ingest-core]="${UNIT_PREFIX}ingest-core"
   [pgsql]="${UNIT_PREFIX}pgsql"
-  [pgsql-demo]="${UNIT_PREFIX}pgsql-demo"
   [ntfy]="ntfy"
   [poller]="${UNIT_PREFIX}poller"
   [web]="${UNIT_PREFIX}web"
@@ -86,11 +85,8 @@ declare -A UNIT_NAME=(
   [nextcloud-app]="nextcloud-app"
   [openwebui]="openwebui"
   [rss-bridge]="rss-bridge"
-  [demo]="${UNIT_PREFIX}demo"
   [acars-watcher]="${UNIT_PREFIX}acars-watcher"
   [runner]="${UNIT_PREFIX}runner"
-  [demo-api]="${UNIT_PREFIX}demo-api"
-  [runner-demo]="${UNIT_PREFIX}runner-demo"
   [amtrak-tracker]="amtrak-tracker"
   [piaware]="${UNIT_PREFIX}piaware"
   [fr24feed]="${UNIT_PREFIX}fr24feed"
@@ -154,14 +150,9 @@ ORDER=(
   nextcloud-app
   openwebui
   rss-bridge
-  demo
   acars-watcher
-  # 2026-10-16 (demo/production database split): the demo Postgres instance
-  # starts right before its first consumer. Relay 1 only stands it up;
-  # demo-api/runner-demo begin using it in relay 2.
-  pgsql-demo:30
-  demo-api
-  runner-demo
+  # 2026-12-10: demo (recorder), pgsql-demo, demo-api and runner-demo retired with the standing
+  # demo stack (operator: demo off by default; .config/containers/systemd/retired-20261210/).
   amtrak-tracker
 )
 

@@ -120,25 +120,15 @@ the first run's ledger gives the real figure. At the 2.5 MB/s cap (about 9 GB/h)
 about 1–2.5 h. If that proves too long, the options are a weekly upload of `demo_snapshots`, or a NAS
 target.
 
-**Demo snapshots archive, 2026-12-08 (operator).** `demo_snapshots` (about 27 GB) stays out of the nightly dump.
-Instead `scripts/backup/demo_archive.py` (timer `corporatetraveldc-demo-archive`, daily 05:20 UTC) exports each
-complete UTC day with `COPY ... (FORMAT binary)`, zstd, encrypted to the same operator key as the direct backup,
-to its own folder `DEMO_ARCHIVE_TARGET` (default `<remote>:ctdi-demo-archive/<day>/`), one day at a time behind the
-load gate. The remote copy is checked (size, and sha1 where the backend gives one) and recorded in
-`demo_archive_days` (pg_schema/0099). Only then is the day deleted locally, whole, and only when it ends before
-the cutoff: the earlier of now minus `DEMO_ARCHIVE_KEEP_HOURS` (48) and what the demo instance has already
-promoted (`window_end`; a week when that is unknown). A day whose local row count no longer matches its archive
-is never shed. Readiness (`/api/v1/demo/readiness`) counts verified archive days as available history.
-To rebuild a window: `scripts/backup/demo_archive.py restore FROM TO` (operator; it needs the private key),
-then `scripts/scrub-demo-source.py --backfill --days N`; the next run sheds them again.
-(corrected 2026-12-10: the first live run found no rclone remote: the nightly backup syncs with Proton's official
-Drive CLI since 11-25. Without an rclone `remote:path` target the archive goes to the Proton Drive folder beside the
-backup's own, default `/my-files/ctdi-demo-archive/<day>/` (created on the first run). Each day is staged to one
-local file, uploaded with the backup's pinned CLI, session and lock (never at the same time as the nightly backup;
-as a new revision, never replace), checked against the size and sha1 Proton recorded, and the staged file deleted
-either way. A metered uplink stops the run. Its database calls run with `statement_timeout` off; the first
-compaction was cancelled by it. A Proton-archived day is restored by hand for now: download it with the Proton
-CLI, then decrypt, decompress and load it.)
+**Demo snapshots archive: retired 2026-12-10 (operator).** The 2026-12-08 off-box demo archive
+(`scripts/backup/demo_archive.py`, timer `corporatetraveldc-demo-archive`, daily 05:20 UTC) is retired with the
+whole standing demo stack: the demo is off by default and the recorder that filled `demo_snapshots` no longer
+runs. The script, its units and its test are kept only as a record in `scripts/retired-20261210/` and
+`.config/systemd/user/retired-20261210/`. Readiness (`/api/v1/demo/readiness`) no longer counts archived days.
+Days already uploaded stay in the Proton Drive folder beside the backup's own (`/my-files/ctdi-demo-archive/<day>/`)
+and the `demo_archive_days` table (pg_schema/0099, an applied migration, kept) still lists them; such a day is
+restored by hand (download with the Proton CLI, then decrypt, decompress and load it) if a one-off demo ever needs
+it. `demo_snapshots` itself stays out of the nightly dump (`BACKUP_EXCLUDE_TABLE_DATA`, below).
 
 **Storage, 2026-11-03 (operator: all backup data on the USB):** the Borg repository is
 `/srv/ctdc-backup-usb/borg` (`BACKUP_REPO`), and the bulky working files follow it through

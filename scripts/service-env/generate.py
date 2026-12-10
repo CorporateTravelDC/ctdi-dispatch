@@ -15,10 +15,10 @@ scoped file instead of dispatch-secrets.env.
 
   generate.py [--check]              default: report present/missing NAMES only
   generate.py --write [svc ...]      root only; all services when none given
-Never prints a value. The demo-archive profile is the deliberate exception to
-SECRETS: it reads only allowlisted DEMO_PG_* keys from demo.env. An explicit
-SERVICE_ENV_SOURCE overrides this selection for fixtures/operator tooling;
-using a source without the demo reader keys fails before any profile is written.
+Never prints a value. SERVICE_SOURCES maps a profile to a source other than
+SECRETS (empty since 2026-12-10: the demo-archive profile, the only one, retired
+with the standing demo stack, scripts/retired-20261210/). An explicit
+SERVICE_ENV_SOURCE overrides this selection for fixtures/operator tooling.
 """
 from __future__ import annotations
 
@@ -34,9 +34,9 @@ sys.path.insert(0, str(HERE.parent / "lib"))
 from with_dispatch_env import load  # noqa: E402
 
 SECRETS = os.environ.get("SERVICE_ENV_SOURCE", "/etc/corporatetraveldc/dispatch-secrets.env")
-# This reader needs the existing demo role, not the production role or demo
-# admin/session secrets. Keep its source separate when generating ALL profiles.
-SERVICE_SOURCES = {"demo-archive": "/etc/corporatetraveldc/demo.env"}
+# profile -> its own source file, read instead of SECRETS when generating ALL
+# profiles. 2026-12-10: demo-archive (DEMO_PG_* from demo.env) retired.
+SERVICE_SOURCES: dict[str, str] = {}
 OUT_DIR = Path(os.environ.get("SERVICE_ENV_OUT", "/etc/corporatetraveldc/svc"))
 OUT_GROUP = os.environ.get("SERVICE_ENV_GROUP", "corporatetraveldc")
 
@@ -96,14 +96,6 @@ def main(argv=None) -> int:
             print(f"generate: {al.stem}: configured source unreadable; nothing written", file=sys.stderr)
             return 66
         sources[al.stem] = load([path], {})
-        if al.stem == "demo-archive":
-            needed = read_allowlist(al)
-            values = sources[al.stem]
-            if (any(not values.get(k) for k in needed)
-                    or values.get("DEMO_PG_USER") != "demo"
-                    or values.get("DEMO_PG_DB") != "corporatetraveldc_demo"):
-                print("generate: demo-archive: incomplete or non-reader demo configuration; nothing written", file=sys.stderr)
-                return 66
     if a.write and os.geteuid() != 0:
         print("generate: --write needs root (sudo)", file=sys.stderr)
         return 77

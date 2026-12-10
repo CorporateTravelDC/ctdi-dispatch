@@ -69,7 +69,7 @@ def test_nts_refresh_is_a_root_installed_unit_without_sudo():
 
 def test_day_keyed_skills_use_the_operational_day():
     for f in ("second_brain_weekly", "aam_weekly_watch", "dispatch_desk_memo",
-              "second_brain_demo_archiver_daily", "executive_protection_daily_watch"):
+              "executive_protection_daily_watch"):   # second_brain_demo_archiver_daily retired 2026-12-10
         s = read(f"src/poller/skills/{f}.py")
         assert "today = optime.op_today()" in s and "date.today()" not in _code(s), f
     assert "migrate next" not in read("tests/common/naive_date_allowlist.txt")

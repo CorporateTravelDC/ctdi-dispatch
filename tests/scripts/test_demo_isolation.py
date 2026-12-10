@@ -8,6 +8,16 @@ hba rejects (before the catch-alls), the demo instance's own quadlet, the
 backup exclusion, the boot order and rollout list, the sweep wiring, the env
 examples, and scripts/demo-isolation-check.sh's logic against a fake podman.
 Nothing here opens a socket or reads a secret value.
+
+2026-12-10 (operator: the standing demo stack is retired, the demo is off by
+default): the demo quadlets, the demo instance's quadlet and configs, the
+refresh timer and the env examples moved to the retired folders
+(.config/containers/systemd/retired-20261210/, scripts/retired-20261210/).
+Their tracked-file tests went with them (git history at 9124fcc6 holds them).
+What stays here is live: no live quadlet is a demo process or touches the demo
+socket, the production hba rejects, the backup exclusion, the sweep wiring, the
+retired units are out of the boot order and rollout list, and
+scripts/demo-isolation-check.sh's logic (it still guards production).
 """
 from __future__ import annotations
 
@@ -19,14 +29,9 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
 QUADLETS = REPO / ".config/containers/systemd"
-USER_UNITS = REPO / ".config/systemd/user"
-PROD_SOCK = "corporatetraveldc-pgsql-sock"
-PROD_DATA = "corporatetraveldc-pgsql-data"
 DEMO_SOCK = "corporatetraveldc-pgsql-demo-sock"
 DEMO_DATA = "corporatetraveldc-pgsql-demo-data"
 DEMO_APP = {"corporatetraveldc-demo-api", "corporatetraveldc-runner-demo"}
-FORBIDDEN_ALWAYS = (PROD_SOCK, "dispatch-secrets.env", "/etc/corporatetraveldc/svc/")
-PROD_ENV = "/etc/corporatetraveldc/dispatch.env"
 
 
 def active(p: Path) -> list[str]:
@@ -42,143 +47,17 @@ def demo_quadlets() -> list[Path]:
     return out
 
 
-class DemoQuadlets(unittest.TestCase):
-    def test_the_two_demo_app_quadlets_are_found(self):
-        self.assertTrue(DEMO_APP <= {p.stem for p in demo_quadlets()})
-
-    def test_no_demo_quadlet_has_production_access(self):
-        """No production socket volume, no dispatch-secrets.env, no scoped
-        svc/ file, no /var/lib/corporatetraveldc mount source. dispatch.env is
-        forbidden once the quadlet declares DISPATCH_ROLE=demo (relay 2 moves
-        both to config/demo.env); ~~until then the two named quadlets still load
-        it legitimately -- relay 1 changes nothing demo-facing~~ (2026-10-19:
-        relay 2 flipped both, so the clause below now binds them)."""
-        for p in demo_quadlets():
+class NoLiveDemoQuadlets(unittest.TestCase):
+    def test_no_live_quadlet_is_a_demo_process_or_touches_the_demo_instance(self):
+        """2026-12-10: nothing under the live Quadlet directory is a demo app (by name or by
+        DISPATCH_ROLE=demo), mounts the demo socket/data volumes, or is the demo instance."""
+        self.assertEqual(demo_quadlets(), [])
+        for p in sorted(QUADLETS.glob("*.container")):
             lines = active(p)
             with self.subTest(unit=p.name):
-                for f in FORBIDDEN_ALWAYS:
-                    self.assertFalse(any(f in l for l in lines), f"{p.name} carries {f}")
-                for l in lines:
-                    if l.startswith("Volume="):
-                        src = l[len("Volume="):].split(":", 1)[0]
-                        self.assertFalse(src == "/var/lib/corporatetraveldc" or src.startswith("/var/lib/corporatetraveldc/"),
-                                         f"{p.name}: {l}")
-                if "Environment=DISPATCH_ROLE=demo" in lines or any("/etc/corporatetraveldc/demo.env" in l for l in lines):
-                    self.assertFalse(any(PROD_ENV in l for l in lines), f"{p.name}: demo role but still loads dispatch.env")
-
-    def test_relay2_flip_both_demo_quadlets(self):
-        """2026-10-19 relay 2: both demo app quadlets are demo-role processes on
-        the demo instance's own socket volume, load demo-secrets.env then
-        demo.env LAST, and never dispatch.env. ~~DEMO_SOURCE and
-        DISPATCH_DB_BACKEND are NOT Environment= lines (podman -e beats
-        --env-file, so the demo.env rollback switch would be dead)~~ --
-        2026-10-20: the sqlite rollback is retired, so the backend (both) and
-        the source (demo-api) ARE signed Environment= lines, postgres only."""
-        for name in sorted(DEMO_APP):
-            lines = active(QUADLETS / f"{name}.container")
-            with self.subTest(unit=name):
-                self.assertIn("Environment=DISPATCH_ROLE=demo", lines)
-                self.assertIn("Environment=DISPATCH_DEMO_ISOLATION=1", lines)
-                self.assertIn(f"Volume={DEMO_SOCK}:/var/run/postgresql-demo", lines)
-                envfiles = [l for l in lines if l.startswith("EnvironmentFile=")]
-                self.assertEqual(envfiles, ["EnvironmentFile=/etc/corporatetraveldc/demo-secrets.env",
-                                            "EnvironmentFile=/etc/corporatetraveldc/demo.env"])
-                self.assertFalse(any("dispatch.env" in l or "dispatch-secrets" in l for l in lines))
-                self.assertFalse(any(l.startswith(("Environment=DEMO_PG_", "Environment=DISPATCH_PG_")) for l in lines))
-                self.assertEqual([l for l in lines if l.startswith("Environment=DISPATCH_DB_BACKEND")],
-                                 ["Environment=DISPATCH_DB_BACKEND=postgres"])
-                self.assertFalse(any(l.startswith("Environment=DEMO_SOURCE") and l != "Environment=DEMO_SOURCE=postgres"
-                                     for l in lines))
-                vols = [l[len("Volume="):].split(":", 1)[0] for l in lines if l.startswith("Volume=")]
-                self.assertFalse(any(v.startswith("/etc/") for v in vols), vols)
-                self.assertTrue(any("corporatetraveldc-pgsql-demo.service" in l for l in lines if l.startswith("After=")))
-        api = active(QUADLETS / "corporatetraveldc-demo-api.container")
-        self.assertIn("Environment=DEMO_SOURCE=postgres", api)
-        # ~~the rollback path: the sovereign file and demo_access.db stay mounted
-        # until relay 4~~ -- 2026-10-20 (operator decision 2026-10-19, platform
-        # SQLite retired): both sovereign mounts must be ABSENT, and demo-api
-        # mounts no host directory at all (only the demo socket volume).
-        for name in sorted(DEMO_APP):
-            lines = active(QUADLETS / f"{name}.container")
-            with self.subTest(unit=name, check="no sovereign mounts"):
-                self.assertFalse(any("corporatetraveldc-demo-source" in l or "corporatetraveldc-demo-state" in l
-                                     for l in lines if l.startswith("Volume=")), name)
-        self.assertEqual([l for l in api if l.startswith("Volume=")],
-                         [f"Volume={DEMO_SOCK}:/var/run/postgresql-demo"])
-
-    def test_no_non_demo_unit_mounts_the_demo_socket(self):
-        """Only playback, its database and the trusted promoted-window archiver
-        mount the demo socket. The production recorder stays separate.
-        The archiver's bounded reader uses an explicit read-only transaction;
-        it does not expose a production accessor to public demo applications.
-        """
-        archiver = "corporatetraveldc-second-brain-demo-archiver-daily"
-        archive_lines = active(QUADLETS / f"{archiver}.container")
-        self.assertTrue(f"Volume={DEMO_SOCK}:/var/run/postgresql-demo:ro" in archive_lines, "archive reader needs its read-only demo socket mount")
-        reader = (REPO / "src/demo/promoted_archive.py").read_text()
-        self.assertIn("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY", reader)
-        self.assertIn("db_backend.demo_pg_conn()", reader)
-        demo = {p.stem for p in demo_quadlets()} | {"corporatetraveldc-pgsql-demo", archiver}
-        for p in sorted(QUADLETS.glob("*.container")):
-            if p.stem in demo:
-                continue
-            with self.subTest(unit=p.name):
-                self.assertFalse(any(DEMO_SOCK in l for l in active(p)), f"{p.name} mounts {DEMO_SOCK}")
-
-    def test_recorder_is_not_a_demo_unit(self):
-        rec = active(QUADLETS / "corporatetraveldc-demo.container")
-        self.assertNotIn("Environment=DISPATCH_ROLE=demo", rec)
-        self.assertFalse(any(DEMO_SOCK in l for l in rec))
-
-
-class DemoInstanceQuadlet(unittest.TestCase):
-    Q = QUADLETS / "corporatetraveldc-pgsql-demo.container"
-    P = QUADLETS / "corporatetraveldc-pgsql.container"
-
-    def test_exists_with_its_own_volumes_and_identity(self):
-        lines = active(self.Q)
-        self.assertIn("Environment=POSTGRES_DB=corporatetraveldc_demo", lines)
-        self.assertIn("Environment=POSTGRES_USER=demo_owner", lines)
-        self.assertIn("EnvironmentFile=/etc/corporatetraveldc/pgsql-demo-secrets.env", lines)
-        self.assertIn(f"Volume={DEMO_DATA}:/var/lib/postgresql/data", lines)
-        self.assertIn(f"Volume={DEMO_SOCK}:/var/run/postgresql", lines)
-        self.assertIn("PublishPort=127.0.0.1:5433:5432", lines)
-        self.assertTrue(any(l.startswith("Memory=512m") for l in lines))
-        self.assertIn("ContainerName=corporatetraveldc-pgsql-demo", lines)
-        self.assertTrue(any("config/postgresql-demo.conf:" in l for l in lines))
-        self.assertTrue(any("config/pg_hba-demo.conf:" in l for l in lines))
-
-    def test_never_touches_the_production_volumes_or_secrets(self):
-        text = "\n".join(active(self.Q))
-        for bad in (PROD_SOCK, PROD_DATA, "/etc/corporatetraveldc/pgsql-secrets.env", "dispatch-secrets.env",
-                    "/etc/corporatetraveldc/dispatch.env", "POSTGRES_USER=dispatch", "POSTGRES_DB=corporatetraveldc\n"):
-            self.assertNotIn(bad, text + "\n", bad)
-
-    def test_same_image_hardening_and_no_wanted_by(self):
-        prod, demo = active(self.P), active(self.Q)
-        img = [l for l in prod if l.startswith("Image=")]
-        self.assertEqual([l for l in demo if l.startswith("Image=")], img, "same image line as the production instance")
-        for key in ("Slice=production.slice", "NoNewPrivileges=true", "AutoUpdate=registry", "Network=pasta:--map-gw",
-                    "Restart=always", "HealthInterval=30s"):
-            self.assertIn(key, demo, key)
-        self.assertFalse(any(l.startswith("WantedBy=") for l in demo))
-        self.assertIn("HealthCmd=pg_isready -U demo_owner -d corporatetraveldc_demo", demo)
-
-    def test_demo_config_files(self):
-        conf = (REPO / "config/postgresql-demo.conf").read_text()
-        self.assertIn("shared_buffers = 128MB", conf)
-        self.assertIn("max_connections = 30", conf)
-        self.assertIn("hba_file = '/etc/postgresql/pg_hba.conf'", conf)
-        hba = [l.split() for l in active(REPO / "config/pg_hba-demo.conf")]
-        self.assertEqual(hba[0][:3], ["local", "corporatetraveldc_demo", "demo"])
-        self.assertEqual(hba[1][:3], ["local", "corporatetraveldc_demo", "demo_owner"])
-        self.assertEqual(hba[2][:4], ["host", "corporatetraveldc_demo", "demo_owner", "all"])
-        # 2026-10-17: first-boot init creates the database from `postgres` as the owner, on the socket
-        self.assertEqual(hba[3], ["local", "postgres", "demo_owner", "scram-sha-256"])
-        self.assertEqual(hba[4], ["local", "all", "all", "reject"])
-        self.assertEqual(hba[5], ["host", "all", "all", "all", "reject"])
-        self.assertTrue(all(r[-1] == "scram-sha-256" for r in hba[:4]))
-        self.assertFalse(any("demo" == r[2] and r[0] == "host" for r in hba), "the demo role never over TCP")
+                self.assertFalse(any(DEMO_SOCK in l or DEMO_DATA in l for l in lines), p.name)
+                self.assertNotEqual(p.stem, "corporatetraveldc-pgsql-demo")
+                self.assertFalse(any("DISPATCH_DEMO_ISOLATION=1" in l for l in lines), p.name)
 
 
 class ProductionHba(unittest.TestCase):
@@ -196,24 +75,22 @@ class ProductionHba(unittest.TestCase):
 
 
 class Wiring(unittest.TestCase):
-    def test_boot_order_starts_pgsql_demo_before_demo_api(self):
+    def test_retired_demo_units_are_out_of_the_boot_order_and_rollout(self):
+        """2026-12-10: pgsql-demo, demo (recorder), demo-api and runner-demo left the boot order and
+        the rollout list with the standing demo stack."""
         text = (REPO / "scripts/stack-boot-ctl.sh").read_text()
-        self.assertIn('[pgsql-demo]="${UNIT_PREFIX}pgsql-demo"', text)
         order = text[text.index("ORDER=("):]
         order = order[:order.index("\n)")]
         names = [l.strip().split(":")[0] for l in order.splitlines()[1:] if l.strip() and not l.strip().startswith("#")]
-        self.assertIn("pgsql-demo", names)
-        self.assertLess(names.index("pgsql-demo"), names.index("demo-api"))
-        self.assertLess(names.index("pgsql"), names.index("pgsql-demo"))
-
-    def test_rollout_list_carries_the_demo_instance_as_a_postgres_external(self):
+        for gone in ("pgsql-demo", "demo", "demo-api", "runner-demo"):
+            self.assertNotIn(gone, names)
+            self.assertNotIn(f'[{gone}]="${{UNIT_PREFIX}}{gone}"', text)
         so = (REPO / "scripts/serialized-rollout.sh").read_text()
-        self.assertIn('"corporatetraveldc-pgsql-demo|ext|docker.io/library/postgres:16-alpine|||30"', so)
-        # stack-refresh.sh derives its unit list from serialized-rollout.sh (rollout_rows) and keys the
-        # canary-only rule on the postgres image, so the row above covers it.
-        sr = (REPO / "scripts/stack-refresh.sh").read_text()
-        self.assertIn("rollout_rows()", sr)
-        self.assertIn('PG_IMAGES=("docker.io/library/postgres:16-alpine")', sr)
+        rows = [l.strip() for l in so.splitlines() if l.strip().startswith('"')]
+        for gone in ("corporatetraveldc-pgsql-demo|", "corporatetraveldc-demo|", "corporatetraveldc-demo-api|",
+                     "corporatetraveldc-runner-demo|"):
+            self.assertFalse(any(r.startswith('"' + gone) for r in rows), gone)
+        self.assertNotIn("Containerfile.demo", "\n".join(rows))
 
     def test_backup_excludes_the_demo_instance_and_says_so(self):
         bk = (REPO / "scripts/backup/ctdi-backup.sh").read_text()
@@ -231,45 +108,6 @@ class Wiring(unittest.TestCase):
         self.assertRegex(sweep[i:i + 400], r'\n\s+4\n')
         self.assertIn("${demo_iso_rc} -eq 0", sweep)
         self.assertIn("DEMO ISOLATION CHECK FAILED", (REPO / "docs/ALERT_REFERENCE.md").read_text())
-
-    def test_refresh_service_runs_the_scrub_with_the_demo_owner_file_only(self):
-        svc = active(USER_UNITS / "corporatetraveldc-demo-source-refresh.service")
-        self.assertIn("EnvironmentFile=/etc/corporatetraveldc/pgsql-demo-secrets.env", svc)
-        self.assertIn("Environment=DEMO_PG_USER=demo_owner", svc)
-        self.assertTrue(any(l.startswith("ExecStart=") and l.endswith("scripts/scrub-demo-source.py --refresh --workers 1") for l in svc))
-        self.assertFalse(any("pgsql-secrets.env" in l and "pgsql-demo-secrets" not in l for l in svc))
-        timer = active(USER_UNITS / "corporatetraveldc-demo-source-refresh.timer")
-        self.assertIn("OnCalendar=*-*-* 03:17:00 UTC", timer)   # 2026-10-19 relay 3 (was 04:45 America/New_York)
-        self.assertFalse(any(l.startswith(("Requires=", "Wants=")) for l in timer))
-
-    def test_env_examples(self):
-        demo = (REPO / "config/demo.env.example").read_text()
-        for key in ("DISPATCH_ROLE=demo", "DEMO_PG_HOST=/var/run/postgresql-demo", "DEMO_PG_DB=corporatetraveldc_demo",
-                    "DEMO_PG_USER=demo", "DISPATCH_DEMO_ISOLATION=1"):
-            self.assertIn("\n" + key, demo, key)
-        self.assertNotIn("DISPATCH_PG_PASSWORD", demo)
-        self.assertNotIn("\nDISPATCH_PG_", demo)
-        # 2026-10-19 relay 2: the demo role's password lives in demo.env; 2026-10-20: the
-        # backend is a postgres constant and the DEMO_SOURCE rollback line is gone
-        self.assertNotIn("\nDEMO_SOURCE=", demo)
-        self.assertNotIn("\nDISPATCH_DB_BACKEND=sqlite", demo)
-        for key in ("DEMO_PG_PASSWORD=CHANGE_ME", "DISPATCH_DB_BACKEND=postgres", "LLAMA_BASE_URL=CHANGE_ME",
-                    "OLLAMA_CHAT_MODEL=CHANGE_ME"):
-            self.assertIn("\n" + key, demo, key)
-        for bad in ("\nULTRAFEEDER_URL", "\nACARSHUB_URL", "\nNTFY_TOKEN", "\nPOSTGRES_PASSWORD"):
-            self.assertNotIn(bad, demo, bad)
-        secrets = (REPO / "config/demo-secrets.env.example").read_text()
-        self.assertNotIn("\nDEMO_PG_PASSWORD=", secrets)   # moved to demo.env (relay 2)
-        self.assertNotIn("DISPATCH_PG_PASSWORD=", secrets)
-        self.assertNotIn("\nDISPATCH_DB_BACKEND", secrets)   # ~~harmless default under demo.env~~ removed 2026-10-20
-        pg = (REPO / "config/pgsql-demo-secrets.env.example").read_text()
-        keys = [l.split("=", 1)[0] for l in pg.splitlines() if l and not l.startswith("#")]
-        self.assertEqual(keys, ["POSTGRES_PASSWORD"])
-        self.assertIn("differ from the production", pg)
-        for f in ("demo.env.example", "demo-secrets.env.example", "pgsql-demo-secrets.env.example"):
-            for l in (REPO / "config" / f).read_text().splitlines():
-                if l and not l.startswith("#") and "=" in l:
-                    self.assertNotIn('"', l.split("=", 1)[1]); self.assertNotIn("'", l.split("=", 1)[1])
 
 
 # -- scripts/demo-isolation-check.sh against a fake podman ----------------------
@@ -371,7 +209,7 @@ class LiveCheckLogic(unittest.TestCase):
         r = run_check(Path(self._tmp()), **dict(CLEAN, FAKE_DEMO_DISPATCH="1"))
         self.assertEqual(r.returncode, 1); self.assertIn("'dispatch' role exists on the demo", r.stdout)
         r = run_check(Path(self._tmp()), **dict(CLEAN, FAKE_RUNNING="corporatetraveldc-pgsql systemd-corporatetraveldc-web"))
-        self.assertEqual(r.returncode, 0, r.stdout); self.assertIn("not running (relay 1", r.stdout)
+        self.assertEqual(r.returncode, 0, r.stdout); self.assertIn("is not running (standing demo retired", r.stdout)
 
     def test_flipped_container_with_production_names_or_files_fails(self):
         """2026-10-19 relay 2: a DISPATCH_ROLE=demo container carrying any

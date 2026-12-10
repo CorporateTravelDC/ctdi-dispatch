@@ -203,6 +203,15 @@ binds. When a task falls in another account's row, hand it over on the board ins
 - No signing: `scripts/sign-manifest.sh`, `git push`, `scripts/push-public.sh`
   are operator-run. Stage changes, run the tests, write the exact command the
   operator should run.
+- Guarded land, every relay (operator 2026-12-10), however short the change: code lands only through
+  `land_guarded` (`scripts/lib/guarded-land.sh`). It builds, tests, drift-checks, signs and commits in a guard
+  worktree; the live checkout is not touched until a signed commit exists, then moves by `git merge --ff-only`
+  with the heavy jobs paused, and they resume whatever happened (interrupted or due jobs start once) after the
+  live manifest is verified. A failure before the fast-forward leaves the live checkout as it was. Never write
+  a relay that runs `git apply` in the live checkout (relay-lint `unguarded_land`). Why: on 2026-12-10 a patch
+  applied live failed at the drift check and left the tree unsigned; `scripts/heavy-job-policy.py` verifies the
+  manifest on every admit, so the heavy-job manager crash-looped 1,806 times (06:09Z) and again in the rerun's
+  unsigned window (12:20Z).
 - No image builds or container restarts unless the task says so; images are
   built only from a signed tree (sign -> build -> restart). (unverified 2026-10-25: the rollout
   refuses a dirty tree but does not check the signature, and on 2026-10-26 the integrity sweep's

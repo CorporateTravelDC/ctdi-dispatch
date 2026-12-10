@@ -148,7 +148,8 @@ fi
 # sessions/roles, the demo instance's roles/tables (scripts/demo-isolation-
 # check.sh). A finding is an ops-health p4 and fails the sweep; the check
 # prints findings only, never a value. Tracked-file checks live in
-# tests/scripts/test_demo_isolation.py.
+# tests/scripts/test_demo_isolation.py. 2026-12-10: kept with the demo stack retired -- it still
+# guards production against a demo role/session, and covers a one-off demo while one runs.
 demo_iso_rc=0
 demo_iso_output="$("${REPO_DIR}/scripts/demo-isolation-check.sh" --quiet 2>&1)" || demo_iso_rc=$?
 if [[ ${demo_iso_rc} -ne 0 ]]; then

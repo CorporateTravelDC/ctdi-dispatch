@@ -39,8 +39,18 @@ ingress:
   # dispatch-runner — public rolling demo (password-gated at the app
   # layer, see runner main.py DEMO_MODE). Open over tunnel same as ops,
   # since the gate happens after this hop, not before it. Added 2026-08-01.
+  # SINKHOLED 2026-12-10 (operator: the standing demo stack is retired, the
+  # demo is off by default): no backend, cloudflared answers 404 itself, same
+  # as mcp below. Its host-only nginx vhost is removed by the deploy relay.
+  # A one-off demo re-points it at http://127.0.0.1:80 only for its duration.
   - hostname: dispatch-runner.example.com
-    service: http://127.0.0.1:80
+    service: http_status:404
+
+  # client-preview — the client demo portal (:8088) hostname. Never had a
+  # tracked ingress; SINKHOLED 2026-12-10 with the demo portals' retirement
+  # so it can never reach a backend again, even if a stale live rule existed.
+  - hostname: client-preview.example.com
+    service: http_status:404
 
   # openwebui — Open WebUI (chat frontend on the llama.cpp API) — CF Access gated
   - hostname: openwebui.example.com

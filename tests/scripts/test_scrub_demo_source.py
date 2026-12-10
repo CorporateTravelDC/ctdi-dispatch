@@ -369,24 +369,17 @@ def test_refresh_waits_before_the_ladd_gate(world, monkeypatch):
     assert order[:2] == ["wait", "gate"]
 
 
-def test_refresh_units_are_paced_and_notify_on_failure():
+def test_scrub_runs_by_hand_only_after_the_2026_12_10_retirement():
+    """2026-12-10 (operator: the standing demo stack is retired, the demo is off by default): the nightly
+    refresh unit pair is retired with it; the scrubber stays live and a one-off demo runs it by hand. No
+    live user unit may start it on a schedule."""
     units = REPO / ".config/systemd/user"
-    svc = [l.strip() for l in (units / "corporatetraveldc-demo-source-refresh.service").read_text().splitlines()
-           if l.strip() and not l.startswith("#")]
-    assert "OnFailure=corporatetraveldc-unit-failure-notify@%n.service" in svc
-    assert "Nice=19" in svc and "Type=oneshot" in svc
-    assert any(l.startswith("ExecStartPre=") and l.endswith("scripts/relay-wait-load.sh") for l in svc)
-    assert any(l.startswith("ExecStart=") and l.endswith("scripts/scrub-demo-source.py --refresh --workers 1") for l in svc)
-    # 2026-12-07: DEMO_SCRUB_MAX_LOAD is the floor of the baseline bar; RELAY_MAX_LOAD is no longer pinned (a pin
-    # would override relay-wait-load.sh's baseline gate).
-    assert "Environment=DEMO_SCRUB_MAX_LOAD=24" in svc and not any(l.startswith("Environment=RELAY_MAX_LOAD") for l in svc)
-    assert any(l.startswith("TimeoutStartSec=") for l in svc)
-    assert not any("--backfill" in l or "--profiles" in l for l in svc)
-    timer = [l.strip() for l in (units / "corporatetraveldc-demo-source-refresh.timer").read_text().splitlines()
-             if l.strip() and not l.startswith("#")]
-    assert "OnCalendar=*-*-* 03:17:00 UTC" in timer and "Persistent=true" in timer
-    assert "WantedBy=timers.target" in timer
-    assert not any(l.startswith(("Requires=", "Wants=")) for l in timer)
+    assert not (units / "corporatetraveldc-demo-source-refresh.service").exists()
+    assert not (units / "corporatetraveldc-demo-source-refresh.timer").exists()
+    assert (units / "retired-20261210" / "corporatetraveldc-demo-source-refresh.timer.retired").is_file()
+    for u in sorted(units.glob("*.service")):
+        assert "scrub-demo-source.py" not in u.read_text(), u.name
+    assert (REPO / "scripts/scrub-demo-source.py").is_file()
 
 
 def test_ladd_legs_bucketed_and_dark_through_the_full_scrub(world, capsys):

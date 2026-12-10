@@ -101,8 +101,7 @@ def test_units_carry_the_budget():
     llama = (ROOT / ".config/systemd/user/corporatetraveldc-llama.service").read_text()
     # 2026-12-07: 200% again (-t 2 -tb 2; at 150% the cgroup was throttled in 63% of periods).
     assert "\nCPUQuota=200%\n" in llama and "\nCPUQuota=150%\n" not in llama and "-t 2 -tb 2" in llama
-    demo = (ROOT / ".config/systemd/user/corporatetraveldc-demo-source-refresh.service").read_text()
-    assert "\nCPUWeight=10\n" in demo
+    # 2026-12-10: the demo-source refresh unit (CPUWeight=10) retired with the standing demo stack.
     runner = (ROOT / ".config/containers/systemd/corporatetraveldc-runner.container").read_text()
     c, svc = runner.split("[Service]", 1)
     assert "StopTimeout=20" in c and "SuccessExitStatus=137 143" in svc

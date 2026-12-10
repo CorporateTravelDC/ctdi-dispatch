@@ -117,18 +117,16 @@ ROLLOUT=(
   "corporatetraveldc-pusher|local|localhost/corporatetraveldc-pusher:latest|$REPO|Containerfile.pusher|60"
   "corporatetraveldc-web|local|localhost/corporatetraveldc-web:latest|$REPO|Containerfile.web|90"
   "corporatetraveldc-runner|local|localhost/corporatetraveldc-runner:latest|$REPO|Containerfile.runner|90"
-  "corporatetraveldc-runner-demo|local|localhost/corporatetraveldc-runner:latest|$REPO|Containerfile.runner|60"
-  "corporatetraveldc-demo-api|local|localhost/corporatetraveldc-demo:latest|$REPO|Containerfile.demo|60"
-  "corporatetraveldc-demo|local|localhost/corporatetraveldc-demo:latest|$REPO|Containerfile.demo|60"
+  # 2026-12-10: runner-demo, demo-api and demo (recorder) retired with the standing demo stack
+  # (operator: demo off by default; specs in .config/containers/systemd/retired-20261210/).
   "amtrak-tracker|local|localhost/corporatetraveldc-amtrak-tracker:latest|$REPO|Containerfile.amtrak-tracker|60"
   "corporatetraveldc-acars-watcher|local|localhost/corporatetraveldc-acars-watcher:latest|$REPO/src/acars_watcher|Containerfile|60"
   # --- build-only images (no unit)
   "image:corporatetraveldc-docgen|build|localhost/corporatetraveldc-docgen:latest|$REPO|Containerfile.docgen|0"
   # --- externals: pull = update check
   "corporatetraveldc-pgsql|ext|docker.io/library/postgres:16-alpine|||60"
-  # 2026-10-16: the public-demo Postgres instance (demo/production split); same
-  # image, same canary-only change path (PG_CANARY_DONE), its own volumes.
-  "corporatetraveldc-pgsql-demo|ext|docker.io/library/postgres:16-alpine|||30"
+  # 2026-12-10: corporatetraveldc-pgsql-demo (the public-demo instance, 2026-10-16) retired with the
+  # standing demo stack; a one-off demo stands it up by hand (scripts/retired-20261210/README.md).
   "nextcloud-db|ext|docker.io/library/postgres:16-alpine|||60"
   "nextcloud-app|ext|docker.io/library/nextcloud:stable-apache|||120"
   "ntfy|ext|docker.io/binwiederhier/ntfy:v2.25.0|||30"

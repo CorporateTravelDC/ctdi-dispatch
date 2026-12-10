@@ -288,7 +288,7 @@ def fill() -> list[str]:
     return changed
 
 
-# -- SCRAM (byte twin of scripts/demo-env.py scram_verifier; tests compare) ------
+# -- SCRAM (was a byte twin of scripts/demo-env.py, retired 2026-12-10; RFC 7677 test) --
 
 def scram_verifier(password: str, salt: bytes | None = None, iterations: int = SCRAM_ITERATIONS) -> str:
     salt = salt if salt is not None else secrets.token_bytes(16)

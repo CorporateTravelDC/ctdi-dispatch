@@ -300,3 +300,16 @@ def test_hot_reloaded_data_needs_a_hold_around_the_rollout():
     # batch without a hot-reloaded file, or no guard apply: no rule
     assert not any("hot-reload" in w for w in lint(APPLY + ROLL, ["src/poller/main.py"]))
     assert not any("hot-reload" in w for w in lint(ROLL, staged))
+
+
+def test_land_goes_through_the_guard_worktree():
+    # 2026-12-10 (operator standing rule): a relay that signs never applies a patch to the live checkout.
+    sign = "scripts/relay-wait-load.sh\nscripts/sign-" + "manifest.sh\n"
+    assert any("guard worktree" in w for w in lint(APPLY + sign))
+    assert any("guard worktree" in w for w in lint("git apply --index /srv/x.patch\n" + sign))
+    assert not any("guard worktree" in w for w in lint(
+        'if ! (\n  cd "$GW"\n  git apply --index "$P"\n  ' + sign.replace("\n", "\n  ") + '); then exit 1; fi'))
+    guarded = 'source "$R/scripts/lib/guarded-land.sh"\nland_guarded demo /srv/x.patch "$SHA" "$MSG" "tests/a.py"\n'
+    assert not any("guard" in w or "land_guarded" in w for w in lint(guarded))
+    assert any("without sourcing" in w for w in lint(guarded.split("\n", 1)[1]))
+    assert not any("guard worktree" in w for w in lint(APPLY))               # no signing in the relay: no land

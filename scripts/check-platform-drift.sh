@@ -304,9 +304,15 @@ declare -A HOOK_SOURCES=(
     [pre-push]="scripts/pre-push"
     [post-commit]="scripts/post-commit-doc-verify.sh"
 )
+# 2026-12-10 (guarded land): resolve the hooks dir through git, not ".git/hooks" -- in a guard
+# worktree .git is a FILE and the hooks live in the common dir, so the literal path failed the
+# pre-sign check there. --git-path works in the main checkout and in every worktree (the same
+# common-dir hooks scripts/install-git-hooks.sh installs into).
+HOOKS_DIR="$(git rev-parse --git-path hooks 2>/dev/null)"
+[[ -n "${HOOKS_DIR}" ]] || HOOKS_DIR=".git/hooks"
 for hook in "${!HOOK_SOURCES[@]}"; do
     src="${HOOK_SOURCES[${hook}]}"
-    installed=".git/hooks/${hook}"
+    installed="${HOOKS_DIR}/${hook}"
     if [[ ! -f "${src}" ]]; then
         warn "hook source ${src} not found -- skipping drift check for ${hook}"
     elif [[ ! -f "${installed}" ]]; then

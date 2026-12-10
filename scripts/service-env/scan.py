@@ -35,7 +35,6 @@ ENTRIES = {
     "ingest": ["ingest"],
     "amtrak-tracker": ["amtrak_tracker"],
     "acars-watcher": ["acars_watcher"],
-    "demo": ["demo"],
     "execstandard-verifier": ["execstandard_verifier"],
 }
 _ENV_RE = re.compile(r"""(?:getenv|environ\.get|environ\[|config\.get|\bcfg|_env|env_get)\(?\s*["']([A-Z][A-Z0-9_]{2,})["']""")

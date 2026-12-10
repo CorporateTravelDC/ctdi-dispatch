@@ -136,3 +136,16 @@ that moved with the baseline would let a rising normal erode exactly that margin
   The push lists the bars in force now (relay, bring-up, resume, soft). The same text goes to
   `/var/lib/corporatetraveldc/load-baseline-review.txt` (`LOAD_BASELINE_REVIEW_OUT`) for the EA mirror.
   `--dry-run` prints and writes nothing.
+
+## Relays pause the heavy jobs (2026-12-07, 2026-12-10)
+
+- Operator 2026-12-07: a relay that changes model or load code stops the model-heavy and heavy-job timers at
+  runtime, stops and records the running jobs, and restarts everything when it ends, whether it succeeds or fails,
+  so the new code takes effect at the next run. A timer that does not catch up missed runs gets its job started
+  once. SWIM, the watch chain, DNS and Tailscale are never paused.
+- Operator 2026-12-10 (guarded land): every relay that lands code uses the same pause, but only for the moment the
+  live checkout fast-forwards to the signed commit; building, testing, the drift check and signing run in a guard
+  worktree first. `scripts/heavy-job-policy.py` verifies the manifest on every admit, so an unsigned live tree
+  refuses every heavy job (2026-12-10: 1,806 manager restarts at 06:09Z, again at 12:20Z). The library is
+  `scripts/lib/guarded-land.sh` (`hj_pause` / `hj_resume`, members from `config/heavy-job-policy.json`); the
+  full rule is `docs/DEV_RELAY.md` "Guarded land".

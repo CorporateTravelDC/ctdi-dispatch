@@ -180,6 +180,9 @@ def demo_quadlet_isolation(lines: list[str]) -> list[tuple[int, str, str]]:
             continue
         if re.search(r"\binstall\b", l):
             q = QUADLET_DIR / m.group(0)
+            if not q.is_file():
+                # 2026-12-10: the standing demo stack is retired; a one-off rebuild installs from here
+                q = QUADLET_DIR / "retired-20261210" / (m.group(0) + ".retired")
             if q.is_file():
                 active = [x for x in q.read_text().splitlines() if x.strip() and not x.lstrip().startswith("#")]
                 bad = [f for f in DEMO_QUADLET_FORBIDDEN if any(f in x for x in active)
@@ -490,6 +493,60 @@ def hot_reload_without_hold(lines: list[str], staged: list[str] | None) -> list[
     return out
 
 
+# 2026-12-10 (operator standing rule, guarded land): a relay applied a 78-file patch to the LIVE checkout and
+# failed at the drift check; scripts/heavy-job-policy.py verifies the manifest on every admit, so the heavy-job
+# manager crash-looped 1,806 times (06:09Z) and again in the rerun's unsigned window (12:20Z). Code lands only
+# through scripts/lib/guarded-land.sh `land_guarded`: build, test, drift-check, sign and commit in a guard
+# worktree, then fast-forward the live checkout to the signed commit with the heavy jobs paused.
+SIGN_STEP = re.compile(r"\bsign-manifest\b")
+GUARD_VAR = r"\$\{?(?:GW|G|GUARD\w*|WT)\b"
+GUARD_CD = re.compile(r"\bcd\s+[\"']?" + GUARD_VAR)
+APPLY_SEG = re.compile(r"^\s*(?:\w+=\S*\s+)*git\b(?P<opts>[^\n]*?)\sapply\b(?P<args>[^\n]*)")
+GUARD_C = re.compile(r"-C\s+[\"']?" + GUARD_VAR)
+LAND_LIB_SOURCE = re.compile(r"(?:^|[;&|]\s*|\s)(?:source|\.)\s+[\"']?\S*guarded-land\.sh")
+LAND_LIB_DEF = re.compile(r"^\s*land_guarded\s*\(\)")
+LAND_CALL = re.compile(r"(?:^|[;&|]\s*|\s)land_guarded\s")
+
+
+def unguarded_land(lines: list[str]) -> list[tuple[int, str, str]]:
+    """A relay that runs sign-manifest must not `git apply` anywhere but a guard worktree: inside a
+    subshell that has `cd`'d into the guard (`cd "$GW"`), or `git -C "$GW" apply`. A `--check`-only apply
+    changes nothing and is allowed. The library itself (it defines land_guarded) is exempt. A relay that
+    calls land_guarded must source scripts/lib/guarded-land.sh."""
+    body = [(n, l) for n, l in enumerate(lines, 1) if not l.lstrip().startswith("#")]
+    if any(LAND_LIB_DEF.search(l) for _n, l in body):
+        return []
+    out = []
+    if any(LAND_CALL.search(_code(l)) for _n, l in body) and not any(LAND_LIB_SOURCE.search(l) for _n, l in body):
+        n = next(n for n, l in body if LAND_CALL.search(_code(l)))
+        out.append((n, "calls land_guarded without sourcing the library",
+                    'source "$R/scripts/lib/guarded-land.sh" before the first land_guarded'))
+    if not any(SIGN_STEP.search(_code(l)) for _n, l in body):
+        return out
+    stack: list[bool] = []                         # one entry per open multi-line subshell: guarded yet?
+    for n, l in body:
+        code = _code(l)
+        stripped = code.strip()
+        if stripped.startswith(")") and stack:
+            stack.pop()
+        if GUARD_CD.search(l) and stack:
+            stack[-1] = True
+        guarded_here = any(stack) or bool(GUARD_CD.search(l))
+        for seg in re.split(r"\|\|?|;|&&", l):
+            m = APPLY_SEG.search(seg)
+            if not m or "--check" in m.group("args"):
+                continue
+            if guarded_here or GUARD_C.search(m.group("opts")):
+                continue
+            out.append((n, "`git apply` outside a guard worktree in a relay that signs (2026-12-10: the live "
+                           "checkout sat unsigned and the heavy-job manager crash-looped 1,806 times)",
+                        'source "$R/scripts/lib/guarded-land.sh" and land with: land_guarded NAME PATCH SHA256 '
+                        '"MSG" "TESTS"'))
+        if re.search(r"(?:^|\s|!)\(\s*$", stripped):
+            stack.append(False)
+    return out
+
+
 def lint(text: str, staged: list[str] | None = None) -> list[tuple[int, str, str]]:
     out = []
     lines = text.splitlines()
@@ -503,6 +560,7 @@ def lint(text: str, staged: list[str] | None = None) -> list[tuple[int, str, str
     out += build_without_provenance(lines)
     out += ok_ping_ungated_check(lines)
     out += hot_reload_without_hold(lines, staged)
+    out += unguarded_land(lines)
     first = next((l for l in lines if l.strip()), "")
     if not re.match(r"\s*bash\s+<<'RELAY'\s*$", first):
         out.append((1, "relay must start with `bash <<'RELAY'` (quoted delimiter: nothing expands at paste)",

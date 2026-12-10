@@ -121,7 +121,7 @@ Two mechanisms run LLM-backed skills on this platform. Neither matches the prior
 | `corporatetraveldc-second-brain-daily` | Daily 23:45 ET ~~+ every 120 min, skipped outside maintenance windows~~ (corrected 2026-10-25: a single `OnCalendar=*-*-* 23:45:00 America/New_York`, `Persistent=true`; nothing schedules it every 120 min. Its container keeps an `ExecCondition` maintenance-window guard, `scripts/maintenance-window-guard.sh`) | Second-brain daily digest → Nextcloud vault |
 | `corporatetraveldc-second-brain-weekly` | Mon 04:30 ET | Second-brain weekly compile ~~(last run 2026-10-12 08:58Z, success)~~ (corrected 2026-10-25: superseded — last run triggered 2026-10-26 08:30Z, exited 09:26:17Z, status 0) |
 | `corporatetraveldc-second-brain-index-scan` | Daily 04:00 ET | Vault file-inventory scan |
-| `corporatetraveldc-second-brain-demo-archiver-daily` | Daily 04:15 ET | Demo-archiver ingest into second brain |
+| ~~`corporatetraveldc-second-brain-demo-archiver-daily`~~ | ~~Daily 04:15 ET~~ | ~~Demo-archiver ingest into second brain~~ (retired 2026-12-10 with the standing demo stack) |
 | `corporatetraveldc-second-brain-rss` | Every 2 h at :10 ET | RSS poller |
 | `corporatetraveldc-brief-fallback-monitor` | Hourly :50 (UTC) | Alerts when a brief fell back on its latest run |
 | `corporatetraveldc-claude-md-drift-daily` | ~~Daily 05:15 ET~~ (corrected 2026-10-25: daily 09:15 UTC, `OnCalendar=*-*-* 09:15:00 UTC` — 05:15 ET only while EDT lasts, 04:15 ET from 2026-11-01) | `scripts/check-claude-md-drift.sh` |

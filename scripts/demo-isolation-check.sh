@@ -31,7 +31,14 @@
 #      loads those paths on import when they exist).
 # Exit 0 clean, 1 any finding (one line per finding on stdout), 3 when
 # podman is unusable. A demo instance that is not running is reported, not
-# failed (relay 1 is additive; nothing demo-facing runs on it yet).
+# failed.
+#
+# 2026-12-10 (operator: the standing demo stack is retired; the demo is off
+# by default): kept LIVE on purpose. Check 2 guards the PRODUCTION instance
+# (no demo role, no demo session) whether or not a demo exists, and checks
+# 1, 1b, 3 and 4 apply again by themselves while a one-off demo is stood up
+# by hand from .config/containers/systemd/retired-20261210/ and the live
+# scrubber (scripts/retired-20261210/README.md).
 #
 # Usage: scripts/demo-isolation-check.sh [--quiet]
 set -uo pipefail
@@ -144,7 +151,7 @@ if grep -qx "${DEMO_PG}" <<<"${running}"; then
     [[ -n "${extra}" ]] && finding "${DEMO_PG}: table(s) outside the demo set:${extra}"
     [[ -n "${supers}" || -n "${extra}" ]] || ok "${DEMO_PG}: demo_owner is the only superuser, no dispatch role, tables within the demo set"
 else
-    info "${DEMO_PG} is not running (relay 1: additive, not yet started)"
+    info "${DEMO_PG} is not running (standing demo retired 2026-12-10; runs only for a one-off demo)"
 fi
 
 # -- 4. demo instance: the `demo` role's grants (after 0002) ------------------

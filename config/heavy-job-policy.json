@@ -128,13 +128,6 @@
       "held_timer": false,
       "maintenance_mode": "fixed"
     },
-    "corporatetraveldc-second-brain-demo-archiver-daily.service": {
-      "kind": "container",
-      "timeout_s": 120,
-      "maintenance": false,
-      "held_timer": false,
-      "maintenance_mode": "none"
-    },
     "corporatetraveldc-second-brain-index-scan.service": {
       "kind": "container",
       "timeout_s": 300,

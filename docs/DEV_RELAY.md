@@ -108,6 +108,46 @@ at the same base produces two review worktrees, not a combined result: reconcile
 both diffs into the integration tree before testing and signing. The earlier
 flight v1/v2 patches are superseded by v3 and must not be stacked on it.
 
+## Guarded land (operator 2026-12-10)
+
+Standing rule for every relay that lands code, however short the change. The relay
+sources `scripts/lib/guarded-land.sh` and lands each pinned patch with
+
+```bash
+land_guarded NAME PATCH SHA256 "COMMIT MESSAGE" "TEST FILES" [PRE_DRIFT_FN]
+```
+
+1. The patch hash is checked and the live checkout must be clean; otherwise nothing is done.
+2. A guard worktree (a detached checkout of HEAD under `GUARD_BASE`) gets the patch, the
+   named tests (`nice -n 19`; an empty list skips pytest rather than running the suite),
+   the optional pre-drift step, `scripts/skills-sync.sh apply`, `scripts/check-platform-drift.sh
+   --pre-sign`, the manifest signature and the commit, each behind `scripts/relay-wait-load.sh`.
+   The live checkout is not touched. Each step checks its own exit status: bash ignores
+   `set -e` inside a subshell used as an `if` condition, so errexit is never relied on.
+3. Only with a signed commit: the heavy jobs are paused (member timers from
+   `config/heavy-job-policy.json` stopped at runtime, running members stopped and recorded),
+   the live checkout moves with `git merge --ff-only`, `scripts/verify-manifest.sh` runs on
+   it, and the heavy jobs resume whatever happened (interrupted jobs, and jobs whose
+   non-persistent timer fell due during the pause, are started once).
+4. A failure before the fast-forward leaves the live checkout exactly as it was and the
+   guard worktree is removed. A refused fast-forward (the live checkout moved meanwhile)
+   also leaves it unchanged.
+5. Then the dependency audit, the private push and `scripts/push-public.sh`. A rerun
+   recognises an already committed or already pushed patch and moves nothing.
+
+Why: on 2026-12-10 a relay applied a 78-file patch to the live checkout and failed at the
+drift check, leaving the tree unsigned. `scripts/heavy-job-policy.py` verifies the manifest
+on every admit, so the heavy-job manager crash-looped 1,806 times, every heavy job was
+refused and the health alerts fired (06:09Z). The rerun succeeded, but its unsigned window
+lasted minutes and did it again (12:20Z); smaller patches had the same exposure for seconds.
+
+`scripts/relay-lint.py` rule `unguarded_land` refuses a relay that runs the manifest
+signature and a `git apply` outside a guard worktree subshell (or calls `land_guarded`
+without sourcing the library). The drift check resolves the git hooks directory with
+`git rev-parse --git-path hooks`, so it passes inside a guard worktree, where `.git` is a
+file. The heavy-job pause is the same pattern as the model/load relay pause in
+`docs/LOAD_BUDGET.md` "Relays pause the heavy jobs".
+
 ## Verification still required on the real tree
 
 Isolated checks of this change cover plan output, collision refusal and the

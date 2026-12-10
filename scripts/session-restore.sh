@@ -276,7 +276,5 @@ echo ""
 echo "--- acars-net ---"
 podman network ls | grep acars || warn "acars-net not found"
 
-echo ""
-echo "--- dispatch-runner tunnel ---"
-echo "https://dispatch-runner.example.com/healthz"
-echo "(confirm accessible from Tailscale browser)"
+# 2026-12-10: the public demo hostname (dispatch-runner tunnel) is sinkholed with the retired demo
+# stack (cloudflared/config.yml answers 404); there is no tunnel check to print.

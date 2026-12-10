@@ -1,5 +1,7 @@
 # Client demo preview pattern
 
+> **Retired 2026-12-10 (operator).** The demo is off by default; the standing demo stack (recorder, demo-api, runner-demo, pgsql-demo, demo portals, the `client-demo@` template and its webdev-expiry units, the nightly scrub refresh, the demo archive and its archiver) is retired. Unit and container files survive only as a rebuild spec in `.config/containers/systemd/retired-20261210/`, `.config/systemd/user/retired-20261210/` and `scripts/retired-20261210/` (README). The scrubber `scripts/scrub-demo-source.py` stays live and is run by hand for a one-off demo. The public demo hostname and the client-preview hostname answer 404 at the tunnel. Rows below that describe these units are history.
+
 Verified against HEAD 2c3f81b and live state on 2026-10-06 18:25Z / 14:25 ET.
 
 Generic, reusable pattern for a password-gated public preview of a
