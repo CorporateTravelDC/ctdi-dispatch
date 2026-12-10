@@ -372,6 +372,19 @@ assertive phases `off`/`on`/`in`:
 
 Push labels: `pre_departure → off` seen from ADS-B is labelled
 "first seen airborne (takeoff not observed)", p4 (~~`:1094`~~ ~~`:1098`~~ (corrected 2026-10-25: `poller/main.py:1106`)).
+
+**Which flight pushes are p4/p5 (operator 2026-12-09).** Only the actual milestones and active events page:
+OUT p4, OFF p5, ON p5, IN p4 (whichever source advances the phase), the TFMS inbound check
+(`tfms_track_approach`, once per leg, normally 10-25 min out) p4, and an airborne/unknown TFMS diversion
+(`tfms_diversion`) p4, beside the existing diversion, destination-change, cancellation and first-TBFM-ETA
+milestones. Time and position updates stay p3 (`tfms_ooooi` airline time moves, FDPS/meter-fix approach
+notes, route re-files). Why landings were p3 before: TFMS airline times are tier 40 and usually took the phase
+lock first, so the poller's same-phase write was rejected by the authority gate and its OUT/OFF/ON/IN push never
+fired; the only push was TFMS's "OOOI update" at p3 (4 days to 12-09: one `oooi_off`, no `oooi_on`/`oooi_in`, 30
+`tfms_ooooi` at p3). `tfms_parser._handle_flight_times` now fires the milestone for the phase a message advances,
+with the poller's wording and priorities, once per phase. A TFMS airborne diversion asked p4 but
+`tfms_flight_route` is a p3 status rule (push_policy passes only a requested 5 through); it now goes out as
+`tfms_diversion`. During a SWIM catch-up, `common.swim_catchup` still lowers the approach push one level.
 **Departure overdue (db64018, deployed — poller image built 17:46Z):** at
 scheduled departure + 90 min with the entry still `pre_departure`,
 `_departure_overdue_check` asks ACARS, then FDPS, then TFMS airline times;

@@ -875,6 +875,14 @@ def _handle_tmi_flight_list(fi_message: ET.Element) -> list[dict]:
     return []
 
 
+_TFMS_MILESTONE = {               # mirrors poller/main.py's OOOI event_map wording and priorities
+    "out": ("OUT — gate departure / pushback", 4),
+    "off": ("OFF — wheels up", 5),
+    "on": ("ON — wheels down / landed", 5),
+    "in": ("IN — at gate", 4),
+}
+
+
 def _handle_flight_times(fltd_message: ET.Element) -> None:
     """
     IMPLEMENTED 2026-07-20 3pm -- FlightModify/FlightTimes messages carry
@@ -1023,6 +1031,7 @@ def _handle_flight_times(fltd_message: ET.Element) -> None:
     # blanket suppression would over-suppress real alerts. Correctly gating
     # it needs the notification to know whether its own substance was the
     # phase change. Tracked rather than guessed at.
+    _milestone = None              # (phase, airline time) when THIS message advanced the OOOI phase
     if ooooi:
         # 2026-09-27 FIX -- do NOT assert a FUTURE milestone. TFMS carries the
         # airline OUT/OFF/ON/IN times for all four milestones at once, as
@@ -1075,6 +1084,12 @@ def _handle_flight_times(fltd_message: ET.Element) -> None:
                         "regressive, or outranked by the entry's lock holder. Any "
                         "watchlist hit below still fires; see the KNOWN GAP note above.",
                         callsign, _tfms_phase)
+                elif (entry.get("oooi_phase") or "").lower() != _tfms_phase:
+                    # 2026-12-09 (operator: landings were not P4/P5): TFMS airline times are tier 40 and
+                    # usually take the phase lock first, so the poller's later same-phase write is
+                    # rejected and its OUT/OFF/ON/IN milestone never fired -- only the P3 "OOOI update"
+                    # below went out. The phase this message ADVANCED now fires that milestone itself.
+                    _milestone = (_tfms_phase, _tfms_time)
             except Exception as e:
                 log.debug("tfms: authoritative OOOI update failed for %s (non-fatal): %s", callsign, e)
 
@@ -1119,6 +1134,23 @@ def _handle_flight_times(fltd_message: ET.Element) -> None:
         except Exception as e:
             log.debug("tfms: auto_remove_at delay extension at OFF failed for %s (non-fatal): %s",
                       callsign, e)
+
+    if _milestone:
+        # Same wording and priorities as the poller's OOOI transitions (OUT 4, OFF 5, ON 5, IN 4), one push per
+        # phase: a later source confirming the same phase finds it already set and fires nothing more.
+        current_phase, phase_time = _milestone
+        label, priority = _TFMS_MILESTONE[current_phase]
+        times = ", ".join(f"{k}={v}" for k, v in ooooi.items())
+        summary = f"{callsign} {label} -- TFMS airline time {phase_time}"
+        detail = {
+            "watchlist_trigger": f"oooi_{current_phase}",
+            "identifier": callsign, "phase": current_phase, "source": "tfms_airline",
+            "gufi": gufi, "origin": origin, "destination": destination,
+            "flight_status": flight_status, "airline_times": times,
+            **ooooi,
+        }
+        _fire_tfms_watchlist_hit(entry, summary, detail, priority=priority)
+        return
 
     summary = f"OOOI update: {', '.join(f'{k}={v}' for k, v in ooooi.items())}"
     detail = {
@@ -1455,6 +1487,11 @@ def _handle_flight_route(fltd_message: ET.Element) -> None:
     priority = 3
     if diversion_flagged:
         priority = 3 if diversion_kind == "ground" else 4
+    if priority == 4:
+        # 2026-12-09: the P4 asked for here was lost -- tfms_flight_route is a P3 status rule and push_policy
+        # only passes a requested 5 through -- so an aircraft diverting NOW was paged at P3. It goes out as
+        # its own milestone kind; a ground re-file stays tfms_flight_route at P3.
+        detail = {**detail, "watchlist_trigger": "tfms_diversion"}
     _fire_tfms_watchlist_hit(entry, summary, detail, priority=priority)
 
 

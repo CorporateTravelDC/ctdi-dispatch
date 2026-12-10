@@ -1,0 +1,8 @@
+[Unit]
+Description=Demo snapshots archive (daily 05:20 UTC: after the demo refresh at 03:17 and the direct backup at 03:40)
+[Timer]
+OnCalendar=*-*-* 05:20:00
+Persistent=true
+RandomizedDelaySec=10m
+[Install]
+WantedBy=timers.target

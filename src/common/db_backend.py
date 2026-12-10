@@ -171,6 +171,7 @@ PG_TABLES: frozenset[str] = frozenset({
     "push_policy_state",
     # 2026-11-24: NAS tripwire Phase 1, ERAM host-status transitions (pg_schema/0097)
     "nas_status_transitions",
+    "demo_archive_days",
     # 2026-11-24: created by 0085-0089 without being registered here, so test_pg_migrate's table-set check
     # failed on the operator's scratch schema (it skips without one). The only reader of this set is
     # scripts/snapshot-db-manifest.py (content hashes and row counts, no row content).

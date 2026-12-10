@@ -116,6 +116,16 @@ def prune(retention_days: int) -> int:
         return cur.rowcount
 
 
+def archived_days(c) -> set[str]:
+    """UTC days held verified in the off-box demo archive (pg_schema/0099). Empty when the table is absent
+    (SQLite tests, or before the migration), so readiness falls back to the local rows."""
+    try:
+        return {str(r["day"]) for r in c.execute(
+            "SELECT day FROM demo_archive_days WHERE verified_at IS NOT NULL").fetchall()}
+    except Exception:  # noqa: BLE001
+        return set()
+
+
 def seed_status(seed_target: int, retention_days: int) -> dict:
     """Same shape as the old recorder.seed_status()/web/main.py's inlined
     duplicate of it -- this is now the SINGLE implementation both callers
@@ -127,9 +137,12 @@ def seed_status(seed_target: int, retention_days: int) -> dict:
     file's on-disk size -- there is no single "the demo.db file" anymore,
     so this is the closest direct equivalent, not a guess at parity."""
     with get_conn() as c:
-        days = c.execute(
-            "SELECT COUNT(DISTINCT captured_at::date) FROM demo_snapshots"
-        ).fetchone()["count"]
+        # 2026-12-08: days archived to Proton (demo_archive_days, verified) count as available history; the box
+        # keeps only 48 h of demo_snapshots, and the rest is reassembled from the archive when a window is needed.
+        local_days = {str(r["d"]) for r in c.execute(
+            "SELECT DISTINCT captured_at::date AS d FROM demo_snapshots").fetchall()}
+        archived = archived_days(c)
+        days = len(local_days | archived)
         total = c.execute("SELECT COUNT(*) FROM demo_snapshots").fetchone()["count"]
         oldest = c.execute("SELECT MIN(captured_at) FROM demo_snapshots").fetchone()["min"]
         newest = c.execute("SELECT MAX(captured_at) FROM demo_snapshots").fetchone()["max"]
@@ -140,18 +153,14 @@ def seed_status(seed_target: int, retention_days: int) -> dict:
         tiers: dict[str, dict] = {}
         for label, target_days in RETENTION_TIERS.items():
             cutoff = (datetime.now(timezone.utc) - timedelta(days=target_days)).isoformat()
-            avail = c.execute(
-                "SELECT COUNT(DISTINCT captured_at::date) FROM demo_snapshots "
-                "WHERE captured_at >= ?",
-                (cutoff,),
-            ).fetchone()["count"]
+            avail = len({d for d in local_days if d >= cutoff[:10]} | {d for d in archived if d >= cutoff[:10]})
             tiers[label] = {
                 "days_required":  target_days,
                 "days_available": avail,
                 "ready":          avail >= target_days,
             }
 
-    oldest = (oldest or "")[:10]
+    oldest = min([d for d in ((oldest or "")[:10], min(archived, default="")) if d], default="")
     newest = (newest or "")[:10]
     return {
         "seed_days":        days,

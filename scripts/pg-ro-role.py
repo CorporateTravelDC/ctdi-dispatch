@@ -111,6 +111,16 @@ END $$;
 REVOKE ALL ON ALL TABLES IN SCHEMA public FROM {ROLE};
 REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM {ROLE};
 REVOKE ALL ON SCHEMA public FROM {ROLE};
+-- 2026-12-08: pg_stat_statements grants SELECT on its views to PUBLIC, which a per-role deny cannot take back;
+-- revoked from PUBLIC here so a reinstalled or upgraded extension cannot reopen them.
+DO $$ BEGIN
+  IF to_regclass('public.pg_stat_statements') IS NOT NULL THEN
+    EXECUTE 'REVOKE SELECT ON public.pg_stat_statements FROM PUBLIC';
+  END IF;
+  IF to_regclass('public.pg_stat_statements_info') IS NOT NULL THEN
+    EXECUTE 'REVOKE SELECT ON public.pg_stat_statements_info FROM PUBLIC';
+  END IF;
+END $$;
 DO $$ BEGIN EXECUTE format('GRANT CONNECT ON DATABASE %I TO {ROLE}', current_database()); END $$;
 GRANT USAGE ON SCHEMA public TO {ROLE};
 {grants}

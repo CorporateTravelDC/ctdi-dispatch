@@ -169,6 +169,8 @@ KINDS: dict[tuple[str, str], Rule] = {
     ("aviation", "tfms_reroute"): _SG(),
     ("aviation", "tfms_amendment"): _SG(),
     ("aviation", "tfms_flight_route"): _SG(),
+    # 2026-12-09: an airborne/unknown TFMS diversion (tfms_parser) is a p4 milestone, once per new destination.
+    ("aviation", "tfms_diversion"): _M(identity=("diversion_kind", "destination", "star_name", "arrival_fix")),
     # 2026-11-27 (SWIM parser spec): flightPlanInformation fires only when the filed SID/STAR/transitions or
     # arrival fix change for the leg; the ETA goes to flight_ooooi_times, not to a push.
     ("aviation", "tfms_flight_plan_info"): _S(identity=("gufi", "sid_name", "dp_transition_fix", "star_name",
@@ -187,7 +189,9 @@ KINDS: dict[tuple[str, str], Rule] = {
     ("aviation", "fdps_cl"): _SG(),
     ("aviation", "gate_assignment"): _SG(sub=("slot",)),
     # ── aviation: approach / track notes ─────────────────────────────────────
-    ("aviation", "tfms_track_approach"): _S(),
+    # 2026-12-09 (operator): the TFMS inbound check (fires once per leg, normally 10-25 min out) is p4 on
+    # its own; the FDPS/meter-fix approach notes stay p3.
+    ("aviation", "tfms_track_approach"): _S(first=4),
     ("aviation", "fdps_th_approach"): _S(),
     ("aviation", "fdps_th_meterfix_approach"): _S(identity=("meter_fix",)),
     ("aviation", "watchlist_proximity"): _S(),
