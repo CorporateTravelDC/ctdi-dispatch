@@ -149,6 +149,25 @@ def control(*args: str) -> int:
                           timeout=60).returncode
 
 
+def auth_zone_serial() -> int | None:
+    """The serial of the "." auth zone Unbound actually holds (unbound-control list_auth_zones), or None.
+
+    2026-12-11 root cause (31 of 35 loads "rejected" since 12-01): the check asked Unbound for ". SOA", and Unbound
+    answered from its message cache (TTL counting down from 86400) with the OLD serial, so a good new zone looked
+    rejected and the previous file was put back. Only when the cached SOA happened to expire did a load pass."""
+    try:
+        out = subprocess.run(["unbound-control", "-c", UNBOUND_CONF, "list_auth_zones"], capture_output=True,
+                             text=True, timeout=30).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    for line in out.splitlines():
+        parts = line.split()
+        if parts and parts[0] == ".":
+            m = re.search(r"\bserial\s+(\d+)", line)
+            return int(m.group(1)) if m else None
+    return None
+
+
 def wait_for_serial(want: int, seconds: int = 30) -> bool:
     end = time.time() + seconds
     while time.time() < end:
@@ -175,13 +194,19 @@ def install(text: str, serial: int, source: str, reload: bool) -> int:
         return 0
     if control("auth_zone_reload", ".") != 0:
         print("root-zone: !! unbound-control auth_zone_reload failed (is the control socket configured?)")
-    if wait_for_serial(serial):
+    # The cached ". SOA" answer would still carry the old serial for up to a day: drop it before asking.
+    control("flush_type", ".", "SOA")
+    held = auth_zone_serial()
+    if held is not None and held != serial:
+        print(f"root-zone: Unbound holds serial {held}, not {serial}, after the reload (ZONEMD or load refused)")
+    elif wait_for_serial(serial):
         _receipt(result="loaded", source=source, serial=serial, sha256=sha)
         print(f"root-zone: serial {serial} loaded and validated (ad), from {source}")
         return 0
     if prev.exists():
         os.replace(prev, ZONE)
         control("auth_zone_reload", ".")
+        control("flush_type", ".", "SOA")
     _receipt(result="rejected after load (previous restored)", source=source, serial=serial, sha256=sha)
     print(f"root-zone: !! Unbound did not answer with serial {serial} and ad after the reload (ZONEMD or signature "
           f"check?); the previous file is back. Unbound keeps resolving (falls back to the root servers if needed).")
