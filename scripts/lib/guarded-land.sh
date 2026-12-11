@@ -92,6 +92,23 @@ guard_cleanup() {
   GW=""
 }
 
+# 2026-12-11 (operator follow-up): a public-mirror refusal after a GOOD private push used to fail the whole land, so
+# the next relay in a chain never ran (12-10: an email-shaped retired address, then git@github.com, were refused).
+# The private push is the land; the public mirror is a separate publication. A refusal now leaves a loud note and a
+# pending marker, and the next land retries it. A refusal means nothing was published, so nothing leaked.
+PUBLIC_PENDING="${PUBLIC_PENDING:-${HOME}/.local/state/ctdc/public-push-pending}"
+_public_push() {
+  if scripts/push-public.sh; then
+    rm -f "$PUBLIC_PENDING"
+  else
+    mkdir -p "$(dirname "$PUBLIC_PENDING")"
+    echo "$1 $(date -u +%FT%H:%MZ)" > "$PUBLIC_PENDING"
+    echo "!! the PUBLIC mirror push was refused (see above). $1 is committed, signed and pushed privately; the public"
+    echo "!! mirror is behind until a later land or \`scripts/push-public.sh\` succeeds. Marker: $PUBLIC_PENDING"
+  fi
+  return 0
+}
+
 land_guarded() {   # land_guarded NAME PATCH SHA "MSG" "TESTS" [PRE_DRIFT_FN]
   local name="$1" patch="$2" sha="$3" msg="$4" tests="$5" pre="${6:-}"
   local idx rc new e u kind subj live="$PWD"
@@ -158,14 +175,34 @@ land_guarded() {   # land_guarded NAME PATCH SHA "MSG" "TESTS" [PRE_DRIFT_FN]
     guard_cleanup
     (( rc == 0 )) || return 1
     git log -1 --format='   %h %s' | cut -c1-110
+    # 2026-12-11 (operator follow-up): root never runs the checkout; it runs copies in /usr/local/libexec/ctdc. A land
+    # that changes one of them used to leave root on the old copy until someone ran the installer by hand (12-10: the
+    # pamphlet installer). Ask the installer's own --check, and reinstall only when something is stale.
+    if sudo -n true </dev/null 2>/dev/null; then
+      local stale; stale="$(sudo -n bash scripts/install-root-copies.sh --check </dev/null 2>&1 | grep -E 'STALE|DIFFERS|missing' || true)"
+      if [[ -n "$stale" ]]; then
+        echo "   root's installed copies are behind this land:"; echo "$stale" | sed 's/^/     /' | head -12
+        if sudo -n bash scripts/install-root-copies.sh </dev/null >/dev/null 2>&1 && sudo -n systemctl daemon-reload </dev/null; then
+          echo "   root copies reinstalled from the signed tree; systemd reloaded"
+        else
+          echo "!! root copy install failed: run \`sudo bash scripts/install-root-copies.sh && sudo systemctl daemon-reload\` by hand"
+        fi
+      else
+        echo "   root's installed copies are current"
+      fi
+    else
+      echo "   (sudo not warm: root copies not checked; run \`sudo bash scripts/install-root-copies.sh --check\`)"
+    fi
   fi
   if [[ -n "$(git log origin/main..main --format=%h)" ]]; then
     scripts/relay-wait-load.sh || return 1
     python3 scripts/dependency-audit.py --repo . </dev/null || { echo "!! dependency audit failed; $name is committed and signed, NOT pushed"; return 1; }
     git push origin main || return 1
-    scripts/push-public.sh || return 1
+    _public_push "$name"
   else
     echo "   already pushed"
+    # a public push refused by an earlier land is retried here, once per land, until it goes through
+    [[ -e "$PUBLIC_PENDING" ]] && { echo "   retrying the public mirror push left pending by: $(cat "$PUBLIC_PENDING")"; _public_push "$name"; }
   fi
   return 0
 }

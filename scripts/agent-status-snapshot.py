@@ -166,15 +166,25 @@ def containers() -> list[dict]:
     return sorted(out, key=lambda c: c["name"] or "")
 
 
+# 2026-12-11: containers write their whole log to stderr, and journald files container stderr at priority 3, so
+# "-p 3" counted every INFO line of the SWIM ingest (STDDS ~18k/h, TBFM ~16k/h "errors" that were 100% INFO) and
+# Postgres's slow-query statement text. A container line now counts only when its own text says it is an error.
+_CONTAINER_ERROR = re.compile(r"\b(ERROR|CRITICAL|FATAL|PANIC)\b|Traceback \(most recent call last\)")
+
+
 def journal_error_counts() -> dict:
     raw = _run(["journalctl", "--user", "--since", "-60min", "-p", "3", "-o", "json",
-                "--output-fields=_SYSTEMD_USER_UNIT,PRIORITY"], timeout=60)
+                "--output-fields=_SYSTEMD_USER_UNIT,PRIORITY,CONTAINER_NAME,MESSAGE"], timeout=60)
     counts: Counter = Counter()
     for line in raw.splitlines():
         try:
-            counts[json.loads(line).get("_SYSTEMD_USER_UNIT") or "(no unit)"] += 1
+            rec = json.loads(line)
         except ValueError:
             continue
+        msg = rec.get("MESSAGE")
+        if rec.get("CONTAINER_NAME") and not (isinstance(msg, str) and _CONTAINER_ERROR.search(msg[:400])):
+            continue
+        counts[rec.get("_SYSTEMD_USER_UNIT") or "(no unit)"] += 1
     return dict(counts.most_common())
 
 
