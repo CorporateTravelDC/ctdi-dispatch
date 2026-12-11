@@ -161,7 +161,15 @@ KNOWN_GOOD_CNAME_TARGETS = {
 # markers -- being blocked does not stop them marking a reconnect.
 KNOWN_BLOCKED = {
     "fpfcpn2u.uber.com", "ak04a6qc.uber.com", "driver.android.mobile-config.uber.com",
-    "pusher.uber.com", "vehicles.uber.com", "cn-geo1.uber.com",
+    "pusher.uber.com", "cn-geo1.uber.com",
+}
+
+# 2026-12-11 (operator): vehicles.uber.com comes off the denylist and goes on the Pi-hole allowlist, exactly that name
+# and nothing else, as a before/after trial. It was blocked from 2026-09-04 (found in a novel-name burst); the
+# baseline for the blocked period is filed in Jarvis (task uber-vehicles-allow-trial). It is no longer a tracked
+# anomaly endpoint, so the denylist-gap check does not demand it back; its lookups are still classified and logged.
+OPERATOR_ALLOWED = {
+    "vehicles.uber.com": {"blocked": "2026-09-04", "allowed": "2026-12-11", "why": "operator before/after trial"},
 }
 
 # Already investigated, confirmed benign despite not matching the
@@ -181,7 +189,6 @@ TRACKED_ANOMALY_ENDPOINTS = {
     # gravity.db date_added. Blocked hits are counted and logged, never alerted.
     "driver.android.mobile-config.uber.com": {"discovered": "2026-08-15", "kind": "manual-denylist"},
     "pusher.uber.com": {"discovered": "2026-08-19", "kind": "manual-denylist"},
-    "vehicles.uber.com": {"discovered": "2026-09-04", "kind": "novel-in-burst"},
     "cn-geo1.uber.com": {"discovered": "2026-09-10", "kind": "cname-drift"},
     "lens.usercontent.google.com": {"discovered": "2026-08-29", "kind": "novel-in-burst"},
     # rr1---sn-p5qs7nzr.gvt1.com removed 2026-09-28: it is a rotating Google
@@ -301,6 +308,8 @@ def classify_uber_domain(domain):
     """Returns one of: known-good, known-blocked, known-safe-direct, ANOMALOUS."""
     if domain in KNOWN_BLOCKED:
         return "known-blocked"
+    if domain in OPERATOR_ALLOWED:
+        return "operator-allowed"
     if domain in KNOWN_SAFE_DIRECT:
         return "known-safe-direct"
     chain, ip = cname_chain(domain)
