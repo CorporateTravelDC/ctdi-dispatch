@@ -39,7 +39,7 @@
 #                                 Borg mirror, or inside it)
 #   BACKUP_DIRECT_GPG_RECIPIENT   40-hex fingerprint of the operator key to encrypt to (required)
 #   BACKUP_DIRECT_GPG_PUBKEY      [/etc/corporatetraveldc/backup/direct-recipient.asc] that public key
-#   BACKUP_DIRECT_STAGE           [/srv/ctdc-backup-usb/stage-direct]   BACKUP_DIRECT_STAGE_LADD-REMOVED [/srv/ctdc-backup-usb]
+#   BACKUP_DIRECT_STAGE           [/srv/ctdc-backup-usb/stage-direct]   BACKUP_DIRECT_STAGE_MOUNT [/srv/ctdc-backup-usb]
 #   BACKUP_DIRECT_NVME_STAGE      [~/.local/state/ctdc-backup/stage-direct]
 #   BACKUP_MIN_FREE_GB [10]  BACKUP_DIRECT_STREAM_MAX_GB [2]  BACKUP_DIRECT_STAGE_FACTOR [0.6]
 #   BACKUP_DIRECT_KEEP_DAILY/WEEKLY/MONTHLY  [7 / 4 / 3]
@@ -67,17 +67,17 @@ BORG_TARGET="$(setting BACKUP_TARGET '')"
 RECIPIENT="$(setting BACKUP_DIRECT_GPG_RECIPIENT '')"
 PUBKEY="$(setting BACKUP_DIRECT_GPG_PUBKEY /etc/corporatetraveldc/backup/direct-recipient.asc)"
 STAGE_USB="$(setting BACKUP_DIRECT_STAGE /srv/ctdc-backup-usb/stage-direct)"
-STAGE_USB_LADD-REMOVED="$(setting BACKUP_DIRECT_STAGE_LADD-REMOVED /srv/ctdc-backup-usb)"
+STAGE_USB_MOUNT="$(setting BACKUP_DIRECT_STAGE_MOUNT /srv/ctdc-backup-usb)"
 STAGE_NVME="$(setting BACKUP_DIRECT_NVME_STAGE "${STATE}/stage-direct")"
 # 2026-11-21 (operator): the USB stick is temporary only -- an OFFLINE outbox and an optional SECOND CHANNEL,
 # never the normal stage and never storage. Staging is NVMe first; the stick stages only when
 # BACKUP_DIRECT_USB_OVERFLOW=1 and the NVMe cannot hold the run.
 USB_OVERFLOW="$(setting BACKUP_DIRECT_USB_OVERFLOW 0)"
-OUTBOX="$(setting BACKUP_DIRECT_OUTBOX "${STAGE_USB_LADD-REMOVED}/outbox-direct")"
+OUTBOX="$(setting BACKUP_DIRECT_OUTBOX "${STAGE_USB_MOUNT}/outbox-direct")"
 OUTBOX_KEEP="$(setting BACKUP_DIRECT_OUTBOX_KEEP 2)"
-CARRY="$(setting BACKUP_DIRECT_CARRY "${STAGE_USB_LADD-REMOVED}/carry-direct")"
+CARRY="$(setting BACKUP_DIRECT_CARRY "${STAGE_USB_MOUNT}/carry-direct")"
 CARRY_KEEP_DAYS="$(setting BACKUP_DIRECT_CARRY_KEEP_DAYS 14)"
-CARRY_FLAG="${STAGE_USB_LADD-REMOVED}/CARRY-NEXT-RUN"
+CARRY_FLAG="${STAGE_USB_MOUNT}/CARRY-NEXT-RUN"
 MIN_FREE=$(( $(setting BACKUP_MIN_FREE_GB 10) * 1073741824 ))
 STREAM_MAX=$(( $(setting BACKUP_DIRECT_STREAM_MAX_GB 2) * 1073741824 ))
 FACTOR="$(setting BACKUP_DIRECT_STAGE_FACTOR 0.6)"
@@ -166,8 +166,8 @@ write_probe() {    # 1 MiB written, synced, read back and compared
 fits() { python3 "$STAGE_GUARD" preflight "$1" "$2" "$MIN_FREE" >/dev/null 2>&1; }
 need=$(( EST_DISPATCH + EST_NC ))
 usb_ok() {          # the stick is really there: mounted, device running, rw, and a write probe passes
-  mountpoint -q "$STAGE_USB_LADD-REMOVED" 2>/dev/null && dev_state_ok "$STAGE_USB_LADD-REMOVED" && mounted_rw "$STAGE_USB_LADD-REMOVED" \
-    && write_probe "$STAGE_USB_LADD-REMOVED"
+  mountpoint -q "$STAGE_USB_MOUNT" 2>/dev/null && dev_state_ok "$STAGE_USB_MOUNT" && mounted_rw "$STAGE_USB_MOUNT" \
+    && write_probe "$STAGE_USB_MOUNT"
 }
 USB_OK=0; usb_ok && USB_OK=1
 STAGE_MODE=stream; STAGE_DIR=""

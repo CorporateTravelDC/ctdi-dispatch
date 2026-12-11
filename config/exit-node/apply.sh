@@ -195,6 +195,7 @@ load_doh_list() {
             die "no cached DoH IP list in $NFT_FILE; re-run when $PRIMARY_IF is the uplink"
         fi
         echo "   reusing cached DoH IP set from $NFT_FILE: ${#DOH4[@]} IPv4, ${#DOH6[@]} IPv6"
+        merge_known6
         return 0
     fi
     tmp=$(mktemp)
@@ -209,6 +210,21 @@ load_doh_list() {
     rm -f "$tmp"
     echo "   HaGeZi DoH/DoT resolver IPs: ${#DOH4[@]} IPv4, ${#DOH6[@]} IPv6 (skipped $skipped non-address lines) from $IPLIST_URL"
     [[ ${#DOH4[@]} -gt 0 ]] || die "downloaded list has no IPv4 entries -- refusing to install an empty set"
+    merge_known6
+}
+# 2026-12-11: HaGeZi's list has no IPv6 entries at all, so doh_ip6 was empty and DoH over IPv6 from peers passed.
+# The curated list beside the dns-lock (each address from the provider's own page) is merged in, deduplicated.
+KNOWN6_FILE="${CTDC_DOH_IP6_KNOWN:-$HERE/../dns-lock/doh_ip6_known.txt}"
+merge_known6() {
+    local line before=${#DOH6[@]}
+    if [[ ! -r $KNOWN6_FILE ]]; then echo "   no curated IPv6 resolver list at $KNOWN6_FILE (IPv6 DoH is covered only by HaGeZi's list)"; return 0; fi
+    while IFS= read -r line; do
+        line=${line%%#*}; line=${line//[$'\r\t ']/}
+        [[ -z $line ]] && continue
+        [[ $line == *:* && $line =~ ^[0-9A-Fa-f:]+(/[0-9]{1,3})?$ ]] && DOH6+=("$line")
+    done < "$KNOWN6_FILE"
+    mapfile -t DOH6 < <(printf '%s\n' ${DOH6[@]+"${DOH6[@]}"} | grep -v '^$' | sort -u)
+    echo "   curated IPv6 resolver addresses: ${#DOH6[@]} IPv6 in the set ($(( ${#DOH6[@]} - before )) added from $(basename "$KNOWN6_FILE"))"
 }
 
 # --- render -------------------------------------------------------------------

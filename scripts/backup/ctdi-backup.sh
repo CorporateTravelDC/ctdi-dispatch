@@ -34,7 +34,7 @@
 #                            the local-only LADD dumps (cui-local/) and the Borg cache (borg-cache/).
 #                            2026-11-03 (operator): all backup data lives on the USB backup filesystem;
 #                            the NVMe keeps only the small ledgers and the lock.
-#   BACKUP_REQUIRE_LADD-REMOVED     ['']  a mount point that must be MOUNTED before anything is written; unset
+#   BACKUP_REQUIRE_MOUNT     ['']  a mount point that must be MOUNTED before anything is written; unset
 #                            = no check. When the USB drops, its mount point is an empty directory on the
 #                            NVMe and a backup would silently fill the root filesystem (2026-11-03).
 #
@@ -81,7 +81,7 @@ PROTON_REMOTE="$(setting BACKUP_PROTON_REMOTE /my-files/ctdi-backup)"
 PROTON_SESSION="$(setting BACKUP_PROTON_SESSION "${STATE}/proton-session.cred")"
 PROTON_MAX_HOURS="$(setting BACKUP_PROTON_MAX_HOURS 6)"
 WORK="$(setting BACKUP_WORK_DIR "$STATE")"
-REQUIRE_LADD-REMOVED="$(setting BACKUP_REQUIRE_LADD-REMOVED '')"
+REQUIRE_MOUNT="$(setting BACKUP_REQUIRE_MOUNT '')"
 # 2026-10-12 (operator): off-box sync caps from the measured uplink ramp -- soft 2.5 MB/s (rclone's own
 # limit), hard 3 MB/s (rate_guard.py lowers rclone live, then stops it, if total upload stays above it).
 BW_SOFT="$(setting BACKUP_BWLIMIT_SOFT_MB 2.5)"; BW_HARD="$(setting BACKUP_BWLIMIT_HARD_MB 3)"; BW_IFACE="$(setting BACKUP_IFACE wld0)"
@@ -128,8 +128,8 @@ if [[ -n "$BACKUP_TARGET" ]]; then
     die "$RCLONE_CONFIG is encrypted but $RCLONE_PASS_FILE is missing or unreadable"
   fi
 fi
-if [[ -n "$REQUIRE_LADD-REMOVED" ]] && ! mountpoint -q "$REQUIRE_LADD-REMOVED"; then
-  die "backup storage $REQUIRE_LADD-REMOVED is not mounted; refusing to write to the disk underneath it"
+if [[ -n "$REQUIRE_MOUNT" ]] && ! mountpoint -q "$REQUIRE_MOUNT"; then
+  die "backup storage $REQUIRE_MOUNT is not mounted; refusing to write to the disk underneath it"
 fi
 export BORG_PASSCOMMAND="cat ${PASSFILE}" BORG_REPO="$BACKUP_REPO" BORG_RELOCATED_REPO_ACCESS_IS_OK=no
 mkdir -p -m 0700 "$STATE" "$WORK" "$WORK/cui-local" "$WORK/borg-cache"

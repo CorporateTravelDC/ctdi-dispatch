@@ -1,0 +1,14 @@
+[Unit]
+Description=CorporateTravelDC DNS lock: weekly refresh of the encrypted-DNS resolver lists, modes kept (config/dns-lock, 2026-12-11)
+Documentation=file:///opt/corporatetraveldc/private/ctdi-dispatch-internal/config/dns-lock/README.md
+After=network-online.target corporatetraveldc-dnslock.service
+Wants=network-online.target
+ConditionPathExists=/etc/nftables.d/ctdc-dnslock.nft
+ConditionPathExists=/usr/local/libexec/ctdc-dnslock/apply.sh
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash /usr/local/libexec/ctdc-dnslock/apply.sh --refresh
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=300

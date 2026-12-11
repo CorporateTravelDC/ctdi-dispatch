@@ -60,7 +60,9 @@ def stubs(tmp_path):
         "wants": etc / "wants",
         "render": tmp_path / "rendered.nft",
         "route": tmp_path / "route",
+        "known6": tmp_path / "doh_ip6_known.txt",
     }
+    paths["known6"].write_text("# synthetic curated list\n2001:db8::53   # stand-in resolver\n\n2606:4700:4700::1111 # dup of the download\n")
     paths["route"].write_text(ROUTE_HDR + "wld0\t00000000\t0100A8C0\t0003\t0\t0\t100\t00000000\n"
                               "enu1\t00000000\t0100A8C0\t0003\t0\t0\t600\t00000000\n")
 
@@ -76,6 +78,8 @@ def stubs(tmp_path):
             "CTDC_EXITNODE_PROC_ROUTE": str(paths["route"]),
             # 2026-10-24: hermetic -- never read the box's real dispatch.env for CTDC_AGGRESSIVE_PRIVACY
             "CTDC_ENV_FILE": str(paths["route"].parent / "dispatch.env"),
+            # 2026-12-11: the curated IPv6 resolver list, hermetic (documentation range, docs/SYNTHETIC_FIXTURES.md)
+            "CTDC_DOH_IP6_KNOWN": str(paths["known6"]),
         })
         env.pop("CTDC_AGGRESSIVE_PRIVACY", None)
         if allow_nonroot:
@@ -153,7 +157,9 @@ def test_with_aggressive_adds_the_drops_downloads_the_list_and_prints_the_count(
     assert 'log prefix "ctdc-doh-ip " level info' in rendered and "limit rate 10/minute burst 20 packets" in rendered
     assert "flags interval" in rendered and "auto-merge" in rendered
     assert re.search(r"set doh_ip4 \{.*?elements = \{\s*1\.1\.1\.1,\s*192\.0\.2\.0/24,\s*9\.9\.9\.9\s*\}", rendered, re.S)
-    assert re.search(r"set doh_ip6 \{.*?elements = \{\s*2606:4700:4700::1111\s*\}", rendered, re.S)
+    # 2026-12-11: the curated IPv6 list is merged in, deduplicated (HaGeZi's real list has no IPv6 at all)
+    assert re.search(r"set doh_ip6 \{.*?elements = \{\s*2001:db8::53,\s*2606:4700:4700::1111\s*\}", rendered, re.S)
+    assert "curated IPv6 resolver addresses: 2 IPv6 in the set (1 added from doh_ip6_known.txt)" in out
     assert "not-an-address" not in rendered
     assert "ctdc-nodns" not in rendered                                   # no-DNS detection is NOT faked
     assert "... (3 entries elided)" in out
@@ -185,6 +191,7 @@ def test_metered_uplink_blocks_the_download_and_reuses_the_cached_set(stubs):
     assert r.returncode == 0, out
     assert "reusing cached DoH IP set" in out and "2 IPv4, 0 IPv6" in out
     assert re.search(r"elements = \{\s*198\.51\.100\.4,\s*203\.0\.113\.0/24\s*\}", paths["render"].read_text())
+    assert re.search(r"set doh_ip6 \{.*?elements = \{\s*2001:db8::53,\s*2606:4700:4700::1111\s*\}", paths["render"].read_text(), re.S)
     assert not any(c.startswith("curl") for c in calls(log))
 
 
@@ -232,7 +239,7 @@ def test_revert_plan_removes_only_our_table_unit_and_file(stubs):
         f"rm -f {paths['nft_file']}",
     ]
     assert "firewalld" not in " ".join(planned) and "ts-" not in " ".join(planned) and "flush" not in " ".join(planned)
-    assert "live table inet ctdc_exitnode: 3 chains, 8 rules, doh_ip4 3 entries, doh_ip6 1 entries" in out
+    assert "live table inet ctdc_exitnode: 3 chains, 8 rules, doh_ip4 3 entries, doh_ip6 2 entries" in out   # + curated (2026-12-11)
     assert calls(log) == ["nft list table inet ctdc_exitnode"] * 2        # presence check + verify, both reads
     assert paths["nft_file"].exists() and paths["unit_file"].exists()     # dry-run removed nothing
     assert "RESULT: FAIL (dry-run" in out                                  # still installed = expected in a plan
@@ -242,7 +249,7 @@ def test_knob_validation_refuses_a_bad_interface_and_primary_leak(stubs):
     run, log, paths = stubs
     r = run(env_extra={"CTDC_METERED_IF": "enu1; nft flush ruleset"})
     assert r.returncode == 1 and "bad interface name" in r.stderr and calls(log) == []
-    r = run(env_extra={"CTDC_METERED_IF": "wld0"})
+    r = run(env_extra={"CTDC_METERED_IF": "end0"})        # = the primary default since 2026-11-27 (was wld0)
     assert r.returncode == 1 and "must differ" in r.stderr and calls(log) == []
     r = run(env_extra={"CTDC_TAILNET_PEERS4": "100.64.0.1"})       # a single host, not a range (2026-10-24: RFC 5737/allow-listed fixtures so the public scrub passes)
     assert r.returncode == 1 and "IPv4 CIDR expected" in r.stderr
@@ -272,6 +279,12 @@ def test_rendered_ruleset_passes_nft_check_in_an_unprivileged_netns(stubs, tmp_p
         shutil.copy(paths["render"], target)
         chk = subprocess.run(["unshare", "-rn", "nft", "-c", "-f", str(target)], capture_output=True, text=True, timeout=60)
         assert chk.returncode == 0, f"{flags}: nft -c rejected the rendered ruleset:\n{chk.stderr}\n{target.read_text()}"
+    # 2026-12-11: and with the real curated IPv6 resolver list merged in (64 addresses, neighbours auto-merged)
+    r = run("--dry-run", "--with-aggressive", env_extra={"CTDC_DOH_IP6_KNOWN": str(FOLDER.parent / "dns-lock/doh_ip6_known.txt")})
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "2620:fe::fe" in paths["render"].read_text()
+    chk = subprocess.run(["unshare", "-rn", "nft", "-c", "-f", str(paths["render"])], capture_output=True, text=True, timeout=60)
+    assert chk.returncode == 0, chk.stderr
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root check cannot be exercised as root")
@@ -311,3 +324,15 @@ def test_public_default_is_opt_in(stubs):
     run, log, paths = stubs
     out = run().stdout                       # no env file at all = public default
     assert "not included (deployment setting CTDC_AGGRESSIVE_PRIVACY=0)" in out
+
+
+def test_curated_ipv6_list_is_optional_and_the_default_path_is_the_dns_lock_list(stubs, tmp_path):
+    # 2026-12-11: a missing list is reported, never fatal; the default path is the tracked dns-lock list.
+    run, log, paths = stubs
+    r = run("--dry-run", "--with-aggressive", env_extra={"CTDC_DOH_IP6_KNOWN": str(tmp_path / "absent.txt")})
+    out = r.stdout + r.stderr
+    assert r.returncode == 0, out
+    assert "no curated IPv6 resolver list at" in out
+    assert re.search(r"set doh_ip6 \{.*?elements = \{\s*2606:4700:4700::1111\s*\}", paths["render"].read_text(), re.S)
+    assert 'KNOWN6_FILE="${CTDC_DOH_IP6_KNOWN:-$HERE/../dns-lock/doh_ip6_known.txt}"' in APPLY.read_text()
+    assert (FOLDER.parent / "dns-lock/doh_ip6_known.txt").is_file()

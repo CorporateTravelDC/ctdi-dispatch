@@ -64,3 +64,15 @@ profile), so a process on this box can't bootstrap DoH by name; this closes the 
   `/etc/group`, so no re-login is needed; the root WiFi check sets its effective group for the probe socket). That
   group may reach only the probe addresses (`CTDC_PROBE_IPS`), only on tcp/443.
 - **Order:** `--doh-audit`, watch `--status` for a day or two (only expected UIDs, ideally none), then `--doh-enforce`.
+- **IPv6 (2026-12-11).** HaGeZi's `ips/doh.txt` has no IPv6 entries at all (1468 IPv4, 0 IPv6 on 2026-12-11), so
+  `doh_ip6` was empty and DoH over IPv6 passed unlogged, from this box and from exit-node peers. `doh_ip6_known.txt`
+  (tracked, the one exception to "no copy is committed") lists the IPv6 addresses the major resolvers publish on
+  their own pages, one block per provider with its source page. `doh_list.py` merges it into every IPv6 list and
+  `config/exit-node/apply.sh` merges it into the peers' set. Providers whose own pages list no IPv6 address are not
+  in it yet; add an address only from the provider's own documentation.
+- **Refresh (2026-12-11).** The IPv4 list was copied once and never refreshed. `--refresh` re-renders both sets from a
+  fresh download (never on the metered hotspot; fewer than 500 IPv4 entries or a failed download keeps the older
+  list) and keeps both installed modes. `--install-refresh` copies this folder's engine to
+  `/usr/local/libexec/ctdc-dnslock` (root-owned, so root never runs the group-readable checkout) and enables
+  `corporatetraveldc-dnslock-refresh.timer` (Sundays 06:40 UTC, up to 30 min later). Re-run `--install-refresh` after
+  any change here lands, so the copy matches the signed tree.

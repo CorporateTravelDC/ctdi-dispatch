@@ -9,14 +9,22 @@ element lines for one family; every entry is validated, nothing else passes thro
   doh_list.py from-nft-json FAMILY < `nft -j list set inet ctdc_exitnode doh_ip4|doh_ip6`
   doh_list.py from-text FAMILY < doh.txt
   doh_list.py probes "1.1.1.1 8.8.8.8 9.9.9.9"     the probe addresses, validated, as one nft element list
+  doh_list.py known 6                              the curated IPv6 list alone, one address per line
+
+2026-12-11: HaGeZi's list carries no IPv6 entries at all, so doh_ip6 was always empty and DoH over IPv6 passed. Every
+IPv6 list printed here is merged with doh_ip6_known.txt beside this file (CTDC_DOH_IP6_KNOWN overrides the path), the
+published IPv6 addresses of the major public DoH/DoT resolvers, each from the provider's own page.
 """
 from __future__ import annotations
 
 import ipaddress
 import json
+import os
 import sys
+from pathlib import Path
 
 MAX_ENTRIES = 20000
+KNOWN6 = Path(__file__).resolve().with_name("doh_ip6_known.txt")
 
 
 def _ok(entry: str, family: int) -> str | None:
@@ -40,6 +48,20 @@ def from_text(text: str, family: int) -> list[str]:
     return sorted(set(out))[:MAX_ENTRIES]
 
 
+def _range(pair, family: int) -> list[str]:
+    try:
+        lo, hi = (ipaddress.ip_address(str(x)) for x in pair)
+        nets = list(ipaddress.summarize_address_range(lo, hi))
+    except (ValueError, TypeError):
+        return []
+    out = []
+    for net in nets[:MAX_ENTRIES]:
+        v = _ok(str(net), family)
+        if v:
+            out.append(v)
+    return out
+
+
 def from_nft_json(text: str, family: int) -> list[str]:
     out = []
     try:
@@ -51,11 +73,29 @@ def from_nft_json(text: str, family: int) -> list[str]:
             if isinstance(e, dict) and "prefix" in e:
                 e = f"{e['prefix'].get('addr')}/{e['prefix'].get('len')}"
             elif isinstance(e, dict) and "range" in e:
-                continue      # ranges are not expected in this list; skip rather than guess
+                # 2026-12-11: an interval set with auto-merge lists neighbouring entries as one range; reading it back
+                # must keep every address (skipping ranges silently shrank each copied list)
+                out.extend(_range(e["range"], family))
+                continue
             v = _ok(str(e), family)
             if v:
                 out.append(v)
     return sorted(set(out))[:MAX_ENTRIES]
+
+
+def known(family: int) -> list[str]:
+    """The curated resolver list for this family (IPv6 only; empty for IPv4 or when the file is missing)."""
+    if family != 6:
+        return []
+    path = Path(os.environ.get("CTDC_DOH_IP6_KNOWN") or KNOWN6)
+    try:
+        return from_text(path.read_text(), 6)
+    except OSError:
+        return []
+
+
+def merged(items: list[str], family: int) -> list[str]:
+    return sorted(set(items) | set(known(family)))[:MAX_ENTRIES]
 
 
 def probes(text: str) -> list[str]:
@@ -77,12 +117,15 @@ def main(argv: list[str]) -> int:
     if argv[:1] == ["probes"] and len(argv) == 2:
         print(", ".join(probes(argv[1])))
         return 0
+    if argv == ["known", "6"]:
+        print("\n".join(known(6)))
+        return 0
     if len(argv) != 2 or argv[0] not in ("from-nft-json", "from-text") or argv[1] not in ("4", "6"):
-        print(__doc__.strip().splitlines()[-3:][0], file=sys.stderr)
+        print("usage: doh_list.py from-nft-json|from-text 4|6  |  probes LIST  |  known 6", file=sys.stderr)
         return 2
     fam = int(argv[1])
     data = sys.stdin.read()
-    items = from_nft_json(data, fam) if argv[0] == "from-nft-json" else from_text(data, fam)
+    items = merged(from_nft_json(data, fam) if argv[0] == "from-nft-json" else from_text(data, fam), fam)
     print(",\n".join(f"            {x}" for x in items))
     return 0
 

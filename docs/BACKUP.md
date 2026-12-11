@@ -134,7 +134,7 @@ it. `demo_snapshots` itself stays out of the nightly dump (`BACKUP_EXCLUDE_TABLE
 `/srv/ctdc-backup-usb/borg` (`BACKUP_REPO`), and the bulky working files follow it through
 `BACKUP_WORK_DIR=/srv/ctdc-backup-usb/work`: the dump stage (~7 GB a run), the local-only LADD dumps
 (`work/cui-local/`), the Borg cache (`work/borg-cache/`) and the restore-test scratch.
-`BACKUP_REQUIRE_LADD-REMOVED=/srv/ctdc-backup-usb` makes a run stop before writing anything when the stick
+`BACKUP_REQUIRE_MOUNT=/srv/ctdc-backup-usb` makes a run stop before writing anything when the stick
 is not mounted (an unmounted mount point is an empty directory on the NVMe; the first USB run on
 2026-11-03 filled the NVMe from the old stage path). Only the small hash-chained ledgers and the lock
 stay in `~/.local/state/ctdc-backup`. Paths in the 2026-10-15 description below are the old defaults.

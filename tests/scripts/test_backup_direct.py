@@ -165,7 +165,7 @@ def env(tmp_path):
              BACKUP_LEDGER=str(home / ".local/state/ctdc-backup/ledger.jsonl"),
              BACKUP_TARGET_DIRECT="fake:direct", BACKUP_TARGET="fake:ctdi-backup",
              BACKUP_DIRECT_GPG_RECIPIENT=FPR, BACKUP_DIRECT_GPG_PUBKEY=str(pub),
-             BACKUP_DIRECT_STAGE=str(usb / "stage-direct"), BACKUP_DIRECT_STAGE_LADD-REMOVED=str(usb),
+             BACKUP_DIRECT_STAGE=str(usb / "stage-direct"), BACKUP_DIRECT_STAGE_MOUNT=str(usb),
              BACKUP_DIRECT_NVME_STAGE=str(tmp_path / "nvme-stage"), BACKUP_MIN_FREE_GB="0",
              CTDC_SYSFS=str(sysfs), CTDC_TEST_RATE_GUARD=str(guard), CTDC_TEST_ANY_BLOCKDEV="1",
              CTDC_HEAVY_LOCK_HELD="test", NET_METERED_IFACES="enu1", HEAVY_LOCK_DIR=str(tmp_path / "hl"))

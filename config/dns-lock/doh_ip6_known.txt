@@ -1,0 +1,88 @@
+# config/dns-lock/doh_ip6_known.txt -- 2026-12-11: the IPv6 addresses of the major public DoH/DoT resolvers.
+#
+# Why this file is tracked: HaGeZi's ips/doh.txt (the IPv4 list the dns-lock and the exit-node firewall download)
+# carries NO IPv6 entries (checked 2026-12-11: 1468 IPv4, 0 IPv6), so doh_ip6 was empty and DoH over IPv6 from this
+# box and from exit-node peers was neither logged nor blocked, on an IPv6-first box. doh_list.py merges this file into
+# every IPv6 list it prints; config/exit-node/apply.sh merges it into DOH6.
+#
+# Rules: one address or prefix per line, then "# variant". Each block names the provider's OWN page the addresses
+# were copied from (checked 2026-12-11). Add only addresses confirmed on the provider's own documentation; a resolver
+# address in this list loses DoH/DoT/DoQ from this box and from exit-node peers (plain DNS is redirected to Pi-hole
+# anyway). Not here yet (no IPv6 list confirmed on their own pages on 2026-12-11): OpenDNS/Cisco, NextDNS,
+# CleanBrowsing, DNS.SB. Never add a NAT64 prefix such as 64:ff9b::/96: that is translation, not a resolver.
+
+# Cloudflare 1.1.1.1 -- https://developers.cloudflare.com/1.1.1.1/ip-addresses/
+2606:4700:4700::1111     # standard
+2606:4700:4700::1001     # standard
+2606:4700:4700::1112     # families: malware
+2606:4700:4700::1002     # families: malware
+2606:4700:4700::1113     # families: malware + adult
+2606:4700:4700::1003     # families: malware + adult
+
+# Google Public DNS -- https://developers.google.com/speed/public-dns/docs/using
+2001:4860:4860::8888     # standard
+2001:4860:4860::8844     # standard
+
+# Quad9 -- https://www.quad9.net/service/service-addresses-and-features/
+2620:fe::fe              # recommended
+2620:fe::9               # recommended
+2620:fe::11              # secured with ECS
+2620:fe::fe:11           # secured with ECS
+2620:fe::10              # unsecured
+2620:fe::fe:10           # unsecured
+
+# AdGuard DNS -- https://adguard-dns.io/kb/general/dns-providers/
+2a10:50c0::ad1:ff        # default
+2a10:50c0::ad2:ff        # default
+2a10:50c0::bad1:ff       # family protection
+2a10:50c0::bad2:ff       # family protection
+2a10:50c0::1:ff          # non-filtering
+2a10:50c0::2:ff          # non-filtering
+
+# Mullvad DNS (DoH/DoT only) -- https://mullvad.net/en/help/dns-over-https-and-dns-over-tls
+2a07:e340::2             # dns.mullvad.net
+2a07:e340::3             # adblock
+2a07:e340::4             # base
+2a07:e340::5             # extended
+2a07:e340::6             # family
+2a07:e340::9             # all
+
+# Control D free resolvers -- https://docs.controld.com/docs/free-dns
+2606:1a40::0             # Unfiltered
+2606:1a40:1::0           # Unfiltered
+2606:1a40::1             # Malware
+2606:1a40:1::1           # Malware
+2606:1a40::2             # Ads & Tracking
+2606:1a40:1::2           # Ads & Tracking
+2606:1a40::3             # Social
+2606:1a40:1::3           # Social
+2606:1a40::4             # Family Friendly
+2606:1a40:1::4           # Family Friendly
+2606:1a40::5             # Uncensored
+2606:1a40:1::5           # Uncensored
+2606:1a40::32            # OISD Full
+2606:1a40:1::32          # OISD Full
+2606:1a40::33            # OISD Basic
+2606:1a40:1::33          # OISD Basic
+2606:1a40::35            # StevenBlack Unified
+2606:1a40:1::35          # StevenBlack Unified
+2606:1a40::37            # Hagezi Light
+2606:1a40:1::37          # Hagezi Light
+2606:1a40::38            # 1Hosts Lite
+2606:1a40:1::38          # 1Hosts Lite
+2606:1a40::39            # 1Hosts Pro
+2606:1a40:1::39          # 1Hosts Pro
+2606:1a40::40            # Hagezi Normal
+2606:1a40:1::40          # Hagezi Normal
+2606:1a40::41            # Hagezi Pro
+2606:1a40:1::41          # Hagezi Pro
+2606:1a40::42            # Hagezi Pro Plus
+2606:1a40:1::42          # Hagezi Pro Plus
+2606:1a40::44            # AdGuard Filter
+2606:1a40:1::44          # AdGuard Filter
+2606:1a40::45            # Hagezi Ultimate
+2606:1a40:1::45          # Hagezi Ultimate
+2606:1a40::46            # Hagezi TIF
+2606:1a40:1::46          # Hagezi TIF
+2606:1a40::48            # 1Hosts Xtra
+2606:1a40:1::48          # 1Hosts Xtra

@@ -1,0 +1,10 @@
+[Unit]
+Description=Weekly refresh of the DNS lock's encrypted-DNS resolver lists (config/dns-lock; 2026-12-11)
+
+[Timer]
+OnCalendar=Sun *-*-* 06:40:00 UTC
+RandomizedDelaySec=30min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

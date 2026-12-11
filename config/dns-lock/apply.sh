@@ -16,7 +16,15 @@
 #   --doh-enforce encrypted DNS: reject (the plain-DNS mode is kept as installed)
 #                --audit / --enforce keep the installed encrypted-DNS mode (audit when none is installed yet)
 #   --status     counters, mode, and whether the unit is active
-#   --remove     unload the table, disable and remove the unit and the rendered file
+#   --remove     unload the table, disable and remove the unit and the rendered file (and the weekly refresh)
+#   2026-12-11: HaGeZi's list has no IPv6 entries, so doh_ip6 was empty; doh_list.py now merges doh_ip6_known.txt (the
+#                major resolvers' own published IPv6 addresses) into every IPv6 list. And the IPv4 list was copied once
+#                (12-02) and never refreshed:
+#   --refresh    re-render the DoH sets from a FRESH download (never on the metered hotspot; a short or failed download
+#                falls back to the exit-node table, then to the set already loaded), keeping BOTH installed modes
+#   --install-refresh  copy this folder's engine to /usr/local/libexec/ctdc-dnslock (root-owned; the timer runs that
+#                copy, never the checkout) and enable the weekly corporatetraveldc-dnslock-refresh.timer. Re-run it
+#                after any change to this folder lands.
 # Prints counts and names only; never a query, a payload or a secret.
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -27,21 +35,44 @@ UNIT_FILE=/etc/systemd/system/$UNIT
 UB_CONF=/etc/unbound/conf.d/60-tailscale-magicdns.conf
 DOH_URL='https://raw.githubusercontent.com/hagezi/dns-blocklists/main/ips/doh.txt'
 PROBE_GROUP=ctdc-probe
+LIB=/usr/local/libexec/ctdc-dnslock
+REFRESH_UNITS=(corporatetraveldc-dnslock-refresh.service corporatetraveldc-dnslock-refresh.timer)
+ENGINE=(apply.sh doh_list.py doh_ip6_known.txt ctdc-dnslock.nft corporatetraveldc-dnslock.service tailnet_suffix.py
+        60-tailscale-magicdns.conf.in)
+DOH_MIN=500          # a fresh IPv4 download shorter than this is not trusted (HaGeZi had 1468 on 2026-12-11)
+DOH_FRESH=""         # "fresh" (set by --refresh): prefer a new download over the exit-node table
 PROBE_MEMBER="${CTDC_PROBE_MEMBER:-corporatetraveldc}"
 PROBE_IPS="${CTDC_PROBE_IPS:-1.1.1.1 8.8.8.8 9.9.9.9}"
 die() { echo "dns-lock: $*" >&2; exit 1; }
 (( EUID == 0 )) || die "run as root (sudo)"
 
-doh_elements() {   # $1 = 4 | 6 -> nft element lines (may be empty)
-  local fam="$1" js out
-  js="$("$NFT" -j list set inet ctdc_exitnode "doh_ip${fam}" 2>/dev/null || true)"
-  out="$(python3 "$HERE/doh_list.py" from-nft-json "$fam" <<< "$js")"
-  if [[ -z "$out" && "$fam" == 4 ]]; then
-    if [[ "$(awk '$2=="00000000"{print $8, $1}' /proc/net/route | sort -n | head -1 | cut -d' ' -f2)" == enu1 ]]; then
-      echo "dns-lock: the exit-node list is not loaded and the uplink is the metered hotspot: no download" >&2
-    else
-      out="$(curl -fsS --max-time 30 "$DOH_URL" 2>/dev/null | python3 "$HERE/doh_list.py" from-text "$fam")" || out=""
+download_list() {   # $1 = 4 | 6 -> nft element lines from a fresh HaGeZi download (empty on the hotspot or a failure)
+  if [[ "$(awk '$2=="00000000"{print $8, $1}' "${CTDC_DNSLOCK_PROC_ROUTE:-/proc/net/route}" | sort -n | head -1 | cut -d' ' -f2)" == enu1 ]]; then
+    echo "dns-lock: the uplink is the metered hotspot: no download" >&2
+    return 0
+  fi
+  curl -fsS --max-time 30 "$DOH_URL" 2>/dev/null | python3 "$HERE/doh_list.py" from-text "$1" || true
+}
+
+doh_elements() {   # $1 = 4 | 6 -> nft element lines (may be empty for 4; 6 always carries the curated list)
+  local fam="$1" js out=""
+  if [[ "$DOH_FRESH" == fresh && "$fam" == 4 ]]; then
+    out="$(download_list 4)"
+    if (( $(grep -c '[0-9]' <<< "$out") < DOH_MIN )); then
+      echo "dns-lock: the fresh download gave fewer than $DOH_MIN IPv4 entries; keeping the older list" >&2
+      out=""
     fi
+  fi
+  if [[ -z "${out//[[:space:]]/}" ]]; then
+    js="$("$NFT" -j list set inet ctdc_exitnode "doh_ip${fam}" 2>/dev/null || true)"
+    out="$(python3 "$HERE/doh_list.py" from-nft-json "$fam" <<< "$js")"
+  fi
+  if [[ "$fam" == 4 && -z "${out//[[:space:]]/}" && "$DOH_FRESH" != fresh ]]; then
+    out="$(download_list 4)"                       # first install: the exit-node list is not loaded
+  fi
+  if [[ "$fam" == 4 && -z "${out//[[:space:]]/}" && "$DOH_FRESH" == fresh ]]; then
+    js="$("$NFT" -j list set inet ctdc_dnslock doh_ip4 2>/dev/null || true)"
+    out="$(python3 "$HERE/doh_list.py" from-nft-json 4 <<< "$js")"   # refresh never shrinks to nothing
   fi
   printf '%s' "$out"
 }
@@ -126,9 +157,24 @@ case "${1:-}" in
   --doh-audit)   d="$(installed_verdict dns_bypass)"; install_table "${d:-accept}" accept; status ;;
   --doh-enforce) d="$(installed_verdict dns_bypass)"; [[ -n "$d" ]] || die "install the plain-DNS lock first (--audit)"
                  install_table "$d" reject; status ;;
+  --refresh) if [[ ! -f "$NFT_FILE" ]]; then echo "dns-lock: not installed; nothing to refresh"; exit 0; fi
+             d="$(installed_verdict dns_bypass)"; e="$(installed_verdict doh_out)"
+             [[ -n "$d" && -n "$e" ]] || die "cannot read both installed modes from $NFT_FILE; nothing changed"
+             DOH_FRESH=fresh; install_table "$d" "$e"; status ;;
+  --install-refresh)
+             install -d -m 0755 -o root -g root "$LIB"
+             for f in "${ENGINE[@]}"; do install -m 0644 -o root -g root "$HERE/$f" "$LIB/$f"; done
+             chmod 0755 "$LIB/apply.sh"
+             for u in "${REFRESH_UNITS[@]}"; do install -m 0644 -o root -g root "$HERE/$u" "/etc/systemd/system/$u"; done
+             systemctl daemon-reload
+             systemctl enable --now corporatetraveldc-dnslock-refresh.timer >/dev/null
+             echo "dns-lock: engine copied to $LIB; weekly refresh enabled, next: $(systemctl show -p NextElapseUSecRealtime --value corporatetraveldc-dnslock-refresh.timer)" ;;
   --status)  status ;;
   --remove)  systemctl disable --now "$UNIT" 2>/dev/null || true
+             systemctl disable --now corporatetraveldc-dnslock-refresh.timer 2>/dev/null || true
+             for u in "${REFRESH_UNITS[@]}"; do rm -f "/etc/systemd/system/$u"; done
+             rm -rf "$LIB"
              "$NFT" delete table inet ctdc_dnslock 2>/dev/null || true
              rm -f "$NFT_FILE" "$UNIT_FILE"; systemctl daemon-reload; echo "dns-lock: removed" ;;
-  *) die "usage: apply.sh --unbound | --audit | --enforce | --doh-audit | --doh-enforce | --status | --remove" ;;
+  *) die "usage: apply.sh --unbound | --audit | --enforce | --doh-audit | --doh-enforce | --refresh | --install-refresh | --status | --remove" ;;
 esac
