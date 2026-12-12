@@ -1,0 +1,5 @@
+# doh-ip6.txt -- Encrypted-DNS resolver addresses, IPv6 (DNS lock set doh_ip6)
+# Exported from a live Pi-hole by scripts/export-lists.py; import with scripts/import-lists.sh.
+# See lists/README.md and lists/IMPORT.md.
+# generated-at: not-yet-exported
+# entries: 0
