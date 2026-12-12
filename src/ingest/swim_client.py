@@ -1136,7 +1136,12 @@ def _handle_aim_message(payload: bytes) -> bool:
 
 
 def _handle_tbfm_message(payload: bytes, headers: dict | None = None) -> bool:
-    # headers (JMS destination, spec 11.0) are received for the coming oth/int + con/scc decoders; unused today.
+    # 2026-12-12 (NAS tripwire spec v4 11.2): interface status (oth/int) and departure release mode (con/scc)
+    # carry no flight data; classify them by the JMS destination (spec 11.0) or a byte sniff, decode and store
+    # them (common.tbfm_infra), and skip the flight parser for them.
+    from common import tbfm_infra as _tbfm_infra
+    if _tbfm_infra.handle(payload, (headers or {}).get(DEST_HEADER)):
+        return True
     from ingest.parsers.tbfm_parser import parse_tbfm_message, write_tbfm_sequences
     sequences = parse_tbfm_message(payload)
     if sequences:
