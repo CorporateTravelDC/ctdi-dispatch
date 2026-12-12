@@ -1,5 +1,0 @@
-# doh-ip4.txt -- Encrypted-DNS resolver addresses, IPv4 (DNS lock set doh_ip4)
-# Exported from a live Pi-hole by scripts/export-lists.py; import with scripts/import-lists.sh.
-# See lists/README.md and lists/IMPORT.md.
-# generated-at: not-yet-exported
-# entries: 0

@@ -22,3 +22,12 @@ def test_notice_and_credit():
         assert must in n, must
     assert "NOTICE-doh-ip4.md" in (L / "README.md").read_text()
     assert "hagezi/dns-blocklists" in (REPO / "CONTRIBUTORS.md").read_text()
+
+
+def test_lists_folder_never_reaches_the_public_ctdi_mirror():
+    # 2026-12-12: the public push refused the folder's resolver addresses; its public home is the DNS repo.
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("scrub", REPO / "scripts/scrub-public-tree.py")
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    assert "config/pihole/lists" in m.DROP_DIRS
