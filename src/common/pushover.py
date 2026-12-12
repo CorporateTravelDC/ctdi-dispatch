@@ -29,7 +29,29 @@ _TOKEN   = os.environ.get("PUSHOVER_TOKEN", "")
 _USER    = os.environ.get("PUSHOVER_USER_KEY", "")
 _CBNUM   = os.environ.get("PUSHOVER_CALLBACK_NUMBER", "")
 _RETRY   = max(30, int(os.environ.get("PUSHOVER_RETRY_SEC", "60")))
-_EXPIRE  = max(_RETRY, int(os.environ.get("PUSHOVER_EXPIRE_SEC", "120")))
+_EXPIRE  = min(10800, max(_RETRY, int(os.environ.get("PUSHOVER_EXPIRE_SEC", "120"))))
+
+# 2026-12-12: Pushover's documented limits. Every emergency send in the 12-11/12-12 journal failed with HTTP 400
+# (all on VIP TFR alerts, whose text runs long), and raise_for_status() dropped Pushover's own reason. Over-limit
+# text is now trimmed to fit, and a refusal logs Pushover's error list (field messages only, never the request).
+TITLE_MAX = 250
+MESSAGE_MAX = 1024
+_ELLIPSIS = "…"
+
+
+def _fit(text: str, limit: int) -> str:
+    text = text or ""
+    return text if len(text) <= limit else text[: limit - len(_ELLIPSIS)] + _ELLIPSIS
+
+
+def _refusal(resp) -> str:
+    try:
+        errs = resp.json().get("errors")
+    except ValueError:
+        errs = None
+    if isinstance(errs, list) and errs:
+        return "; ".join(str(e) for e in errs)[:300]
+    return f"HTTP {resp.status_code}"
 
 
 def enabled() -> bool:
@@ -49,9 +71,8 @@ def send_emergency(title: str, message: str) -> bool:
         log.debug("pushover: not configured — skipping (set PUSHOVER_TOKEN + PUSHOVER_USER_KEY)")
         return False
 
-    body = message
-    if _CBNUM:
-        body += f"\n\nNot acknowledged? Call: {_CBNUM}"
+    suffix = f"\n\nNot acknowledged? Call: {_CBNUM}" if _CBNUM else ""
+    body = _fit(message, MESSAGE_MAX - len(suffix)) + suffix
 
     try:
         resp = requests.post(
@@ -59,7 +80,7 @@ def send_emergency(title: str, message: str) -> bool:
             data={
                 "token":    _TOKEN,
                 "user":     _USER,
-                "title":    title,
+                "title":    _fit(title, TITLE_MAX),
                 "message":  body,
                 "priority": 2,       # Emergency — retries until acknowledged
                 "retry":    _RETRY,
@@ -68,7 +89,9 @@ def send_emergency(title: str, message: str) -> bool:
             },
             timeout=10,
         )
-        resp.raise_for_status()
+        if resp.status_code >= 400:
+            log.error("pushover: send_emergency refused: %s", _refusal(resp))
+            return False
         result = resp.json()
         if result.get("status") == 1:
             log.info("pushover: emergency sent receipt=%s retry=%ds expire=%ds",
