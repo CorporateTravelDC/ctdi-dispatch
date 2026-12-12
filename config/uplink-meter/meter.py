@@ -13,7 +13,8 @@ How (root, every minute, from /usr/local/libexec/ctdc-uplink-meter):
   2. count: uplink-meter.nft counts bytes per client in both directions for forwarded traffic to/from those
      addresses (forward hook, after every other filter, so only traffic that was let through);
   3. log: the per-minute change per device goes to /var/lib/ctdc-uplink-meter/<UTC day>.jsonl. Devices appear only
-     as dev-<tag> (the leak watch's keyed tag of the tailnet name), never by name or address.
+     as dev-<tag>: the DNS leak watch's keyed tag of the device's identity (Tailscale machine key, else stable node
+     ID; 2026-12-12 -- before that, the name), so a device has the same tag in both. Never a name or address.
   --report [DAY] prints per-device totals, per hour, and UPLOAD BURSTS: minutes with at least BURST_BYTES sent and
   more sent than received. Watched domains: watch-domains.txt (one suffix per line; a suffix matches itself and every
   subdomain).
@@ -135,17 +136,35 @@ def tag_of(name: str, key: bytes | None = None) -> str:
     return "dev-" + h[:10]
 
 
-def tailnet_names() -> dict:
-    """tailnet address -> device name, from `tailscale status --json` (names never leave this function)."""
+_ID_RE = re.compile(r"(?:mkey:[0-9a-f]{64}|n[A-Za-z0-9]{6,40}CNTRL)")
+
+
+def device_idents(state: dict, now_ts: float, runner=None) -> dict:
+    """tailnet address -> the identity the DNS leak watch tags (config/dns-leak-watch device_id): the device's
+    Tailscale machine key from `tailscale whois`, else its stable node ID, else its name. Cached in STATE for a day,
+    like the leak watch, so the same device carries the same dev-<tag> in both. Identities never leave this module."""
+    run = runner or (lambda cmd: subprocess.run(cmd, capture_output=True, text=True, timeout=20).stdout)
     try:
-        j = json.loads(subprocess.run(["tailscale", "status", "--json"], capture_output=True, text=True,
-                                      timeout=10).stdout or "{}")
+        j = json.loads(run(["tailscale", "status", "--json"]) or "{}")
     except (OSError, ValueError, subprocess.SubprocessError):
-        return {}
+        j = {}
+    cache = state.setdefault("idents", {})
     out = {}
     for node in [j.get("Self") or {}] + list((j.get("Peer") or {}).values()):
+        name = node.get("HostName") or node.get("DNSName") or ""
+        sid = str(node.get("ID") or "")
         for ip in node.get("TailscaleIPs") or []:
-            out[ip] = node.get("HostName") or node.get("DNSName") or ip
+            c = cache.get(ip) or {}
+            if not c or now_ts - c.get("at", 0) >= 86400:
+                try:
+                    w = json.loads(run(["tailscale", "whois", "--json", ip]) or "{}").get("Node") or {}
+                    mk = str(w.get("Machine") or w.get("StableID") or "")
+                except (OSError, ValueError, subprocess.SubprocessError):
+                    mk = ""
+                c = {"id": mk, "at": now_ts}
+                cache[ip] = c
+            ident = next((v for v in (c.get("id"), sid) if v and _ID_RE.fullmatch(v)), "") or name or ip
+            out[ip] = ident
     return out
 
 
@@ -197,6 +216,7 @@ def deltas(prev: dict, cur: dict) -> dict:
 
 
 def rows_for_minute(d: dict, names: dict, minute: str, key: bytes | None = None) -> list[dict]:
+    """NAMES: address -> identity to tag (device_idents)."""
     per = {}
     for s, clients in d.items():
         direction = "up" if s.startswith("up") else "down"
@@ -222,7 +242,8 @@ def tick(now: datetime.datetime | None = None) -> int:
     v4, v6 = parse_answers(read_new_lines(state), load_domains())
     add_addresses(v4, v6)
     cur = read_counters()
-    rows = rows_for_minute(deltas(state.get("counters", {}), cur), tailnet_names(), now.strftime("%Y-%m-%dT%H:%MZ"))
+    rows = rows_for_minute(deltas(state.get("counters", {}), cur), device_idents(state, now.timestamp()),
+                           now.strftime("%Y-%m-%dT%H:%MZ"))
     if rows:
         with open(STATE_DIR / f"{now:%Y-%m-%d}.jsonl", "a") as f:
             for r in rows:

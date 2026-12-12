@@ -118,3 +118,49 @@ def test_apply_sh_status_survives_an_empty_watch_set(tmp_path):
     r = subprocess.run(["bash", "-c", f'set -euo pipefail; NFT={stub}; TABLE=t; {line.strip()}; echo "w4=$w4"'],
                        capture_output=True, text=True)
     assert r.returncode == 0 and r.stdout.strip() == "w4=0", (r.returncode, r.stdout, r.stderr)
+
+
+MK_A = "mkey:" + "a1" * 32           # synthetic, as tests/scripts/test_dns_leak_watch.py
+SID_B = "nEXAMPLEB1CNTRL"
+
+
+def _runner(whois: dict):
+    status = {"Self": {"HostName": "example-box", "ID": "nEXAMPLES1CNTRL", "TailscaleIPs": ["100.64.0.1"]},
+              "Peer": {"k1": {"HostName": "example-phone", "ID": "nEXAMPLEA1CNTRL", "TailscaleIPs": ["100.64.0.5"]},
+                       "k2": {"HostName": "example-tablet", "ID": SID_B, "TailscaleIPs": ["100.64.0.11"]}}}
+    calls = []
+
+    def run(cmd):
+        calls.append(cmd)
+        if cmd[:2] == ["tailscale", "status"]:
+            return json.dumps(status)
+        return json.dumps({"Node": whois.get(cmd[-1], {})})
+    return run, calls
+
+
+def test_device_tags_match_the_leak_watch_identity_and_are_cached():
+    run, calls = _runner({"100.64.0.5": {"Machine": MK_A}, "100.64.0.11": {"StableID": SID_B}})
+    st = {}
+    ids = meter.device_idents(st, 1000.0, runner=run)
+    assert ids["100.64.0.5"] == MK_A                    # machine key first
+    assert ids["100.64.0.11"] == SID_B                  # else the stable node ID
+    n_whois = sum(1 for c in calls if c[1] == "whois")
+    meter.device_idents(st, 1000.0 + 3600, runner=run)  # within a day: no new whois
+    assert sum(1 for c in calls if c[1] == "whois") == n_whois
+    meter.device_idents(st, 1000.0 + 90000, runner=run) # after a day: refreshed
+    assert sum(1 for c in calls if c[1] == "whois") == 2 * n_whois
+    spec_l = importlib.util.spec_from_file_location("dlw", REPO / "config/dns-leak-watch/dns_leak_watch.py")
+    dlw = importlib.util.module_from_spec(spec_l)
+    spec_l.loader.exec_module(dlw)
+    key = b"k" * 32
+    for ip, ident in ids.items():
+        assert meter.tag_of(ident, key) == dlw.tag_of(ident, key)
+    assert dlw.device_id("example-phone", MK_A) == MK_A    # the leak watch keys this device by the same identity
+    rows = meter.rows_for_minute({"up4": {"100.64.0.5": (10, 1)}}, ids, "2026-12-12T06:00Z", key=key)
+    assert rows[0]["dev"] == dlw.tag_of(MK_A, key) and MK_A not in json.dumps(rows)
+
+
+def test_device_without_whois_falls_back_to_its_node_id():
+    run, _ = _runner({})
+    ids = meter.device_idents({}, 0.0, runner=run)
+    assert ids["100.64.0.5"] == "nEXAMPLEA1CNTRL"
