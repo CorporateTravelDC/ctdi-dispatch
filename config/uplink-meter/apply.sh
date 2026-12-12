@@ -8,6 +8,9 @@
 #   --remove    stop and disable the timer, delete the table, remove the units and the engine copy (data is kept)
 # Re-run --install after any change here lands, so the root copy matches the signed tree.
 set -euo pipefail
+# 2026-12-12: under pipefail a grep that matches nothing fails its whole pipeline, and with set -e an assignment from
+# such a pipeline ends the script (the first install stopped in --status on an empty watch set). Every grep that
+# may legitimately match nothing ends in "|| true" (held by tests/scripts/test_uplink_meter.py).
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 LIB=/usr/local/libexec/ctdc-uplink-meter
 NFT_FILE=/etc/nftables.d/ctdc-uplink-meter.nft
@@ -19,8 +22,8 @@ die() { echo "uplink-meter: $*" >&2; exit 1; }
 
 status() {
   if "$NFT" list table inet "$TABLE" >/dev/null 2>&1; then
-    w4="$("$NFT" -j list set inet "$TABLE" watch4 2>/dev/null | grep -o '"val"' | wc -l)"
-    w6="$("$NFT" -j list set inet "$TABLE" watch6 2>/dev/null | grep -o '"val"' | wc -l)"
+    w4="$({ "$NFT" -j list set inet "$TABLE" watch4 2>/dev/null | grep -o '"val"' || true; } | wc -l)"
+    w6="$({ "$NFT" -j list set inet "$TABLE" watch6 2>/dev/null | grep -o '"val"' || true; } | wc -l)"
     echo "uplink-meter: table loaded; watched addresses v4 ${w4}, v6 ${w6}"
   else
     echo "uplink-meter: table NOT loaded"
@@ -34,7 +37,7 @@ print(f"uplink-meter: last tick {s.get('last_tick')}; addresses added that tick 
       f"clients counted {sum(len(v) for v in s.get('counters', {}).values())}")
 PY
   fi
-  echo "uplink-meter: data files $(ls /var/lib/ctdc-uplink-meter/*.jsonl 2>/dev/null | wc -l)"
+  echo "uplink-meter: data files $(find /var/lib/ctdc-uplink-meter -maxdepth 1 -name '*.jsonl' 2>/dev/null | wc -l)"
 }
 
 case "${1:-}" in

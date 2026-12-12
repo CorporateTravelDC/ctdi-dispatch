@@ -99,3 +99,22 @@ def test_units_run_the_root_copy_and_domains_file_parses():
 def test_nft_file_loads_in_a_private_namespace():
     r = subprocess.run(["unshare", "-rn", "/usr/sbin/nft", "-c", "-f", str(D / "uplink-meter.nft")], capture_output=True, text=True)
     assert r.returncode == 0, r.stderr
+
+
+def test_apply_sh_greps_cannot_end_the_script_under_pipefail():
+    # 2026-12-12: the first install stopped in --status: grep found nothing in an empty watch set, its pipeline
+    # failed under pipefail and set -e ended apply.sh. Every grep in a command substitution must tolerate no match.
+    body = (D / "apply.sh").read_text()
+    for m in re.finditer(r"\$\((?:[^()]|\([^()]*\))*\|\s*grep\b(?:[^()]|\([^()]*\))*\)", body):
+        assert "|| true" in m.group(0), m.group(0)
+
+
+def test_apply_sh_status_survives_an_empty_watch_set(tmp_path):
+    # run the status counting lines with a stub nft that lists an empty set
+    stub = tmp_path / "nft"
+    stub.write_text('#!/bin/sh\necho \'{"nftables": [{"set": {"name": "watch4"}}]}\'\n')
+    stub.chmod(0o755)
+    line = next(l for l in (D / "apply.sh").read_text().splitlines() if l.strip().startswith('w4="$('))
+    r = subprocess.run(["bash", "-c", f'set -euo pipefail; NFT={stub}; TABLE=t; {line.strip()}; echo "w4=$w4"'],
+                       capture_output=True, text=True)
+    assert r.returncode == 0 and r.stdout.strip() == "w4=0", (r.returncode, r.stdout, r.stderr)
