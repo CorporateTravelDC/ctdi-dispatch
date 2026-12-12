@@ -1050,7 +1050,13 @@ def _handle_fdps_message(payload: bytes, headers: dict | None = None) -> bool:
 
 
 def _handle_stdds_message(payload: bytes, headers: dict | None = None) -> bool:
-    # headers (JMS destination, spec 11.0) are received for the coming ISMC decoder; unused today.
+    # 2026-12-12 (NAS tripwire spec v4 11.1): the ISMC shapes (*ServiceStatus, STDDSStatus, AssetMessage,
+    # AssetMonitorMessage, TAStatus) were dropped here; they are classified on the root name (first bytes) and
+    # stored first (ingest/parsers/ismc_parser.py), keyed by the JMS destination from spec 11.0 for the DS site.
+    from common import stdds_ismc as _ismc
+    if _ismc.is_ismc(payload):
+        from ingest.parsers import ismc_parser as _ismc_store
+        return _ismc_store.handle(payload, (headers or {}).get(DEST_HEADER))
     from ingest.parsers.smes_parser import (
         parse_smes_message, write_surface_tracks,
         parse_tais_message, write_terminal_tracks,
