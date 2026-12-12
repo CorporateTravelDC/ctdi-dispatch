@@ -131,11 +131,13 @@ if me == "podman":
         sys.exit(0)
 elif me == "gpg":
     if "--import" in a: sys.exit(0)
+    if "--version" in a: print("gpg (GnuPG) " + os.environ.get("FAKE_GPG_VERSION", "2.5.24")); sys.exit(0)
     if "--list-keys" in a:
         caps = os.environ.get("FAKE_CAPS", "scESC")
         print(f"pub:u:255:22:{'B'*16}:1:::u:::{caps}:"); print("fpr:::::::::" + "A"*40 + ":")
         # default: a normal key (primary sign/cert, encryption subkey); FAKE_CAPS alone = no encryption subkey
         if os.environ.get("FAKE_SUB_E") or not os.environ.get("FAKE_CAPS"): print(f"sub:u:255:18:{'C'*16}:1::::::e:")
+        if os.environ.get("FAKE_KYBER"): print(f"sub:u:768:8:{'D'*16}:1::::::e:::::ky768_cv25519:")   # 2026-12-11
         sys.exit(0)
     if "--encrypt" in a: sys.stdout.buffer.write(b"GPG[" + sys.stdin.buffer.read() + b"]"); sys.exit(0)
 elif me == "tar": sys.stdout.write("STATE-TAR\n")
@@ -365,3 +367,24 @@ def test_restore_test_checks_remote_hashes_against_the_ledger(env):
     obj.write_bytes(b"tampered")
     r = subprocess.run(["bash", str(RESTORE)], env=e, capture_output=True, text=True, timeout=60)
     assert r.returncode == 1 and "does not match the write-time ledger hash" in r.stdout
+
+
+# 2026-12-11 (operator: post-quantum backups): a Kyber (ky768_cv25519) recipient subkey needs GnuPG 2.5; the run logs
+# which GnuPG and whether the recipient is post-quantum; BACKUP_DIRECT_REQUIRE_PQ=1 makes a Kyber subkey mandatory.
+def test_a_kyber_recipient_is_logged_as_post_quantum(env):
+    e, _ = env
+    r = run(dict(e, FAKE_KYBER="1"), "--dry-run")
+    assert r.returncode == 0 and "post-quantum (Kyber) subkey: yes" in r.stdout and "GnuPG 2.5.24" in r.stdout
+
+
+def test_a_kyber_recipient_with_gnupg_2_4_refuses(env):
+    e, _ = env
+    r = run(dict(e, FAKE_KYBER="1", FAKE_GPG_VERSION="2.4.9"), "--dry-run")
+    assert r.returncode != 0 and "GnuPG 2.5 or later is needed" in r.stdout
+
+
+def test_require_pq_refuses_a_classic_only_recipient(env):
+    e, _ = env
+    r = run(dict(e, BACKUP_DIRECT_REQUIRE_PQ="1"), "--dry-run")
+    assert r.returncode != 0 and "no Kyber (post-quantum) encryption subkey" in r.stdout
+    assert run(e, "--dry-run").returncode == 0                                  # without the setting: classic is fine

@@ -123,6 +123,19 @@ caps="$("${GPG[@]}" --with-colons --list-keys "$RECIPIENT" 2>/dev/null || true)"
 # a usable encryption key: a pub/sub line that is not revoked/expired (field 2) and can encrypt (field 12 has e)
 awk -F: '($1=="pub"||$1=="sub") && $2!~/[rei]/ && $12~/e/ {ok=1} END {exit !ok}' <<<"$caps" \
   || die "key $RECIPIENT has no usable encryption (sub)key; add one or name a key that has it"
+# 2026-12-11 (operator: post-quantum backups): GnuPG encrypts to the key's newest usable encryption subkey, so once the
+# recipient key carries a Kyber subkey (ky768_cv25519 = ML-KEM-768 + X25519, GnuPG 2.5) every new object is
+# post-quantum. GnuPG 2.4 can neither use nor decrypt Kyber, so a Kyber recipient with an older gpg refuses to run.
+# BACKUP_DIRECT_REQUIRE_PQ=1 makes a Kyber subkey mandatory. Older objects stay readable with the classic subkey.
+GPG_VERSION="$("${GPG[0]}" --version 2>/dev/null | awk 'NR==1 {print $NF}')"
+PQ="$(awk -F: '($1=="pub"||$1=="sub") && $2!~/[rei]/ && $12~/e/ && ($4==8 || $17~/^ky/) {print "yes"; exit}' <<<"$caps")"
+if [[ "$PQ" == yes ]]; then
+  [[ "$GPG_VERSION" =~ ^([0-9]+)\.([0-9]+) ]] && (( BASH_REMATCH[1] > 2 || (BASH_REMATCH[1] == 2 && BASH_REMATCH[2] >= 5) )) \
+    || die "key $RECIPIENT has a Kyber subkey but gpg is ${GPG_VERSION:-unknown}; GnuPG 2.5 or later is needed (/usr/local/bin first on PATH)"
+elif [[ "$(setting BACKUP_DIRECT_REQUIRE_PQ 0)" == 1 ]]; then
+  die "BACKUP_DIRECT_REQUIRE_PQ=1 but key $RECIPIENT has no Kyber (post-quantum) encryption subkey"
+fi
+log "encryption: GnuPG ${GPG_VERSION:-unknown}, recipient ${RECIPIENT:0:16}, post-quantum (Kyber) subkey: ${PQ:-no}"
 encrypt() { "${GPG[@]}" --trust-model always --compress-algo none --encrypt --recipient "$RECIPIENT" --output -; }
 
 if [[ "$DRY" == 1 ]]; then
