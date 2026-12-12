@@ -12,5 +12,7 @@ the DNS repo (`lists/gig-apps/`).
   Nothing pushes to this repository automatically.
 - **Read only**: nothing in this repository reads these files at runtime. The live Pi-hole is the source of truth;
   these files are its record.
+- **Licence:** `doh-ip4.txt` is GPL-3.0 (from HaGeZi's `ips/doh.txt`; see `NOTICE-doh-ip4.md` and
+  `LICENSE-GPL-3.0.txt`). The rest of this folder is under the repository's licence.
 - `tests/scripts/test_pihole_lists.py` checks the format, that `lists.json` matches the text files, and that no
   local, private or tailnet entry is present.
