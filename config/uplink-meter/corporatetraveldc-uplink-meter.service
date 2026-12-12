@@ -1,0 +1,14 @@
+[Unit]
+Description=CorporateTravelDC uplink meter: per-device traffic to watched domains through the exit node (config/uplink-meter, 2026-12-12)
+Documentation=file:///opt/corporatetraveldc/private/ctdi-dispatch-internal/config/uplink-meter/README.md
+After=network-online.target pihole-FTL.service
+ConditionPathExists=/usr/local/libexec/ctdc-uplink-meter/meter.py
+ConditionPathExists=/etc/nftables.d/ctdc-uplink-meter.nft
+
+[Service]
+Type=oneshot
+Environment=UPLINK_METER_DOMAINS=/usr/local/libexec/ctdc-uplink-meter/watch-domains.txt
+ExecStart=/usr/bin/python3 /usr/local/libexec/ctdc-uplink-meter/meter.py --tick
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=50

@@ -1,0 +1,9 @@
+[Unit]
+Description=Uplink meter, every minute (config/uplink-meter; 2026-12-12)
+
+[Timer]
+OnCalendar=*-*-* *:*:30
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target

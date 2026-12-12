@@ -1,0 +1,8 @@
+# config/uplink-meter/watch-domains.txt -- domains whose answered addresses the uplink meter counts traffic to.
+# One suffix per line; a suffix matches itself and every subdomain. Answers for a CNAME target reached from one of
+# these are counted too. Operator 2026-12-12: Uber's own domains (Record My Ride upload check).
+uber.com
+ubercdn.net
+uberinternal.com
+uber.net
+ubr.to
