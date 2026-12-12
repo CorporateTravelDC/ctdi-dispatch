@@ -117,6 +117,12 @@ land_guarded() {   # land_guarded NAME PATCH SHA "MSG" "TESTS" [PRE_DRIFT_FN]
   echo; echo "######## $name  ($(date -u +%H:%MZ))  [guarded land]"
   gate "$name"
   echo "${sha}  ${patch}" | sha256sum -c - || return 1
+  # 2026-12-12 (operator): no land inside the Debian snapshot repin window (6 h or less left, or expired), except the
+  # repin itself. rfix1212 landed and signed, then died at the image build on the expired pin and took its chain down.
+  if [[ "$name" != aptsnap* && "${ALLOW_EXPIRED_SNAPSHOT:-0}" != 1 && -f scripts/build/apt-snapshot-guard.py ]]; then
+    APT_GUARD_ROLLOUT_REFUSE_HOURS="${APT_GUARD_URGENT_HOURS:-6}" python3 scripts/build/apt-snapshot-guard.py --check-rollout </dev/null \
+      || { echo "!! $name: inside the Debian snapshot repin window; run the repin relay printed above first. Nothing landed."; return 1; }
+  fi
   [[ -z "$(git status --porcelain)" ]] || { echo "!! the live checkout is not clean; nothing done:"; git status --porcelain | sed -n '1,10p'; return 1; }
   idx="$(mktemp)"; GIT_INDEX_FILE="$idx" git read-tree HEAD
   GIT_INDEX_FILE="$idx" git apply -R --cached --check "$patch" 2>/dev/null && rc=0 || rc=$?; rm -f "$idx"

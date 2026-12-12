@@ -254,6 +254,17 @@ for row in "${ROLLOUT[@]}"; do
   echo
 done
 
+# 2026-12-12 (operator hard rule): a FULL rollout (the Debian snapshot repin runs one) also rebuilds and re-pulls every
+# image no row above covers -- disabled, on-demand and isolated stacks -- images only, no unit touched.
+if [[ -z "$SKIP_UNITS" && $FROM_REFRESH != 1 ]]; then
+  echo "################ images outside the rollout rows (disabled / on-demand / isolated) ################"
+  if ! "$REPO/scripts/build/refresh-dormant-images.sh"; then
+    SUMMARY+=("images outside the rollout rows: FAILED (see above)")
+    echo "################ summary ################"; printf '%s\n' "${SUMMARY[@]}"; exit 1
+  fi
+  SUMMARY+=("images outside the rollout rows: rebuilt and re-pulled")
+fi
+
 echo "################ summary ################"
 printf '%s\n' "${SUMMARY[@]}"
 echo

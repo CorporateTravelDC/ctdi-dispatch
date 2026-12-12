@@ -62,6 +62,7 @@ import subprocess
 import sys
 import tempfile
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -266,30 +267,64 @@ def read_env_var(name: str, path: Path) -> str:
     return ""
 
 
-def alert(st: dict, key: str, title: str, msg: str, priority: int) -> None:
+HOT_TOPIC = "hot-alerts"
+PUSHOVER_API = "https://api.pushover.net/1/messages.json"
+
+
+def _post_ntfy(base: str, topic: str, token: str, title: str, msg: str, priority: int) -> bool:
+    req = urllib.request.Request(f"{base}/{topic}", data=msg.encode(), method="POST",
+                                 headers={"Title": title, "Priority": str(priority), "Tags": "package,rotating_light"})
+    if token:
+        req.add_header("Authorization", f"Bearer {token}")
+    try:
+        urllib.request.urlopen(req, timeout=5).close()  # noqa: S310 (operator's own ntfy)
+        return True
+    except (urllib.error.URLError, OSError):
+        return False
+
+
+def _post_pushover(title: str, msg: str) -> bool:
+    """Pushover Emergency (priority 2: repeats until acknowledged); within Pushover's 250/1024 limits."""
+    tok = read_env_var("PUSHOVER_TOKEN", SECRETS_FILE)
+    user = read_env_var("PUSHOVER_USER_KEY", SECRETS_FILE)
+    if not (tok and user):
+        return False
+    data = urllib.parse.urlencode({"token": tok, "user": user, "title": title[:250], "message": msg[:1024],
+                                   "priority": 2, "retry": 60, "expire": 3600, "sound": "siren"}).encode()
+    try:
+        urllib.request.urlopen(urllib.request.Request(PUSHOVER_API, data=data, method="POST"), timeout=10).close()  # noqa: S310
+        return True
+    except (urllib.error.URLError, OSError):
+        return False
+
+
+def alert(st: dict, key: str, title: str, msg: str, priority: int, loud: bool = False) -> None:
+    """2026-12-12 (operator, after the 12-12 15:23Z expiry stopped a rollout): `loud` alerts (6 h or less left,
+    or expired) repeat every run instead of once, go to hot-alerts as well as the ops topic, and fire a Pushover
+    Emergency. The once-per-stage alerts on ops-health alone went unnoticed for 48 h."""
     sent = st.setdefault("alerts_sent", [])
     if key in sent:
         return
     sent.append(key)
     del sent[:-40]
+    base = read_env_var("NTFY_BASE_URL", ENV_FILE) or "http://127.0.0.1:2586"
+    topic = read_env_var("NTFY_OPS_TOPIC", ENV_FILE) or "ops-health"
+    topics = [topic] + ([HOT_TOPIC] if loud and HOT_TOPIC != topic else [])
     sink = os.environ.get("APT_GUARD_NTFY_LOG")
     if sink:
         with open(sink, "a") as fh:
-            fh.write(json.dumps({"key": key, "title": title, "priority": priority, "msg": msg}) + "\n")
+            fh.write(json.dumps({"key": key, "title": title, "priority": priority, "msg": msg,
+                                 "topics": topics, "pushover": loud}) + "\n")
         log(f"alert ({priority}) {title}")
         return
-    base = read_env_var("NTFY_BASE_URL", ENV_FILE) or "http://127.0.0.1:2586"
-    topic = read_env_var("NTFY_OPS_TOPIC", ENV_FILE) or "ops-health"
     token = read_env_var("NTFY_TOKEN", SECRETS_FILE).split(":", 1)[0]
-    req = urllib.request.Request(f"{base}/{topic}", data=msg.encode(), method="POST",
-                                 headers={"Title": title, "Priority": str(priority), "Tags": "package"})
-    if token:
-        req.add_header("Authorization", f"Bearer {token}")
-    try:
-        urllib.request.urlopen(req, timeout=5).close()  # noqa: S310 (operator's own ntfy)
-        log(f"alert ({priority}) {title}")
-    except (urllib.error.URLError, OSError):
-        log(f"warn: ntfy send failed (token_set={'yes' if token else 'no'})")
+    ok = [t for t in topics if _post_ntfy(base, t, token, title, msg, priority)]
+    po = _post_pushover(title, msg) if loud else None
+    if ok:
+        log(f"alert ({priority}) {title} -> {','.join(ok)}" + ("" if po is None else f"; pushover {'sent' if po else 'FAILED'}"))
+    else:
+        log(f"warn: ntfy send failed (token_set={'yes' if token else 'no'})"
+            + ("" if po is None else f"; pushover {'sent' if po else 'FAILED'}"))
 
 
 # --- prefetch ------------------------------------------------------------------------------------
@@ -505,10 +540,14 @@ def run() -> int:
               + f"Relay runners apply it first once {APPLY_HOURS} h or less remain.", prio)
     elif level:
         when = "has EXPIRED" if level == "expired" else f"expires {iso(expiry)}"
-        alert(st, f"{pin}:{level}", f"Debian snapshot pin {when}",
+        loud = level in ("urgent", "expired")
+        hour = dt.datetime.fromtimestamp(now, dt.timezone.utc).strftime("%Y%m%dT%H")
+        alert(st, f"{pin}:{level}" + (f":{hour}" if loud else ""),
+              ("REPIN NOW: " if loud else "") + f"Debian snapshot pin {when}",
               f"Pin {pin} {when}; repin due ({left_h:.0f} h left). "
               + (f"Ready to run (or start any relay runner, which runs it first): bash {relay}" if relay
-                 else "No relay prepared; see the log."), prio)
+                 else "No relay prepared; see the log.")
+              + (" Every relay refuses to land until the repin runs." if loud else ""), prio, loud=loud)
     save_state(st)
     return 0
 

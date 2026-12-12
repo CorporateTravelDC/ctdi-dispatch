@@ -378,3 +378,71 @@ def test_check_rollout_flags_a_stopped_timer_and_a_due_repin(tmp_path):
     assert "has not run since" not in r.stdout
     r2, _, _ = _run(tmp_path, "--check-rollout", repo=repo, now=NOW + 13 * 3600)
     assert r2.returncode == 0 and "has not run since" in r2.stdout
+
+
+def test_urgent_and_expired_alerts_are_loud_and_repeat_hourly(tmp_path):
+    # 2026-12-12: once-per-stage ops-health alerts went unnoticed; inside 6 h (and after expiry) every hourly run
+    # alerts again, on hot-alerts too, with a Pushover Emergency.
+    fx = tmp_path / "fx"
+    _fixture(fx, PIN, SEC_EXPIRY, UPD_EXPIRY)
+    repo = _repo(tmp_path)
+    for h in (5, 4, -1):
+        _run(tmp_path, repo=repo, now=SEC_EXPIRY - h * 3600)
+    loud = [x for x in _alerts(tmp_path) if x["priority"] == 5]
+    assert len(loud) == 3
+    assert all(x["pushover"] and "hot-alerts" in x["topics"] and x["title"].startswith("REPIN NOW") for x in loud)
+    _run(tmp_path, repo=repo, now=SEC_EXPIRY + 3600 + 60)          # same hour as the last run: no repeat
+    assert len([x for x in _alerts(tmp_path) if x["priority"] == 5]) == 3
+
+
+def test_48h_warning_stays_quiet_and_off_hot_alerts(tmp_path):
+    _fixture(tmp_path / "fx", PIN, SEC_EXPIRY, UPD_EXPIRY)
+    _run(tmp_path, now=SEC_EXPIRY - 40 * 3600)
+    (a,) = _alerts(tmp_path)
+    assert a["topics"] == ["ops-health"] and a["pushover"] is False
+
+
+def test_guarded_land_refuses_inside_the_repin_window_except_the_repin():
+    lib = (ROOT / "scripts/lib/guarded-land.sh").read_text()
+    i = lib.index("repin window")
+    block = lib[i - 400:i + 900]
+    assert 'APT_GUARD_ROLLOUT_REFUSE_HOURS="${APT_GUARD_URGENT_HOURS:-6}"' in block
+    assert '"$name" != aptsnap*' in block and "--check-rollout" in block
+    assert lib.index("repin window") < lib.index("git worktree add --detach")    # before anything is applied
+
+
+
+def _dormant_plan():
+    r = subprocess.run(["bash", str(ROOT / "scripts/build/refresh-dormant-images.sh"), "--list"],
+                       capture_output=True, text=True, timeout=120, env=dict(os.environ, REPO=str(ROOT)))
+    assert r.returncode == 0, r.stdout + r.stderr
+    return r.stdout
+
+
+def test_every_pinned_containerfile_and_quadlet_image_is_refreshed_on_a_full_rollout():
+    # 2026-12-12 (operator hard rule): every repin rebuilds every image, internal and external, disabled ones included.
+    import re as _re
+    rollout = (ROOT / "scripts/serialized-rollout.sh").read_text()
+    rows = [r.split("|") for r in _re.findall(r'^  "([^"]+)"', rollout, _re.M)]
+    plan = _dormant_plan()
+    built = {f[4] for f in rows if len(f) > 4 and f[4]} | set(_re.findall(r"<- (\S+)", plan))
+    pinned = {p.name for p in ROOT.rglob("Containerfile*")
+              if "retired" not in str(p) and "node_modules" not in str(p)
+              and _re.search(r"^ARG APT_SNAPSHOT=", p.read_text(), _re.M)}
+    assert pinned and pinned <= built, sorted(pinned - built)
+    covered = {f[2] for f in rows if len(f) > 2} | set(_re.findall(r"^(?:build|pull)\s+(\S+)", plan, _re.M))
+    quadlet = set()
+    for q in (ROOT / ".config/containers/systemd").rglob("*.container"):
+        if "retired" not in str(q):
+            m = _re.search(r"^Image=(\S+)", q.read_text(), _re.M)
+            if m:
+                quadlet.add(m.group(1))
+    assert quadlet and quadlet <= covered, sorted(quadlet - covered)
+
+
+def test_full_rollout_calls_the_image_only_refresh_and_it_never_touches_units():
+    rollout = (ROOT / "scripts/serialized-rollout.sh").read_text()
+    assert 'if [[ -z "$SKIP_UNITS" && $FROM_REFRESH != 1 ]]' in rollout and "refresh-dormant-images.sh" in rollout
+    body = "\n".join(l for l in (ROOT / "scripts/build/refresh-dormant-images.sh").read_text().splitlines()
+                     if not l.lstrip().startswith("#"))
+    assert "systemctl" not in body and "podman run" not in body and "podman start" not in body
