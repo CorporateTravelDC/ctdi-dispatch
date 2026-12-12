@@ -6504,7 +6504,8 @@ def init_db_v53() -> None:
             CREATE INDEX IF NOT EXISTS idx_ais_sample_mmsi ON ais_sample_positions(mmsi, observed_at);
         """)
 
-def analyze_flight_number_patterns(min_samples: int = 5, dominance_threshold: float = 0.85) -> dict:
+def analyze_flight_number_patterns(min_samples: int = 5, dominance_threshold: float = 0.85,
+                                   window_days: int = 30, now: float | None = None) -> dict:
     """Phase 2 mining over flight_events (30-day live window, operating-
     carrier data only -- flight_events is FDPS/FIXM, it has never carried a
     marketing code, see get_flight_plan_by_flight_num\'s docstring). Produces:
@@ -6514,22 +6515,27 @@ def analyze_flight_number_patterns(min_samples: int = 5, dominance_threshold: fl
     (b) block_histogram -- per-airline flight-number-range (bucketed by
         1000) observation counts, for spotting mainline-vs-regional-block
         numbering conventions.
-    Computed on demand -- flight_events is retention-capped at 30 days live
-    (see flight_events_retention_archival_20260727), so a full scan stays
-    cheap. No cron/materialization needed yet; revisit if this gets slow.
+    2026-12-12: the old full-table scan pulled every row into Python and hit
+    the statement timeout (12-06, 12-09, 12-11; flight_events was 7.1 GB).
+    The window is now explicit (`window_days` on the updated_at index) and
+    the counting happens in SQL, one row per (airline, flight_num, origin,
+    destination); the results for the same rows are unchanged.
     """
     from collections import defaultdict, Counter
 
+    cutoff = (time.time() if now is None else now) - window_days * 86400
     with conn() as c:
         rows = c.execute("""
-            SELECT airline, flight_num, origin, destination
+            SELECT airline, flight_num, origin, destination, COUNT(*) AS n
             FROM flight_events
             WHERE airline IS NOT NULL AND flight_num IS NOT NULL
-        """).fetchall()
+              AND updated_at >= ?
+            GROUP BY airline, flight_num, origin, destination
+        """, (cutoff,)).fetchall()
 
     by_key = defaultdict(Counter)
     for r in rows:
-        by_key[(r["airline"], r["flight_num"])][(r["origin"], r["destination"])] += 1
+        by_key[(r["airline"], r["flight_num"])][(r["origin"], r["destination"])] += int(r["n"])
 
     route_locks = []
     for (airline, flight_num), counter in by_key.items():
@@ -6559,7 +6565,7 @@ def analyze_flight_number_patterns(min_samples: int = 5, dominance_threshold: fl
     return {
         "route_locks": route_locks,
         "block_histogram": block_hist,
-        "sample_window": "flight_events live retention (30d)",
+        "sample_window": f"flight_events updated in the last {window_days}d",
         "generated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
     }
 
