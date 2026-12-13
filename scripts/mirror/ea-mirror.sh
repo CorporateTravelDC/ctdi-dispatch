@@ -153,13 +153,17 @@ SELECT 'aeroapi', call_day, purpose, coalesce(http_status::text, '-'), coalesce(
 SELECT 'lead', d, field, count(*), round(percentile_cont(0.5) WITHIN GROUP (ORDER BY lead_min)::numeric, 0),
        round(percentile_cont(0.1) WITHIN GROUP (ORDER BY lead_min)::numeric, 0)
   FROM (SELECT o.field, substr(min(o.observed_at), 1, 10) AS d,
-               extract(epoch FROM (max(fe.arrival_time_ts) - min(o.observed_at)::timestamptz)) / 60.0 AS lead_min
+               extract(epoch FROM (max(fe.on_ts) - min(o.observed_at)::timestamptz)) / 60.0 AS lead_min
           FROM gate_baggage_observations o
-          JOIN LATERAL (SELECT to_timestamp(f.arrival_time) AS arrival_time_ts FROM flight_events f
-                         WHERE f.airline = o.carrier AND f.flight_num = o.flight_num AND f.destination = o.destination
-                           AND f.arrival_time IS NOT NULL
-                           AND abs(f.arrival_time - extract(epoch FROM o.observed_at::timestamptz)) < 86400
-                         ORDER BY abs(f.arrival_time - extract(epoch FROM o.observed_at::timestamptz)) LIMIT 1) fe ON true
+          -- 2026-12-13: flight_events.arrival_time is mostly NULL (the first run returned no rows); the landing time
+          -- is the OOOI ON time, matched by carrier and number, nearest within a day (airport codes differ in form).
+          JOIN LATERAL (SELECT f.airline_on_time::timestamptz AS on_ts FROM flight_ooooi_times f
+                         WHERE f.airline = o.carrier AND f.flight_num = o.flight_num
+                           AND f.airline_on_time ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2}'
+                           AND abs(extract(epoch FROM f.airline_on_time::timestamptz)
+                                   - extract(epoch FROM o.observed_at::timestamptz)) < 86400
+                         ORDER BY abs(extract(epoch FROM f.airline_on_time::timestamptz)
+                                      - extract(epoch FROM o.observed_at::timestamptz)) LIMIT 1) fe ON true
          WHERE o.side = 'arrival' AND o.field IN ('baggage', 'gate')
            AND o.observed_at >= to_char(now() - interval '21 days', 'YYYY-MM-DD')
          GROUP BY o.leg_key, o.field) x

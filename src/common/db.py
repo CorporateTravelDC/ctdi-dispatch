@@ -6508,6 +6508,21 @@ def init_db_v53() -> None:
             CREATE INDEX IF NOT EXISTS idx_ais_sample_mmsi ON ais_sample_positions(mmsi, observed_at);
         """)
 
+_BATCH_TIMEOUT_RE = re.compile(r"^[1-9][0-9]{0,6}(ms|s|min)$")
+
+
+def batch_statement_timeout(c, value: str) -> bool:
+    """SET LOCAL statement_timeout for this transaction only, on Postgres; a no-op on the sqlite test path. Bounded,
+    never 0 (unbounded). Returns True when issued."""
+    from common import db_backend
+    if db_backend.backend() != "postgres":
+        return False
+    if not _BATCH_TIMEOUT_RE.match(value):
+        raise ValueError(f"batch timeout must be <n>ms|s|min, got {value!r}")
+    c.execute(f"SET LOCAL statement_timeout = '{value}'")
+    return True
+
+
 def analyze_flight_number_patterns(min_samples: int = 5, dominance_threshold: float = 0.85,
                                    window_days: int = 30, now: float | None = None) -> dict:
     """Phase 2 mining over flight_events (30-day live window, operating-
@@ -6529,6 +6544,10 @@ def analyze_flight_number_patterns(min_samples: int = 5, dominance_threshold: fl
 
     cutoff = (time.time() if now is None else now) - window_days * 86400
     with conn() as c:
+        # 2026-12-13: still timed out at 21:06Z with the window -- flight_events keeps ~30-35 days, so a 30-day window
+        # is nearly the whole 7 GB table, and the platform statement_timeout is 60s. A bounded batch limit for this
+        # one transaction (SET LOCAL reverts at commit), the semantic compile's D6 pattern.
+        batch_statement_timeout(c, "15min")
         rows = c.execute("""
             SELECT airline, flight_num, origin, destination, COUNT(*) AS n
             FROM flight_events

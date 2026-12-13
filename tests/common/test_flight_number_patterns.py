@@ -49,3 +49,21 @@ def test_below_min_samples_is_not_a_lock():
     out = db.analyze_flight_number_patterns(min_samples=5, now=NOW)
     assert not [x for x in out["route_locks"] if x["flight_num"] == "777"]
     assert out["sample_window"] == "flight_events updated in the last 30d"
+
+
+def test_batch_timeout_is_set_local_on_postgres_only(monkeypatch):
+    """2026-12-13: the digest's GROUP BY gets a bounded per-transaction limit on Postgres; sqlite is untouched."""
+    import pytest
+    from common import db_backend
+    seen = []
+    class C:
+        def execute(self, sql):
+            seen.append(sql)
+    monkeypatch.setattr(db_backend, "backend", lambda: "sqlite")
+    assert db.batch_statement_timeout(C(), "15min") is False and seen == []
+    monkeypatch.setattr(db_backend, "backend", lambda: "postgres")
+    assert db.batch_statement_timeout(C(), "15min") is True
+    assert seen == ["SET LOCAL statement_timeout = '15min'"]
+    for bad in ("0", "15", "1h", "15min; DROP"):
+        with pytest.raises(ValueError):
+            db.batch_statement_timeout(C(), bad)
