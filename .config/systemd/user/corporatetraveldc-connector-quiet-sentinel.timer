@@ -1,0 +1,12 @@
+[Unit]
+Description=Agent connector check -- hourly (each connector and state pushed at most once per UTC day)
+# no Requires=/Wants= on the service (docs/BOOT_STORM_TIMER_REQUIRES.md)
+
+[Timer]
+OnCalendar=*-*-* *:35:00
+RandomizedDelaySec=5min
+# a few indexed reads, not load-gated; a run missed during downtime is worth one catch-up
+Persistent=true
+
+[Install]
+WantedBy=timers.target

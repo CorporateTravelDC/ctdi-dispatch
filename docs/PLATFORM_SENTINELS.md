@@ -26,6 +26,7 @@ directly on `ops-health` (and by email where stated).
 | 4 | per-centre first messages | `corporatetraveldc-artcc-sentinel.timer` | daily 05:10Z + up to 15 min, previous UTC day | a centre's first-message count down more than 60 % against its trailing median, or at zero |
 | 5 | agent lapse | `corporatetraveldc-agent-lapse-sentinel.timer` | every 30 min | 6 h nudge, 12 h email, 24 h escalation; dismissal by SSH or the console. ChatGPT is excluded since 2026-11-27 (kept by #6) |
 | 6 | cloud-agent link keeper | `corporatetraveldc-gateway-hold-sentinel.timer` | every 6 h | a week before a hold or refresh grant lapses; a watched connector with no hold (weekly); the Cowork daily check-in tripwire (30 h quiet) |
+| 7 | agent connector check | `corporatetraveldc-connector-quiet-sentinel.timer` | hourly | every enabled connector's newest session unlinked, revoked, dormant, or quiet (no call or renewal for 26 h; per connector in `config/agent-gateway/connector-quiet.json`); once per connector, state and UTC day, ops-health p4; states the link keeper already reports are left to it (2026-12-13) |
 
 Every run is fail-soft: an error is logged with its reason, the run exits 0, and the next timer run
 retries. The two daily reports skip a run while load1 is 24 or more. Times are UTC with ET beside

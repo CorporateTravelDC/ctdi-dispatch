@@ -233,6 +233,9 @@ KINDS: dict[tuple[str, str], Rule] = {
     ("platform_ops", "gateway_relink_due"): _S(first=4, identity=("slug", "key")),
     ("platform_ops", "gateway_hold_missing"): _S(first=2, identity=("slug", "key")),
     ("platform_ops", "gateway_link_quiet"): _S(first=3, identity=("slug", "key")),
+    # 2026-12-13 every enabled connector's newest session (common.connector_quiet): unlinked / revoked / dormant / quiet,
+    # once per connector, state and UTC day
+    ("platform_ops", "connector_quiet"): _S(first=4, identity=("slug", "key")),
     # 2026-12-06 (operator): a SWIM message carrying a watch's own identity rejected on airports, or
     # FDPS/TFMS/TBFM disagreeing on the destination (common.flight_mismatch). Once per watch and occurrence.
     ("platform_ops", "flight_match_mismatch"): _S(first=3, identity=("state", "occurrence")),

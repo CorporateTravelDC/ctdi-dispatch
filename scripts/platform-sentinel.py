@@ -7,6 +7,7 @@ operator's user units (corporatetraveldc-*-sentinel timers); see common/platform
   platform-sentinel.py artcc [--day YYYY-MM-DD]               per-centre FDPS first-message sentinel
   platform-sentinel.py agent-lapse run|status                 agent-lapse sentinel
   platform-sentinel.py gateway-hold run|status                cloud-agent link keeper (holds, grants, tripwire)
+  platform-sentinel.py connector-quiet run|status|dry        every enabled connector's newest session, hourly
   platform-sentinel.py nas-tripwire [--no-push]               NAS disruption tripwire (spec v4 0103), every 10 min
   platform-sentinel.py agent-lapse dismiss --account X [--for 24h] --reason TEXT
                                                               (use scripts/ctdc-agent-lapse.sh)
@@ -41,6 +42,7 @@ def main(argv=None) -> int:
     lp.add_argument("--by"); lp.add_argument("--via", default="ssh")
     gh = sub.add_parser("gateway-hold"); gh.add_argument("action", choices=("run", "status"))
     nt = sub.add_parser("nas-tripwire"); nt.add_argument("--no-push", action="store_true")
+    cq = sub.add_parser("connector-quiet"); cq.add_argument("action", choices=("run", "status", "dry"))
     args = ap.parse_args(argv)
 
     if args.cmd == "gateway-hold":
@@ -50,6 +52,17 @@ def main(argv=None) -> int:
         for r in gateway_hold.current():
             print(f"{r['slug']:<10} {r['status']:<12} hold {ps.fmt(r.get('hold_until'))}  grant {ps.fmt(r.get('grant_until'))}  "
                   f"renewed {ps.fmt(r.get('last_renewal_at'))}  call {ps.fmt(r.get('last_call_at'))}")
+        return 0
+
+    if args.cmd == "connector-quiet":
+        from common import connector_quiet as cq_mod
+        if args.action == "run":
+            return ps.run_safely("connector-quiet", cq_mod.run)
+        if args.action == "dry":
+            for d in cq_mod.run(push=False):
+                print(f"would push: {d['slug']:<14} {d['state']}")
+        for r in cq_mod.assess():
+            print(f"{r['slug']:<14} {r['state']:<9} last {ps.fmt(r.get('last'))}")
         return 0
 
     if args.cmd == "nas-tripwire":

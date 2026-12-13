@@ -1,0 +1,7 @@
+[Unit]
+Description=Agent connector check: every enabled connector's newest session -- unlinked, revoked, dormant or quiet (2026-12-13)
+
+[Service]
+Type=oneshot
+Nice=10
+ExecStart=/usr/bin/python3 /opt/corporatetraveldc/private/ctdi-dispatch-internal/scripts/platform-sentinel.py connector-quiet run

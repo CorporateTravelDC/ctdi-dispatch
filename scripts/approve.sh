@@ -74,10 +74,19 @@ def explain(r):
         "connector-link": ("An agent connector (OAuth client) asking to be linked to an agent account.",
                            "Approve only if you are linking that connector right now.",
                            "APPROVE: the connector can act as that agent, within its scopes. DENY: no link."),
-        "connector-hold": ("A request to hold (freeze) an agent connector.", "Containment step.",
-                           "APPROVE: the connector stops working until thawed. DENY: it stays active."),
+        # 2026-12-13: was "hold (freeze) ... the connector stops working until thawed" -- the opposite of what a hold
+        # does (common.agent_gateway.on_approval_resolved: status held, refresh grant kept open to the hold's end).
+        "connector-hold": (f"A HOLD on agent connector {c.get('connector')!r} ({c.get('account')}): keep our side of its link open"
+                           f" until {time.strftime('%Y-%m-%d %H:%MZ', time.gmtime(c['hold_until'])) if c.get('hold_until') else '?'}.",
+                           "Approve if you want this agent's link to survive a quiet spell or a vendor outage without a re-link.",
+                           "APPROVE: the session is held (never marked dormant) and its refresh grant stays valid to that date; "
+                           "the agent keeps working as soon as the vendor calls again. DENY: no hold; after a quiet spell the "
+                           "session goes dormant, and once its refresh grant idles out the vendor must re-link."),
+        # 2026-12-13: thaw only unfreezes; kill-all also revoked every connection and disabled every connector
+        # (common.agent_gateway.kill_all), and nothing re-enables them.
         "gateway-thaw": ("A request to thaw the agent gateway kill switch.", "Recovery after a freeze; only if the cause is resolved.",
-                         "APPROVE: agents can call tools again. DENY: the gateway stays frozen."),
+                         "APPROVE: the gateway answers again, but every connector stays disabled and every vendor must "
+                         "re-link (agent-gateway.sh enable SLUG, then a signed connector-link). DENY: the gateway stays frozen."),
         "withheld-pass": (f"A WITHHELD-CATEGORY PASS ({', '.join(c.get('categories') or [])}) for device {c.get('device')!r}, {c.get('hours')} h, issued by {c.get('issued_by')}.",
                           "Approve ONLY if you just ran withheld.sh issue for that device; the pass shows privileged aircraft / trains / vessels on that screen.",
                           "APPROVE: the pairing code works for 10 minutes, once, and the device sees those categories until the pass expires or is revoked. DENY: no pass."),
