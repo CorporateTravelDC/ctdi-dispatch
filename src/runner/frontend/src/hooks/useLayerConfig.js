@@ -28,6 +28,7 @@ export const DEFAULT_CONFIG = {
     marine:   false,
     weather:  false,
     utm:      false,
+    nasinfra: false,  // 2026-12-13: NAS infrastructure map (spec v4 section 8); off by default
   },
   // Per-feed panel collapse state
   panels: {

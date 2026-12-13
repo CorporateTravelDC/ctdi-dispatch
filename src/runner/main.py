@@ -2838,6 +2838,9 @@ _TIER1_PATHS: frozenset[str] = frozenset({
     "api/v1/swim/positions",
     "api/v1/swim/scope",
     "api/v1/swim/last-leg",
+    # 2026-12-13 (spec v4 section 8): the NAS infrastructure map layer. Facility data only -- no aircraft
+    # identifier is read or returned -- so injecting the service token widens nothing protected.
+    "api/v1/nas/infra-map",
     # 2026-10-24: /api/map/focus identity resolution (IATA -> ICAO, codeshare,
     # tail/serial -> hex) and the airplanes.live FALLBACK contact. Both are
     # Tier 1+ only on dispatch-web (a Tier-0 caller gets 404), so the

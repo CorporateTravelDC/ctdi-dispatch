@@ -28,6 +28,8 @@ import { OSM_TILE_URL, osmTileOptions } from '../../mapTiles.js'
 import { aircraftIcon, lastSeenIcon, tooltipHtml, displayName, fmtAge, fmtAlt, SRC_LABEL } from './markers.js'
 import { TrailsStore, TrailsRenderer } from './trailsStore.js'
 import { fetchFocus, drawLeg, flyTo, matchesIdent, airportCoordTable } from './focus.js'
+import { drawNasInfra } from '../nasinfra/draw.js'
+import NasInfraBox from '../nasinfra/NasInfraBox.jsx'
 import Legend from './Legend.jsx'
 import AircraftList from './AircraftList.jsx'
 import WatchlistBadge from './WatchlistBadge.jsx'
@@ -83,6 +85,8 @@ export default function AircraftMap({ liveState }) {
   const [swimAvail,   setSwimAvail]   = useState(null)
   const [tfrCount,    setTfrCount]    = useState(0)
   const [airmetCount, setAirmetCount] = useState(0)
+  const [nasInfra,    setNasInfra]    = useState(null)   // spec v4 section 8: /api/v1/nas/infra-map answer
+  const [nasInfraErr, setNasInfraErr] = useState('')
   const [tfrExtra,    setTfrExtra]    = useState([])
   const [error,       setError]       = useState(null)
   const [selectedKey, setSelectedKey] = useState(null)
@@ -143,6 +147,7 @@ export default function AircraftMap({ liveState }) {
     g.lastSeen = L.layerGroup().addTo(map)
     g.tfr      = L.layerGroup().addTo(map)
     g.airmet   = L.layerGroup().addTo(map)
+    g.nasinfra = L.layerGroup()             // off until the nasinfra layer is toggled on
     trailsDrawRef.current = new TrailsRenderer(trailsRef.current, g.trails)
 
     map.on('moveend', () => {
@@ -447,6 +452,22 @@ export default function AircraftMap({ liveState }) {
   useVisibilityAwareInterval(refreshTfrs, 60_000)
   useVisibilityAwareInterval(refreshAirmets, 300_000)  // matches the 5-min server-side cache TTL
 
+  // 2026-12-13 (spec v4 section 8): the NAS infrastructure layer. Fetched only while the layer is on; the
+  // tripwire behind it updates every 10 min, so a 2-min refresh is plenty.
+  const nasInfraOn = layers.nasinfra === true
+  const refreshNasInfra = useCallback(async () => {
+    const g = groups.current
+    if (!g.nasinfra) return
+    try {
+      const r = await fetch('/api/dispatch/api/v1/nas/infra-map?hours=24')
+      if (!r.ok) { setNasInfraErr(r.status === 401 || r.status === 403 ? 'NAS map needs a trusted device' : `NAS map unavailable (${r.status})`); return }
+      const data = await r.json()
+      drawNasInfra(L, g.nasinfra, data)
+      setNasInfra(data); setNasInfraErr('')
+    } catch (_) { setNasInfraErr('NAS map unavailable') }
+  }, [])
+  useVisibilityAwareInterval(refreshNasInfra, 120_000, nasInfraOn)
+
   useEffect(() => {
     if (liveState?.tfr_count !== undefined) setTfrCount(liveState.tfr_count)
   }, [liveState])
@@ -469,9 +490,10 @@ export default function AircraftMap({ liveState }) {
     show(g.tracked,  layers.tracked !== false)
     show(g.tfr,      layers.tfr !== false)
     show(g.airmet,   layers.airmet !== false)
+    show(g.nasinfra, layers.nasinfra === true)
     show(g.trails,   layers.localFeed !== false || layers.tracked !== false)
     trailsDrawRef.current?.sync(wantTrail, null, { emphasis: k => k === selectedKeyRef.current })
-  }, [layers.airspace, layers.rings, layers.localFeed, layers.tracked, layers.tfr, layers.airmet, layers.trails, wantTrail])
+  }, [layers.airspace, layers.rings, layers.localFeed, layers.tracked, layers.tfr, layers.airmet, layers.nasinfra, layers.trails, wantTrail])
 
   // Panel open/close changes the map box -> tell Leaflet.
   useEffect(() => {
@@ -556,6 +578,7 @@ export default function AircraftMap({ liveState }) {
         <WatchlistBadge entries={watchEntries} onFocus={focusIdent} />
 
         <div className="acmap-corner-br">
+          {nasInfraOn && <NasInfraBox data={nasInfra} error={nasInfraErr} />}
           {listCollapsed && (
             <button className="acl-pill acls-pill" onClick={toggleList} aria-expanded="false" aria-controls="acmap-list" title="Show aircraft list">
               LIST ({aircraft.length})

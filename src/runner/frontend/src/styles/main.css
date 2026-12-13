@@ -2876,3 +2876,40 @@ body::before {
   .dd-card-rows { grid-template-columns: 1fr; }
   .dd-card-row dt { margin-top: 0.2rem; }
 }
+
+/* ── NAS infrastructure layer (spec v4 section 8; 2026-12-13) ───────────────── */
+.nasi-tooltip { border-color: var(--border-2) !important; color: #dbe7f5 !important; max-width: 320px; white-space: normal !important; }
+.nasi-tt-label { color: #9fb3c8; font-size: 0.62rem; margin: 1px 0 4px; }
+.nasi-tt-line { margin-top: 3px; } .nasi-tt-when { color: #8a94a6; font-size: 0.6rem; } .nasi-tt-more { color: #8a94a6; margin-top: 3px; }
+.nasi-tt-line.nasi-red { color: #ff7a7a; } .nasi-tt-line.nasi-amber { color: #ffc861; }
+.nasi-box { width: min(360px, calc(100vw - 20px)); background: var(--panel); border: 1px solid var(--glass-border);
+  border-radius: 8px; color: #dbe7f5; font-family: var(--font-data); font-size: 0.7rem; backdrop-filter: blur(6px); }
+.nasi-head { display: flex; align-items: center; gap: 6px; width: 100%; padding: 6px 8px; background: none; border: 0;
+  color: inherit; font: inherit; cursor: pointer; text-align: left; }
+.nasi-head:focus-visible { outline: 2px solid var(--cyan); outline-offset: 1px; }
+.nasi-title { font-weight: 700; letter-spacing: .08em; color: var(--cyan); margin-right: auto; }
+.nasi-pill { padding: 1px 6px; border: 1px solid var(--border); border-radius: 10px; color: #9fb3c8; }
+.nasi-pill.nasi-red { color: #ff7a7a; border-color: rgba(255, 59, 59, .5); }
+.nasi-caret { color: #9fb3c8; }
+.nasi-banner { padding: 5px 8px; font-weight: 700; }
+.nasi-banner-watch { background: rgba(255, 176, 32, .16); color: #ffc861; }
+.nasi-banner-national { background: rgba(255, 59, 59, .2); color: #ff7a7a; }
+.nasi-body { padding: 4px 8px 8px; max-height: min(52vh, 460px); overflow-y: auto; display: grid; gap: 6px; }
+.nasi-summary { margin: 0; color: #eef4fb; font-family: var(--font-ui); font-size: 0.76rem; line-height: 1.35; }
+.nasi-note, .nasi-foot, .nasi-error { margin: 0; color: #8a94a6; }
+.nasi-error { color: #ffc861; }
+.nasi-kinds, .nasi-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.nasi-kind-head { display: flex; gap: 6px; align-items: baseline; }
+.nasi-kind-label { font-weight: 700; margin-right: auto; } .nasi-kind-level { color: #9fb3c8; }
+.nasi-level-elevated .nasi-kind-level { color: #ffc861; } .nasi-level-high .nasi-kind-level,
+.nasi-level-extreme .nasi-kind-level { color: #ff7a7a; }
+.nasi-strip { position: relative; height: 8px; margin: 4px 0; background: rgba(255, 255, 255, .05); border-radius: 4px; }
+.nasi-band { position: absolute; top: 0; bottom: 0; background: rgba(0, 212, 255, .18); border-radius: 4px; }
+.nasi-p99, .nasi-max { position: absolute; top: -2px; bottom: -2px; width: 2px; background: #ffc861; }
+.nasi-max { background: #ff7a7a; }
+.nasi-now { position: absolute; top: -1px; width: 10px; height: 10px; margin-left: -5px; border-radius: 50%;
+  background: var(--cyan); box-shadow: var(--cyan-glow); }
+.nasi-help { margin: 0; color: #8a94a6; font-family: var(--font-ui); font-size: 0.66rem; line-height: 1.3; }
+.nasi-sites { margin: 0; color: #9fb3c8; }
+.nasi-h { margin: 4px 0 0; font-size: 0.68rem; letter-spacing: .06em; color: #9fb3c8; text-transform: uppercase; }
+@media (max-width: 600px) { .nasi-body { max-height: 40vh; } .nasi-box { font-size: 0.66rem; } }

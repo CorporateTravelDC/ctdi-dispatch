@@ -16,6 +16,7 @@ const LAYERS = [
   { key: 'tfr',       icon: '⊘', label: 'TFR Rings',   title: 'TFR restriction circles' },
   { key: 'airmet',    icon: '▲', label: 'AIRMET/SIGMET', title: 'FAA aviation hazards (icing, turbulence, IFR, convective, mtn obscuration)' },
   { key: 'airspace',  icon: '⬡', label: 'Airspace',    title: 'FRZ / SFRA boundaries' },
+  { key: 'nasinfra',  icon: '⚠', label: 'NAS Infra',   title: 'FAA infrastructure: links, TBFM interfaces, centres, equipment restrictions (last 24 h)' },
   { key: 'rings',     icon: '◯', label: 'Range Rings', title: '50 / 100 / 150 / 250 nm rings, receiver range and SWIM area' },
   { key: 'trains',    icon: '⟹', label: 'Trains',      title: 'NEC train positions' },
   { key: 'marine',    icon: '⚓', label: 'Marine',      title: 'AIS vessel positions' },
