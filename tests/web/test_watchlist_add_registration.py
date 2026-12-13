@@ -154,3 +154,24 @@ def test_fresh_plan_with_contradicting_origin_still_rejected(route):
     out = _add(route, identifier="ZZQ4605", origin="DCA", destination="ORD")
     stored = _stored(out["id"])
     assert (stored["hex_id"], stored["registration"]) == (None, None)
+
+
+def test_stale_plan_to_another_airport_never_fills_the_origin(route):
+    # 2026-12-13 (a private-aircraft watch): a month-old plan for the same registration, to a different
+    # destination, filled the origin of a watch sent to KIAD; the real leg's plan then failed the airport match.
+    raw = "<MessageCollection><message><flight><flightIdentification aircraftIdentification=\"N000TS\"/></flight></message></MessageCollection>"
+    db.upsert_flight_event("S-T", None, None, "MYNN", "MYAM", None, None, None, "active",
+                           None, None, None, None, raw)
+    with db.conn() as c:
+        c.execute("UPDATE flight_events SET updated_at = updated_at - 35 * 86400 WHERE flight_id = ?", ("S-T",))
+    out = _add(route, identifier="N000TS", hex_id="000001", destination="IAD")
+    stored = _stored(out["id"])
+    assert stored["destination"] == "IAD" and stored["origin"] is None
+
+
+def test_current_plan_still_fills_a_missing_origin(route):
+    raw = "<MessageCollection><message><flight><flightIdentification aircraftIdentification=\"ZZZ4530\"/></flight></message></MessageCollection>"
+    db.upsert_flight_event("C-T", "ZZZ", "4530", "KDCA", "KORD", None, None, None, "active",
+                           None, None, None, None, raw)
+    out = _add(route, identifier="ZZZ4530", destination="ORD")
+    assert _stored(out["id"])["origin"] == "KDCA"

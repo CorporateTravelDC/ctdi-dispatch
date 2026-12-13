@@ -520,13 +520,32 @@ async def add_flight_watchlist(
                 except Exception:
                     pass
 
+    # 2026-12-13 (a private-aircraft watch stored origin MYNN): the route fill used ANY plan found, with none of the
+    # identity fill's checks -- a 11-08 MYNN->MYAM plan filled the origin of a watch the caller sent to KIAD, and a
+    # wrong origin makes the real leg's plan fail the both-airports-agree match. The plan fills a missing airport only
+    # when it is THIS leg: current, fits the dated occurrence, and neither airport contradicts the caller's.
+    route_fill_ok = False
+    if fdps_plan:
+        try:
+            from common.flight_instance import airports_agree as _agree
+            from common.flight_instance import fdps_plan_occurrence_rejection as _occ_rej
+            route_fill_ok = (_fdps_plan_is_current_leg(fdps_plan, body.scheduled_departure)
+                             and _occ_rej({"id": entry_id, "scheduled_departure": body.scheduled_departure},
+                                          fdps_plan) is None
+                             and _agree(body.origin, fdps_origin) is not False
+                             and _agree(body.destination, fdps_dest) is not False)
+        except Exception:
+            route_fill_ok = False
+    fill_origin = fdps_origin if route_fill_ok else None
+    fill_dest = fdps_dest if route_fill_ok else None
+
     entry = {
         "id": entry_id,
         "entry_type": "flight",
         "tier": "transient",
         "identifier": ident,
-        "origin": (body.origin or "").upper() or fdps_origin or None,
-        "destination": (body.destination or "").upper() or fdps_dest or None,
+        "origin": (body.origin or "").upper() or fill_origin or None,
+        "destination": (body.destination or "").upper() or fill_dest or None,
         "route_name": None,
         "scheduled_departure": body.scheduled_departure,
         "scheduled_arrival": body.scheduled_arrival,
@@ -631,8 +650,8 @@ async def add_flight_watchlist(
         response["fdps_detail"] = {
             "aircraft_type": fdps_plan.get("aircraft_type"),
             "status": fdps_plan.get("status"),
-            "origin_used": fdps_origin is not None and not body.origin,
-            "destination_used": fdps_dest is not None and not body.destination,
+            "origin_used": fill_origin is not None and not body.origin,
+            "destination_used": fill_dest is not None and not body.destination,
         }
 
     # 2026-08-20: real (not proxied) on-time departure/arrival history for
