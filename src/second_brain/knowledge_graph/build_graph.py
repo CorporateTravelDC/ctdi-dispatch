@@ -63,6 +63,7 @@ Outputs (default DIR = the live-served shared directory):
     vault-graph.html  self-contained interactive viz (template + inline data)
 """
 import argparse
+import gzip
 import json
 import logging
 import os
@@ -86,6 +87,12 @@ log = logging.getLogger(__name__)
 _PKG_DIR = os.path.dirname(os.path.abspath(__file__))
 _TEMPLATE = os.path.join(_PKG_DIR, "viz_template.html")
 _LIVE_DIR = "/var/lib/corporatetraveldc/knowledge_graph"
+# 2026-12-13: every run re-downloaded every curated note (6,366 GETs, ~25 min); under load one run passed the unit's
+# 30-min TimeoutStartSec and was killed. The fetch now keeps a cache of note text keyed by the WebDAV ETag the
+# enumeration already returns, and GETs only notes whose ETag changed. Kept OUTSIDE the served directory (only
+# graph.json and vault-graph.html are served from _LIVE_DIR), mode 0600, and written only after a complete fetch.
+_CACHE_PATH = "/var/lib/corporatetraveldc/knowledge_graph_cache/fetch-cache.json.gz"
+_LAST_ETAGS: dict[str, str] = {}
 
 WIKILINK_RE = re.compile(r"\[\[([^\]|#]+)(?:#[^\]|]*)?(?:\|[^\]]*)?\]\]")
 MARKER = "<!-- auto-wikilinks"
@@ -126,7 +133,7 @@ def enumerate_vault(sess: requests.Session) -> list[str]:
     real sub-path, never the bare root."""
     url = f"{webdav_client._base_url()}/{webdav_client.BUSINESS_ROOT}/"
     body = ('<?xml version="1.0" encoding="utf-8"?>'
-            '<d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/></d:prop>'
+            '<d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/><d:getetag/></d:prop>'
             '</d:propfind>')
     r = sess.request("PROPFIND", url, data=body, timeout=120,
                      headers={"Content-Type": "application/xml",
@@ -136,6 +143,7 @@ def enumerate_vault(sess: requests.Session) -> list[str]:
     marker = (f"/remote.php/dav/files/{webdav_client.NEXTCLOUD_USER}/"
               f"{webdav_client.BUSINESS_ROOT}/")
     paths = []
+    _LAST_ETAGS.clear()
     for resp in root.findall("{DAV:}response"):
         href = resp.find("{DAV:}href")
         rt = resp.find(".//{DAV:}resourcetype")
@@ -144,16 +152,59 @@ def enumerate_vault(sess: requests.Session) -> list[str]:
             continue
         h = requests.utils.unquote(href.text)
         if marker in h:
-            paths.append(h.split(marker, 1)[1])
+            rel = h.split(marker, 1)[1]
+            paths.append(rel)
+            et = resp.find(".//{DAV:}getetag")
+            if et is not None and et.text and et.text.strip():
+                _LAST_ETAGS[rel] = et.text.strip()
     return paths
+
+
+def load_fetch_cache(path: str = "") -> dict[str, dict]:
+    """{rel_path: {"etag": str, "text": str}} from the last complete fetch; {} when missing or unreadable."""
+    path = path or _CACHE_PATH
+    try:
+        with gzip.open(path, "rt", encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError, EOFError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    return {k: v for k, v in data.items()
+            if isinstance(v, dict) and isinstance(v.get("etag"), str) and isinstance(v.get("text"), str)}
+
+
+def save_fetch_cache(contents: dict[str, str], etags: dict[str, str], path: str = "") -> int:
+    """Atomically write the cache (0600) for every fetched note that has an ETag; returns the entry count."""
+    path = path or _CACHE_PATH
+    data = {p: {"etag": etags[p], "text": t} for p, t in contents.items() if etags.get(p)}
+    os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".fetch-cache-")
+    try:
+        os.fchmod(fd, 0o600)
+        with os.fdopen(fd, "wb") as raw, gzip.GzipFile(fileobj=raw, mode="wb", compresslevel=5) as f:
+            f.write(json.dumps(data, ensure_ascii=False).encode("utf-8"))
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+    return len(data)
 
 
 _FETCH_MAX_RETRIES = 2
 _FETCH_RETRY_BACKOFF_S = 1.5
 
 
-def fetch_all(sess: requests.Session, rel_paths: list[str]) -> dict[str, str]:
+def fetch_all(sess: requests.Session, rel_paths: list[str],
+              etags: dict[str, str] | None = None,
+              cache: dict[str, dict] | None = None) -> dict[str, str]:
     """Fetch every vault file's content over WebDAV, 8-way concurrent.
+
+    With etags (from enumerate_vault) and cache (load_fetch_cache), a note whose ETag matches its cached entry is
+    taken from the cache and not fetched; a note with no ETag is always fetched.
 
     2026-09-05 (real incident): _one() used to have no exception handling
     at all -- a single flaky file GET (requests.exceptions.ReadTimeout,
@@ -194,8 +245,16 @@ def fetch_all(sess: requests.Session, rel_paths: list[str]) -> dict[str, str]:
         return p, None  # unreachable, satisfies type checkers
 
     out: dict[str, str] = {}
+    etags, cache = etags or {}, cache or {}
+    todo = []
+    for p in rel_paths:
+        hit = cache.get(p)
+        if etags.get(p) and hit and hit["etag"] == etags[p]:
+            out[p] = hit["text"]
+        else:
+            todo.append(p)
     with ThreadPoolExecutor(max_workers=8) as ex:
-        for p, text in ex.map(_one, rel_paths):
+        for p, text in ex.map(_one, todo):
             if text is not None:
                 out[p] = text
     return out
@@ -544,13 +603,22 @@ def main() -> int:
         return 1
     print(f"vault: {len(paths)} files, fetching {len(md)} curated markdown",
           flush=True)
-    contents = fetch_all(sess, md)
-    print(f"fetched {len(contents)} readable notes", flush=True)
+    etags = dict(_LAST_ETAGS)
+    cache = load_fetch_cache() if etags else {}
+    contents = fetch_all(sess, md, etags, cache)
+    reused = sum(1 for p in md if etags.get(p) and cache.get(p, {}).get("etag") == etags[p])
+    print(f"fetched {len(contents)} readable notes ({reused} unchanged, from the cache)", flush=True)
     missing = len(set(md) - contents.keys())
     if missing:
         print(f"knowledge-graph: incomplete fetch ({missing} of {len(md)} notes missing); "
               "previous output preserved", file=sys.stderr)
         return 1
+
+    if etags:
+        try:
+            save_fetch_cache(contents, etags)
+        except OSError as e:  # the cache only saves time; a failed write never fails the compile
+            print(f"knowledge-graph: fetch cache not saved ({type(e).__name__})", file=sys.stderr)
 
     graph = build(paths, contents, require_semantic=True)
     publish_graph(graph, args.out, json_only=args.json_only)

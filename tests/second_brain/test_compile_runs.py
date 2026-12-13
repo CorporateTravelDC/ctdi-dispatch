@@ -150,3 +150,12 @@ def test_compile_unit_allows_the_measured_daytime_runtime():
     # 2026-12-03: daytime compiles take 27-31 min under load (semantic_compile_runs); 1800 s killed them
     unit = (REPO / ".config/containers/systemd/corporatetraveldc-semantic-compile-daily.container").read_text()
     assert "TimeoutStartSec=3600" in unit
+
+
+def test_failure_line_names_the_phase(index_db, tmp_path, monkeypatch, caplog):
+    """2026-12-13: a statement timeout must say which phase it died in (the phase=... lines are INFO only)."""
+    monkeypatch.setattr(sc, "assign_geometry", _fail)
+    with caplog.at_level("ERROR", logger=sc._log.name):
+        with pytest.raises(RuntimeError):
+            sc.compile_layer(db_path=index_db, sentinel_dir=str(tmp_path / "triggers"))
+    assert any("failed in phase=geometry" in r.getMessage() for r in caplog.records)

@@ -600,3 +600,20 @@ def test_arrival_leg_survives_a_resolver_error(monkeypatch):
         raise RuntimeError("db down")
     monkeypatch.setattr(ga.fi, "resolve", boom)
     assert ga.arrival_leg("QQQ456", "KCLT", "KDCA") is None
+
+
+def test_stand_census_counts_where_stands_stop(monkeypatch):
+    """2026-12-13: record_stands counts flights, stands, selections, stores and errors (counts only)."""
+    from ingest.parsers import tfdm_parser as tp
+    tp.reset_counts()
+    monkeypatch.setattr(tp, "stand_sides", lambda rec: ("departure",) if rec.get("departure_stand") else ())
+    from common import gate_assignments as ga
+    def boom(rec, sides):
+        raise ValueError("synthetic")
+    monkeypatch.setattr(ga, "record_tfdm", boom)
+    tp.record_stands({"flights": [{"departure_stand": "S1"}, {}]})
+    c = tp.counts()
+    assert c[("StandCensus", "flights")] == 2
+    assert c[("StandCensus", "with_stand")] == 1
+    assert c[("StandCensus", "selected")] == 1
+    assert c[("StandCensus", "error_ValueError")] == 1

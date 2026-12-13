@@ -106,8 +106,8 @@ def test_vault_section_reads_through_the_container_client_and_is_scanned_before_
     assert 'python3 - "${VDIRS[@]}"' in text and '< "${HERE}/vault_fetch.py"' in text
     assert "python3 -c" not in text
     conf = (_MIR / "vault-folders.conf").read_text()
-    assert "01-Sources/personal-notes/Personal-Exposure/daily|" in conf
-    assert "01-Sources/personal-notes/Personal-Exposure/weekly|" in conf
+    assert "01-Sources/personal-notes/Series/contributions/personal-exposure-daily/ctdc-agent-anthropic-cowork|" in conf
+    assert "01-Sources/personal-notes/Series/contributions/personal-exposure-weekly/ctdc-agent-anthropic-cowork|" in conf
 
 
 def test_vault_fetch_keeps_newest_n_md_and_reports_failures(monkeypatch, capsys):

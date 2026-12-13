@@ -374,18 +374,36 @@ def record_stands(parsed: dict) -> int:
     Returns the number of observations stored. Never raises."""
     n = 0
     for rec in parsed.get("flights") or ():
+        # 2026-12-13: 21 days of gate evidence held 0 swim_tfdm rows against ~5.7 M FlightData messages, and every
+        # failure below logs at DEBUG only. A stand census (counts only, in the 5-min summary line) shows where the
+        # stands stop: published by a DC aerodrome, carrying a stand, selected, stored, or an error by type.
+        _census("flights")
+        if rec.get("aerodrome") in DC_AIRPORTS:
+            _census("dc_aerodrome")
+        if rec.get("departure_stand") or rec.get("arrival_stand"):
+            _census("with_stand")
         sides = stand_sides(rec)
         if not sides:
             continue
+        _census("selected")
         try:
             from common import gate_assignments as ga
             _key, res = ga.record_tfdm(rec, sides=sides)
             if res is not None:
                 n += res.stored
+                if res.stored:
+                    _census("stored")
+            else:
+                _census("no_leg")
         except Exception as e:
+            _census(f"error_{type(e).__name__}")
             log.debug("tfdm: stand evidence for %s at %s: %s",
                       rec.get("callsign"), rec.get("departure_airport"), type(e).__name__)
     return n
+
+
+def _census(stage: str) -> None:
+    count("StandCensus", stage)
 
 
 record_departure_stands = record_stands     # the 2026-11-18 name

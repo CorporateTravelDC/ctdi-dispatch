@@ -2371,6 +2371,9 @@ def compile_layer(db_path: str | None = None,
     started = datetime.now(timezone.utc)
     t0 = time.monotonic()
     m = load(ontology_path)
+    # 2026-12-13: a statement timeout (12-12 00:05Z, 12-13 17:43Z) named no phase -- the phase=... lines are INFO and
+    # the unit logs WARNING and up. The failure line now names the phase it died in and how long it had run.
+    phase = "connect"
     try:
         with _connect(db_path) as conn:
             # 2026-09-19: the pre-write cache-warming reads that used to live
@@ -2379,29 +2382,39 @@ def compile_layer(db_path: str | None = None,
             # see _connect()'s HISTORICAL comment above. Postgres's MVCC has
             # no such lock to avoid, so they were removed rather than kept as
             # meaningless overhead.
+            phase = "schema"
             _apply_batch_timeouts(conn)   # D6: before the TRUNCATE takes its locks
             _create_schema(conn)
             _write_model(conn, m)
+            phase = "assign"
             result = assign(conn, m)
             _log.info("semantic compile: phase=derivations started")
+            phase = "derivations"
             result["derivations"] = assign_derivations(conn)
+            phase = "chronology"
             result["chronology_edges"] = assign_chronology(conn)
             _log.info("semantic compile: phase=geometry started")
+            phase = "geometry"
             result["geometry_edges"] = assign_geometry(conn)
             # Phase 2 runs AFTER assign_geometry in the same pass, by necessity:
             # it aggregates the proximate_to edges that call just wrote. Running it
             # against a stale graph would measure the previous compile's geometry.
             _log.info("semantic compile: phase=causal started; geometry_edges=%d",
                       result["geometry_edges"])
+            phase = "causal"
             result["causal_edges"] = assign_causal_associations(conn)
             # Phase 3 consumes Phase 2's output, so it runs last in the chain.
             _log.info("semantic compile: phase=clusters started; causal_edges=%d",
                       result["causal_edges"])
+            phase = "clusters"
             result["cluster_edges"] = assign_clusters(conn)
             # Concept level: reads the semantic_note_concepts assign() wrote
             # above; independent of the transit chain.
+            phase = "concept_associations"
             result["concept_association_edges"] = assign_concept_associations(conn, m)
+            phase = "concept_clusters"
             result["concept_cluster_edges"] = assign_concept_clusters(conn)
+            phase = "commit"
 
             finished = datetime.now(timezone.utc)
             now = finished.isoformat()
@@ -2420,6 +2433,8 @@ def compile_layer(db_path: str | None = None,
                              sorted(meta.items()))
             conn.commit()
     except Exception as e:
+        _log.error("semantic compile: failed in phase=%s after %.0fs (%s)",
+                   phase, time.monotonic() - t0, type(e).__name__)
         _record_failed_run(db_path, started, e)
         raise
     result["compiled_at"] = now

@@ -129,7 +129,7 @@ ORDER BY 1, 2, 3;
 SQL
 { echo "# kind | day | ingest method | documents   (vault_documents: first created / last modified / last indexed, per day; created-from rows say where each created date came from)"; psql_q "$Q"; } > "$W/db/vault-growth.txt" 2>&1 || true
 cat > "$Q" <<'SQL'
-SELECT to_char(started_at, 'YYYY-MM-DD') AS day, count(*) AS runs, sum(ok) AS ok, max(derivations), max(concepts), max(compile_seq)
+SELECT to_char(started_at, 'YYYY-MM-DD') AS day, count(*) AS runs, count(*) FILTER (WHERE ok) AS ok, max(derivations), max(concepts), max(compile_seq)
 FROM semantic_compile_runs GROUP BY 1 ORDER BY 1;
 SQL
 { echo "# day | runs | ok | max derivations | max concepts | last compile_seq   (semantic_compile_runs by day)"; psql_q "$Q"; } > "$W/db/compile-history.txt" 2>&1 || true

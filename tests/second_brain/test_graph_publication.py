@@ -183,3 +183,43 @@ def test_overlay_streams_both_index_path_forms_and_records_one_compile_revision(
         ('note:a.md', 'concept:fixture'), ('note:b.md', 'concept:fixture')}
     assert snapshot == {'semantic_compiled_at': '2026-10-30T00:00:00+00:00', 'semantic_compile_seq': 7}
     assert cursor.closed and cursor.itersize == 1000
+
+
+# 2026-12-13: ETag fetch cache -- unchanged notes come from the cache, changed and untagged notes are fetched.
+def _counting_session(bodies):
+    calls = []
+    class Session:
+        def get(self, url, timeout):
+            name = url.rsplit('/', 1)[1]
+            calls.append(name)
+            return SimpleNamespace(status_code=200, content=bodies[name].encode())
+    return Session(), calls
+
+
+def test_fetch_cache_skips_unchanged_notes(bg, monkeypatch):
+    monkeypatch.setattr(bg.webdav_client, '_base_url', lambda: 'http://fixture.invalid/dav')
+    sess, calls = _counting_session({'a.md': 'new a', 'b.md': 'b', 'c.md': 'c'})
+    etags = {'a.md': '"e2"', 'b.md': '"e1"'}
+    cache = {'a.md': {'etag': '"e1"', 'text': 'old a'}, 'b.md': {'etag': '"e1"', 'text': 'cached b'}}
+    out = bg.fetch_all(sess, ['a.md', 'b.md', 'c.md'], etags, cache)
+    assert out == {'a.md': 'new a', 'b.md': 'cached b', 'c.md': 'c'}
+    assert sorted(calls) == ['a.md', 'c.md']
+
+
+def test_fetch_cache_round_trip_is_private_and_skips_untagged(bg, tmp_path):
+    path = tmp_path / 'cache' / 'fetch-cache.json.gz'
+    n = bg.save_fetch_cache({'a.md': 'A', 'b.md': 'B'}, {'a.md': '"e1"'}, str(path))
+    assert n == 1
+    assert path.stat().st_mode & 0o777 == 0o600
+    assert bg.load_fetch_cache(str(path)) == {'a.md': {'etag': '"e1"', 'text': 'A'}}
+
+
+def test_fetch_cache_unreadable_is_empty(bg, tmp_path):
+    bad = tmp_path / 'bad.gz'
+    bad.write_bytes(b'not gzip')
+    assert bg.load_fetch_cache(str(bad)) == {}
+    assert bg.load_fetch_cache(str(tmp_path / 'missing.gz')) == {}
+
+
+def test_cache_lives_outside_the_served_directory(bg):
+    assert not bg._CACHE_PATH.startswith(bg._LIVE_DIR + '/')
