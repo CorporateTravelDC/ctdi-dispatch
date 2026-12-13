@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import logging
 
-from common import db
+from common import db, nas_infra
 
 log = logging.getLogger(__name__)
 
@@ -30,6 +30,8 @@ _PRUNE_JOBS = (
     ("international_aviation_feed", db.prune_international_aviation_feed),
     ("session_grants", db.prune_expired_session_grants),
     ("board_enroll_nonces + board_tokens", db.prune_expired_board_auth),
+    # 2026-12-12: NAS tripwire (spec v4 sections 3, 9): 0103 tables + nas_status_transitions + 11.2 changes/plans
+    ("nas tripwire tables", nas_infra.prune_nas_tripwire),
 )
 
 

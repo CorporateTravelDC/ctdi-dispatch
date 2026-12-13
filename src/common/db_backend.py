@@ -175,6 +175,9 @@ PG_TABLES: frozenset[str] = frozenset({
     "stdds_ismc_links", "stdds_ds_meters", "stdds_ds_meter_hours",
     # 2026-12-12: NAS tripwire spec v4 11.2, TBFM interface status + release mode (pg_schema/0101)
     "tbfm_interface_state", "tbfm_release_state", "tbfm_release_changes", "tbfm_release_plans",
+    # 2026-12-12: NAS tripwire spec v4 0103, episodes, events, signals, breadth, advisories, D-ATIS history
+    "nas_infra_errors", "nas_disruption_events", "nas_disruption_signals", "nas_breadth_samples",
+    "nas_advisories", "datis_history",
     "demo_archive_days",
     # 2026-11-24: created by 0085-0089 without being registered here, so test_pg_migrate's table-set check
     # failed on the operator's scratch schema (it skips without one). The only reader of this set is

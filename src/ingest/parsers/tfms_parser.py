@@ -1693,6 +1693,15 @@ def _handle_general_advisory(fi_message: ET.Element) -> list[dict]:
     if ga is None:
         return []
 
+    # 2026-12-12 (spec v4 0103): every advisory is stored, whatever its facilities, for the national-advisory
+    # trigger (common/nas_disruption.py) and the later advisory archive; a rebroadcast is a no-op there.
+    try:
+        from common import nas_infra
+        nas_infra.store_advisory(_fcm_text(ga, "advisoryNumber"), _fcm_text(ga, "facilities"),
+                                 _fcm_text(ga, "advisoryTitle"), _fcm_text(ga, "advisoryText"))
+    except Exception as e:   # noqa: BLE001 -- storage never blocks the alert path below
+        log.warning("tfms: GADV not stored for the NAS tripwire: %s", type(e).__name__)
+
     from shared.sector_coalesce import is_tracked_facility
 
     facilities_raw = _fcm_text(ga, "facilities") or ""

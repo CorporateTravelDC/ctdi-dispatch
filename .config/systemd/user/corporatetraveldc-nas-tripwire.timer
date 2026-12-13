@@ -1,0 +1,13 @@
+[Unit]
+Description=NAS disruption tripwire -- every 10 minutes
+# no Requires=/Wants= on the service (docs/BOOT_STORM_TIMER_REQUIRES.md)
+
+[Timer]
+OnCalendar=*:0/10
+RandomizedDelaySec=60
+# Persistent=true: one catch-up after downtime. A run is a handful of indexed reads and at most a few pushes,
+# like the ground-stop tripwire, so it is not load-gated.
+Persistent=true
+
+[Install]
+WantedBy=timers.target

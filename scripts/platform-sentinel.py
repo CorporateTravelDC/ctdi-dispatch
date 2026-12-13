@@ -7,6 +7,7 @@ operator's user units (corporatetraveldc-*-sentinel timers); see common/platform
   platform-sentinel.py artcc [--day YYYY-MM-DD]               per-centre FDPS first-message sentinel
   platform-sentinel.py agent-lapse run|status                 agent-lapse sentinel
   platform-sentinel.py gateway-hold run|status                cloud-agent link keeper (holds, grants, tripwire)
+  platform-sentinel.py nas-tripwire [--no-push]               NAS disruption tripwire (spec v4 0103), every 10 min
   platform-sentinel.py agent-lapse dismiss --account X [--for 24h] --reason TEXT
                                                               (use scripts/ctdc-agent-lapse.sh)
 
@@ -39,6 +40,7 @@ def main(argv=None) -> int:
     lp.add_argument("--account"); lp.add_argument("--for", dest="for_", default="24h"); lp.add_argument("--reason")
     lp.add_argument("--by"); lp.add_argument("--via", default="ssh")
     gh = sub.add_parser("gateway-hold"); gh.add_argument("action", choices=("run", "status"))
+    nt = sub.add_parser("nas-tripwire"); nt.add_argument("--no-push", action="store_true")
     args = ap.parse_args(argv)
 
     if args.cmd == "gateway-hold":
@@ -50,6 +52,9 @@ def main(argv=None) -> int:
                   f"renewed {ps.fmt(r.get('last_renewal_at'))}  call {ps.fmt(r.get('last_call_at'))}")
         return 0
 
+    if args.cmd == "nas-tripwire":
+        from common import nas_infra
+        return ps.run_safely("nas-tripwire", nas_infra.run, push=not args.no_push)
     if args.cmd == "plan-coverage":
         from common import plan_coverage
         return ps.run_safely("plan-coverage", plan_coverage.run, args.day)

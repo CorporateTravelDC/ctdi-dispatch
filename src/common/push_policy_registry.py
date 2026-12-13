@@ -56,7 +56,7 @@ VERTICALS: dict[str, dict] = {
     "maritime": {"parity": "at-parity", "entry_type": "vessel", "topics": ("vessel-alerts",)},
     "uas": {"parity": "at-parity", "entry_type": "drone", "topics": ("drone-alerts",)},
     "weather": {"parity": "at-parity", "topics": ("weather", "wx-alerts", "itws", "nws")},
-    "nas": {"parity": "at-parity", "topics": ("cps", "nas", "tfms", "tbfm")},
+    "nas": {"parity": "at-parity", "topics": ("cps", "nas", "tfms", "tbfm", "nasinfra-alerts")},
     "vip_tfr": {"parity": "at-parity", "topics": ("tfr-alert", "vip-tfr")},
     "platform_ops": {"parity": "at-parity", "topics": ("ops-health", "ops", "integrity")},
     "approvals": {"parity": "defined-break", "topics": ("approval-gate",),
@@ -236,6 +236,13 @@ KINDS: dict[tuple[str, str], Rule] = {
     # 2026-12-06 (operator): a SWIM message carrying a watch's own identity rejected on airports, or
     # FDPS/TFMS/TBFM disagreeing on the destination (common.flight_mismatch). Once per watch and occurrence.
     ("platform_ops", "flight_match_mismatch"): _S(first=3, identity=("state", "occurrence")),
+    # 2026-12-12 NAS disruption tripwire (spec v4 section 7, common/nas_infra.py): the nasinfra family. Episodes
+    # once per episode key (non-escalating tier); an event opening once per event and level; recovery once per event.
+    ("nas", "nasinfra_episode"): _S(first=3, identity=("episode_key",)),
+    ("nas", "nasinfra_watch_open"): _S(first=4, identity=("event_id", "level")),
+    ("nas", "nasinfra_national_open"): _S(first=4, identity=("event_id", "level")),
+    ("nas", "nasinfra_escalation"): _S(first=4, identity=("event_id", "level")),
+    ("nas", "nasinfra_recovery"): _S(first=3, identity=("event_id",)),
 }
 
 

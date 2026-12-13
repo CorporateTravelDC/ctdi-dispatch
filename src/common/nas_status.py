@@ -47,6 +47,9 @@ def _ensure(c) -> None:
         detail TEXT, transition_key TEXT NOT NULL UNIQUE)""")
 
 
+_EPISODE_SOURCES = frozenset({"tbfm_iface", "stdds_ls", "stdds_link"})
+
+
 def _seed(source: str) -> None:
     """Load the last stored value per (facility, field) for `source` (caller holds _lock)."""
     from common import db
@@ -119,6 +122,12 @@ def record_transitions(source: str, facility: str, system: str, values: dict,
                                r["received_at"], r["detail"], r["transition_key"]))
             for r in rows:
                 _state[(source, facility, r["field"])] = (r["new_state"], source_time)
+            if source in _EPISODE_SOURCES:      # 2026-12-12 (spec v4 0103): failures also become episodes
+                try:
+                    from common import nas_infra
+                    nas_infra.episodes_from_transitions(rows)
+                except Exception as e:   # noqa: BLE001 -- the transition is stored; the episode is best effort
+                    log.warning("nas_status: episode fold for %s failed: %s", source, type(e).__name__)
             return rows
         except Exception as e:
             # state may now disagree with the table: forget it and re-seed on the next call

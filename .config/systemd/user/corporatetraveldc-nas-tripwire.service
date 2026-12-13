@@ -1,0 +1,7 @@
+[Unit]
+Description=NAS disruption tripwire: episodes, triggers, own-feed gate, breadth baseline (spec v4 0103, 2026-12-12)
+
+[Service]
+Type=oneshot
+Nice=10
+ExecStart=/usr/bin/python3 /opt/corporatetraveldc/private/ctdi-dispatch-internal/scripts/platform-sentinel.py nas-tripwire

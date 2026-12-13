@@ -819,6 +819,12 @@ def upsert_datis_snapshot(airport: str, atis_code: str | None,
                 body=excluded.body,
                 last_seen=excluded.last_seen
         """, (airport, atis_code, edit_type, datis_time, body, last_seen))
+    # 2026-12-12 (spec v4 section 9): keep every new broadcast so the ATIS "nationwide" trigger can be replayed
+    try:
+        from common import nas_infra
+        nas_infra.store_datis(airport, atis_code, body)
+    except Exception:   # noqa: BLE001 -- the snapshot above is the primary write
+        pass
 
 
 def upsert_tfms_edct_slot(control_element: str, aircraft_id: str,
