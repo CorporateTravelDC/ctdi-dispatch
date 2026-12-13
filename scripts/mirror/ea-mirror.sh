@@ -19,6 +19,8 @@
 #   census/feeds-24h.txt           per feed: handled / unhandled message counts, last 24 h
 #   census/samples/<feed>/<day>/   the census's own (already redacted) samples, last 3 days, as .xml.txt
 #   db/table-sizes.txt, db/vault-growth.txt, db/compile-history.txt
+#   vault/<folder>/<note>.md.txt   vault folders listed in scripts/mirror/vault-folders.conf (newest N each), read
+#                                  through the web container's own vault client (2026-12-13)
 #   UPDATED                        when this run published
 set -euo pipefail
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -146,6 +148,20 @@ if [[ -d "$SAMPLES" ]]; then
       done
     done
   done
+fi
+
+# ---- vault folders the EA's research route cannot reach (2026-12-13) -----------------------------------------
+# Read inside the web container with its own vault client (its credentials never pass through this shell); the
+# container prints JSON lines and this side writes them. A folder that fails is noted in vault/INDEX.txt and the
+# rest of the mirror still publishes. Everything below is redacted and scanned like the rest before it is published.
+rm -rf "$W/vault"; mkdir -p "$W/vault"
+VCONF="${HERE}/vault-folders.conf"
+if [[ -f "$VCONF" ]]; then
+  mapfile -t VDIRS < <(grep -vE '^[[:space:]]*(#|$)' "$VCONF")
+  podman exec -i "${GOV_WEB_CONTAINER:-systemd-corporatetraveldc-web}" python3 - "${VDIRS[@]}" \
+      < "${HERE}/vault_fetch.py" 2>/dev/null \
+    | python3 "${HERE}/vault_write.py" "$W/vault" \
+    || log "vault folders: fetch failed; see vault/INDEX.txt"
 fi
 
 # ---- redact, verify, publish ---------------------------------------------------------------------------------
