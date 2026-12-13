@@ -44,8 +44,22 @@ def get(key: str, default: str = "") -> str:
 # ── Named accessors ────────────────────────────────────────────────────────────
 
 
+_CONTAINER_HOST = "host.containers.internal"
+BOX_ADDRESS = "100.x.x.x"
+
+
+def _in_container() -> bool:
+    return os.path.exists("/run/.containerenv") or os.path.exists("/.dockerenv")
+
+
 def ntfy_url() -> str:
-    return get("NTFY_URL", "http://100.x.x.x:2586")
+    # 2026-12-13: dispatch.env carries the container form (host.containers.internal), and host scripts that load it
+    # through with-dispatch-env.sh (the backup's sync gate) could not resolve it: every backup push since 11-29 was
+    # dropped, including "weekly signature needed". On the host the box's own address is used instead.
+    url = get("NTFY_URL", f"http://{BOX_ADDRESS}:2586")
+    if _CONTAINER_HOST in url and not _in_container():
+        url = url.replace(_CONTAINER_HOST, BOX_ADDRESS)
+    return url
 
 def ntfy_fallback_url() -> str:
     """Secondary ntfy endpoint (native fallback on :2587). Empty = disabled."""
