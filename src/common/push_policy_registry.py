@@ -243,6 +243,8 @@ KINDS: dict[tuple[str, str], Rule] = {
     ("nas", "nasinfra_national_open"): _S(first=4, identity=("event_id", "level")),
     ("nas", "nasinfra_escalation"): _S(first=4, identity=("event_id", "level")),
     ("nas", "nasinfra_recovery"): _S(first=3, identity=("event_id",)),
+    # 2026-12-13 (spec v4 section 10.3): a growing count of map items NASR could not place; once per UTC day, info.
+    ("nas", "nasinfra_unplaced"): _S(first=2, identity=("day",)),
 }
 
 

@@ -178,6 +178,8 @@ PG_TABLES: frozenset[str] = frozenset({
     # 2026-12-12: NAS tripwire spec v4 0103, episodes, events, signals, breadth, advisories, D-ATIS history
     "nas_infra_errors", "nas_disruption_events", "nas_disruption_signals", "nas_breadth_samples",
     "nas_advisories", "datis_history",
+    # 2026-12-13: NAS tripwire spec v4 section 8, NASR reference data for placement (pg_schema/0104)
+    "nasr_cycles", "nasr_airports", "nasr_tracon_airports", "nasr_artcc_boundaries",
     "demo_archive_days",
     # 2026-11-24: created by 0085-0089 without being registered here, so test_pg_migrate's table-set check
     # failed on the operator's scratch schema (it skips without one). The only reader of this set is

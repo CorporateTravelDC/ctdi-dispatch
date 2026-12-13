@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily FAA NASR subscription check 07:20 ET (spec v4 10.3: a light index read daily; the cycle zip downloads only when the 28-day cycle changed)
+
+[Timer]
+OnCalendar=*-*-* 07:20:00 America/New_York
+RandomizedDelaySec=300
+Persistent=true
+
+[Install]
+WantedBy=timers.target

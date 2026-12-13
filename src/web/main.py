@@ -61,6 +61,7 @@ from second_brain.scrub_gate import ScrubGateBlocked as _ScrubGateBlocked, gate 
 from web.routes.watchlist import router as watchlist_router
 from web.routes.fids import router as fids_router
 from web.routes.assignments import router as assignments_router  # 2026-10-18: gate/baggage assignments (H2)
+from web.routes.nas_map import router as nas_map_router  # 2026-12-13: NAS infrastructure map (spec v4 section 8)
 from web.routes.airspace import router as airspace_router
 from web.routes.data_usage import router as data_usage_router
 from web.routes.webhooks import router as webhooks_router
@@ -108,6 +109,7 @@ app.add_middleware(
 app.include_router(watchlist_router)
 app.include_router(fids_router)
 app.include_router(assignments_router)
+app.include_router(nas_map_router)
 app.include_router(airspace_router)
 app.include_router(data_usage_router)
 app.include_router(webhooks_router)
