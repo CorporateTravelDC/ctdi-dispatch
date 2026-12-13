@@ -18,7 +18,7 @@
 #   census/unparsed-7d.txt         SWIM types the census saw but no parser handled, per feed, last 7 days
 #   census/feeds-24h.txt           per feed: handled / unhandled message counts, last 24 h
 #   census/samples/<feed>/<day>/   the census's own (already redacted) samples, last 3 days, as .xml.txt
-#   db/table-sizes.txt, db/vault-growth.txt, db/compile-history.txt
+#   db/table-sizes.txt, db/vault-growth.txt, db/compile-history.txt, db/gate-baggage.txt (counts and minutes only)
 #   vault/<folder>/<note>.md.txt   vault folders listed in scripts/mirror/vault-folders.conf (newest N each), read
 #                                  through the web container's own vault client (2026-12-13)
 #   UPDATED                        when this run published
@@ -133,6 +133,41 @@ SELECT to_char(started_at, 'YYYY-MM-DD') AS day, count(*) AS runs, sum(ok) AS ok
 FROM semantic_compile_runs GROUP BY 1 ORDER BY 1;
 SQL
 { echo "# day | runs | ok | max derivations | max concepts | last compile_seq   (semantic_compile_runs by day)"; psql_q "$Q"; } > "$W/db/compile-history.txt" 2>&1 || true
+
+# 2026-12-13 (operator: "did gate/baggage assignments lose fidelity, or just come later and less often?"): counts by
+# day, feed and field, the resolved-value change history, the AeroAPI fallback calls, and (last, because the
+# flight_events join may hit the statement timeout and psql stops at the first error) how early each arrival-side
+# baggage/gate value first appeared before the leg's arrival. Counts and minutes only: no flight, value, airport or
+# leg key leaves the database.
+Q="$W/gb.sql"
+cat > "$Q" <<'SQL'
+SELECT 'obs', substr(observed_at, 1, 10), source, side, field, count(*), count(DISTINCT leg_key)
+  FROM gate_baggage_observations WHERE observed_at >= to_char(now() - interval '21 days', 'YYYY-MM-DD')
+  GROUP BY 2, 3, 4, 5 ORDER BY 2, 3, 4, 5;
+SELECT 'changes', substr(resolved_at, 1, 10), side, field, coalesce(source, '-'), coalesce(new_status, '-'), count(*)
+  FROM gate_baggage_assignment_history WHERE resolved_at >= to_char(now() - interval '21 days', 'YYYY-MM-DD')
+  GROUP BY 2, 3, 4, 5, 6 ORDER BY 2, 3, 4, 5, 6;
+SELECT 'aeroapi', call_day, purpose, coalesce(http_status::text, '-'), coalesce(outcome, '-'), count(*)
+  FROM aeroapi_gate_calls WHERE call_day >= to_char(now() - interval '21 days', 'YYYY-MM-DD')
+  GROUP BY 2, 3, 4, 5 ORDER BY 2, 3, 4, 5;
+SELECT 'lead', d, field, count(*), round(percentile_cont(0.5) WITHIN GROUP (ORDER BY lead_min)::numeric, 0),
+       round(percentile_cont(0.1) WITHIN GROUP (ORDER BY lead_min)::numeric, 0)
+  FROM (SELECT o.field, substr(min(o.observed_at), 1, 10) AS d,
+               extract(epoch FROM (max(fe.arrival_time_ts) - min(o.observed_at)::timestamptz)) / 60.0 AS lead_min
+          FROM gate_baggage_observations o
+          JOIN LATERAL (SELECT to_timestamp(f.arrival_time) AS arrival_time_ts FROM flight_events f
+                         WHERE f.airline = o.carrier AND f.flight_num = o.flight_num AND f.destination = o.destination
+                           AND f.arrival_time IS NOT NULL
+                           AND abs(f.arrival_time - extract(epoch FROM o.observed_at::timestamptz)) < 86400
+                         ORDER BY abs(f.arrival_time - extract(epoch FROM o.observed_at::timestamptz)) LIMIT 1) fe ON true
+         WHERE o.side = 'arrival' AND o.field IN ('baggage', 'gate')
+           AND o.observed_at >= to_char(now() - interval '21 days', 'YYYY-MM-DD')
+         GROUP BY o.leg_key, o.field) x
+ GROUP BY 2, 3 ORDER BY 2, 3;
+SQL
+{ echo "# kind | day | ... | count   (gate/baggage. obs: origin-feed side field n legs; changes: side field origin-feed new_status n;"
+  echo "#  aeroapi: purpose http outcome n; lead: day field legs median_min p10_min, first arrival-side value before arrival)"
+  psql_q "$Q"; } > "$W/db/gate-baggage.txt" 2>&1 || true
 rm -f "$Q"
 
 # ---- census samples (the census already redacts them when it writes them) ------------------------------------

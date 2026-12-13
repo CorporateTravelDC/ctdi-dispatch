@@ -142,3 +142,13 @@ def test_vault_write_sanitises_and_never_escapes(tmp_path, monkeypatch):
     assert (tmp_path / "a" / "b" / "2026-12-01.md.txt").read_text() == "hello"
     assert all(str(p.resolve()).startswith(str(tmp_path.resolve())) for p in tmp_path.rglob("*"))
     assert "a/b | ok | 1 files" in (tmp_path / "INDEX.txt").read_text()
+
+
+def test_gate_baggage_stats_are_counts_only_and_the_heavy_join_runs_last():
+    s = SCRIPT
+    i = s.index("SELECT 'obs'")
+    block = s[i:s.index("db/gate-baggage.txt", i)]
+    assert block.index("SELECT 'lead'") > block.index("SELECT 'aeroapi'") > block.index("SELECT 'changes'")
+    for col in ("value_norm", "value_raw", "leg_key,", "flight_num,", "airport,"):
+        assert f"SELECT {col}" not in block and f", {col}" not in block.split("FROM")[0]
+    assert "SELECT 'obs', substr(observed_at, 1, 10), source, side, field, count(*), count(DISTINCT leg_key)" in block
