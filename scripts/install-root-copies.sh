@@ -18,6 +18,7 @@
 # Root-run closure (keep in sync when a root unit gains a dependency):
 #   scripts/team-liveness.sh        <- corporatetraveldc-team-liveness.service (+ .path)
 #     src/common/__init__.py, src/common/board_sign.py  (kill-order signature check)
+#     src/common/access_override.py, src/common/presence.py  (2026-12-13: override orders, operator presence)
 #     (scripts/board-signer-ctl.sh is NOT copied: it runs as the operator via
 #      runuser, i.e. with operator privilege, from the checkout)
 #   scripts/watchdog.sh             <- corporatetraveldc-watchdog.service (User=root)
@@ -78,7 +79,8 @@ SCRIPTS=(scripts/team-liveness.sh scripts/watchdog.sh scripts/renew-tailscale-ce
 F2B=(fail2ban/action.d/cloudflare-token-corporatetraveldc.conf fail2ban/action.d/corporatetraveldc-lockdown.conf
      fail2ban/jail.d/nginx-honeypot-corporatetraveldc.conf fail2ban/jail.d/nginx-limit-req-corporatetraveldc.conf
      fail2ban/filter.d/nginx-honeypot.conf)
-PYLIB=(src/common/__init__.py src/common/board_sign.py)
+PYLIB=(src/common/__init__.py src/common/board_sign.py
+       src/common/access_override.py src/common/presence.py)   # 2026-12-13: presence lock / account block + presence from proof
 ROOTCFG=(config/network/zz-ctdc-connectivity.conf config/network/wifi-sdio-recovery.conf
          config/polkit/49-ctdc-net-failover.rules config/network/gai.conf)   # 2026-11-17: failover polkit rule; IPv6-first gai.conf
 # 2026-11-18: the lockdown OOB config and its pins are deployment-private (never on the public mirror,

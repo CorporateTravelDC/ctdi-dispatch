@@ -293,6 +293,34 @@ On `--execute` root creates a root-owned `orders/<target>/` for every team accou
 
 Tests: `tests/scripts/test_team_liveness.py` (~~63~~ 77 tests on 2026-10-25, `grep -c 'def test_'`; drives the verdict logic through `LIVENESS_FAKE_ROOT`), `tests/scripts/test_segmentation_plan_dryrun.py` (17), `tests/scripts/test_wave2_boundary.py` (13).
 
+### Operator presence, presence lock and account block (operator 2026-12-13)
+
+**Why.** The agent gateway refuses every refresh when the operator has not been present for 14 days (`common/agent_gateway.operator_seen_ok`, the operator dead-man). Presence used to be the last login that `lastlog2` or the sshd journal recorded. The operator works over mosh, which writes neither, so the dead-man tripped after two weeks of daily use; four approvals the operator signed that morning counted for nothing. And any presence evidence a login can create, a rogue holder of that login can create too.
+
+**Operator presence** (`src/common/presence.py`, computed hourly by `team-liveness.sh`): the newest of
+1. an approval the operator resolved with an SSH signature (`board-signer-ctl.sh operator-presence`): the strongest proof, it needs the passphrase-protected approver key;
+2. the root-owned presence mark `/var/lib/corporatetraveldc/team-liveness/lastlogin/<operator>` (`date +%s | sudo tee ...`);
+3. login records: `lastlog2`, the sshd journal and wtmp (`last`), so mosh and pts sessions count.
+
+`config/agent-gateway/presence.json` sets `login_counts_as_presence` (true here). A deployment that sets it false lets only 1 and 2 count, so a stolen login or session cannot keep agents alive. A root-owned `/etc/corporatetraveldc/presence.json` overrides the tracked file (a deployment's binding policy cannot be loosened from the repo). The result goes to `operator-last-login` (epoch, read by the gateway as before) and `operator-presence.json` (source and state). The connector-quiet check (`common/connector_quiet.py`) pages p4 three days before the dead-man and p5 once it trips.
+
+**Presence lock and account block** (`src/common/access_override.py`, `scripts/override-order.sh`): signed orders with the kill-order authorization rule, in their own drop box `/var/lib/corporatetraveldc/team-liveness/override-orders/` (root:ctdc-dev 3775) and signature namespace `corporatetraveldc-override`. Root moves each drop into `/var/lib/ctdc-liveness/overrides/staging/`, verifies it, applies the quorum and writes the decided state to `/var/lib/corporatetraveldc/team-liveness/access-overrides.json` (root-owned 0644 in a root-owned 0755 directory; a symlinked or corrupt state file reads as a lock).
+
+| Order | Effect until lifted | Lifted by |
+|---|---|---|
+| `lock` | every agent-gateway refresh, call and new link refused, whatever the presence evidence; sessions are kept, never revoked; p5 daily | a signed `unlock` |
+| `block <account>` | the account cannot link, relink, refresh or call (its connections are revoked on their next request); the liveness switch makes it inert and refuses `--reactivate`; `board-signer-ctl.sh activate` and `register` (re-key) refuse; its board and approval signers read inactive, so no board signature or approval of its is accepted; its logins never count as presence | a signed `unblock` |
+
+Quorum: one `admin` issuer, or two distinct non-admin issuers; a block or unblock whose target is an `admin` needs two distinct issuers of any role. An unlock or unblock counts only when signed after the lock or block took effect. The operator (root of trust) and root are never a block target. An issuer must have an active signer and be neither inert nor blocked. Orders are valid 7 days; orders short of quorum wait in the root-only staging tree.
+
+```
+scripts/override-order.sh issue lock "<reason>"            # or: unlock
+scripts/override-order.sh issue block <account> "<reason>" # or: unblock
+scripts/override-order.sh status
+```
+
+Tests: `tests/common/test_access_override_20261213.py`, `tests/scripts/test_override_orders_20261213.py`.
+
 ## Board identity and impact tiers
 
 `src/web/main.py` `BOARD_AUTH_POLICY`; signing format and verifier in `docs/BOARD_SIGNING.md` and `src/common/board_sign.py`. Roles (`admin` / `member` / `service`) and kinds (`human` / `agent` / `service`) live in `board_signers` (migrations `0066`, `0067`). The signed message covers method, path **with the raw query string**, timestamp and body hash; each signature is accepted once (`ReplayCache`), replay window 300 s.

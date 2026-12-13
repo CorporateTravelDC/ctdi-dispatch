@@ -356,6 +356,8 @@ evaluate() {
   lmode=$(echo "$reg" | awk '{print $2}'); pre=$(echo "$reg" | awk '{print $3}')
   if [[ "$pre" == 1 ]]; then VERDICT=preloaded; REASON="preloaded -- not yet activated (plan.sh --activate ${name})"; DETAIL="kind=${kind} mode=${lmode}"; return; fi
   DETAIL="kind=${kind}/${lmode}"
+  # 2026-12-13 (operator): a signed ACCOUNT BLOCK (scripts/override-order.sh) is inert whatever the login says.
+  if [[ -n "${BLOCKED[$name]:-}" ]]; then VERDICT=stale; REASON="account block: ${BLOCKED[$name]}"; DETAIL="${DETAIL} block=SIGNED"; return; fi
   # (a) LOGIN -- by login mode
   if [[ "$kind" == service || "$lmode" == none ]]; then
     DETAIL="${DETAIL} login=n/a(service)"
@@ -449,7 +451,7 @@ explicit_only() {   # <name> -> 0 when the account is on the explicit-lockout li
 }
 explicit_reason() {   # <name> <reason> -> 0 when the stale verdict comes from an explicit operator action
   [[ -n "${KILL_READY[$1]:-}" ]] && return 0
-  case "$2" in "board signer deactivated"*|"account locked"|"account expired") return 0 ;; esac
+  case "$2" in "board signer deactivated"*|"account locked"|"account expired"|"account block:"*) return 0 ;; esac
   return 1
 }
 explicit_alert() {   # <name> <reason>: one alert per account and reason per EXPLICIT_ALERT_EVERY seconds
@@ -484,6 +486,12 @@ make_inert() {
 }
 reactivate() {
   local name="$1"
+  load_blocked
+  if [[ -n "${BLOCKED[$name]:-}" ]]; then
+    log warn "REACTIVATE ${name} REFUSED -- signed account block (${BLOCKED[$name]})"
+    echo "refused: ${name} is under a signed account block; only a signed unblock lifts it (scripts/override-order.sh issue unblock ${name} \"<reason>\")" >&2
+    exit 6
+  fi
   if ! authorized "$name" reactivate; then
     log warn "REACTIVATE ${name} HELD -- ${AUTH_WHY}"
     echo "refused: reactivation needs a live network, or an active lockdown plus a signed approval (kind liveness): scripts/board-signer-ctl.sh liveness-request ${name} reactivate \"<reason>\", then scripts/approve.sh allow <id>" >&2
@@ -657,6 +665,145 @@ archive_orders() {  # $1 target [$2 kind] -> move its staged (and dropped) order
   shopt -u nullglob
 }
 
+# ------------------------------------------------- presence + access overrides ----
+# 2026-12-13 (operator): operator presence from proof (common/presence.py) and signed PRESENCE LOCK / ACCOUNT BLOCK
+# orders (common/access_override.py, scripts/override-order.sh). Orders drop into OVERRIDE_DIR (root:ctdc-dev 3775,
+# like orders/); root moves them into a root-only staging tree, verifies, applies the kill-order quorum and writes the
+# decided state to OVERRIDE_STATE (root-owned 0644), which the gateway, the signer registry and this switch enforce.
+OVERRIDE_DIR="${STATE_DIR}/override-orders"; OVERRIDE_STATE="${STATE_DIR}/access-overrides.json"
+OVERRIDE_ROOT="${ROOT_STATE_DIR}/overrides"
+declare -A BLOCKED
+login_records() {   # newest login epoch from lastlog2, the sshd journal and wtmp (mosh/pts), 0 if none
+  local u="$1" best=0 l
+  if [[ -n "$FAKE" ]]; then
+    [[ -f "${FAKE}/lastlog2/$u" ]] && { l=$(parse_lastlog2 <"${FAKE}/lastlog2/$u"); (( l > best )) && best=$l; }
+    [[ -f "${FAKE}/wtmp/$u" ]] && { l=$(PYTHONPATH="${PY_SRC}" python3 - "$u" "$(cat "${FAKE}/wtmp/$u")" <<'PYEOF'
+import sys
+from common import presence
+print(presence.parse_last(sys.argv[2], sys.argv[1]))
+PYEOF
+); (( l > best )) && best=$l; }
+    echo "$best"; return
+  fi
+  l=$(lastlog2 -u "$u" 2>/dev/null | parse_lastlog2); [[ "$l" =~ ^[0-9]+$ ]] && (( l > best )) && best=$l
+  l=$(journalctl -u sshd --since "30 days ago" --no-pager -o short-unix 2>/dev/null | grep -E "Accepted publickey for $u " | tail -1 | cut -d. -f1)
+  [[ "$l" =~ ^[0-9]+$ ]] && (( l > best )) && best=$l
+  local wt; wt=$(last --time-format iso -n 200 "$u" 2>/dev/null || true)
+  l=$(PYTHONPATH="${PY_SRC}" python3 - "$u" "$wt" 2>/dev/null <<'PYEOF'
+import sys
+from common import presence
+print(presence.parse_last(sys.argv[2], sys.argv[1]))
+PYEOF
+)
+  [[ "$l" =~ ^[0-9]+$ ]] && (( l > best )) && best=$l
+  echo "$best"
+}
+operator_presence() {   # prints "<epoch> <source>" for the operator; writes operator-presence.json (detail)
+  local appr=0 mark=0 login f="${STATE_DIR}/lastlogin/${OPERATOR}"
+  if [[ -n "$FAKE" ]]; then appr=$(cat "${FAKE}/presence/approvals" 2>/dev/null || echo 0)
+  elif [[ -x "$HOOK" ]]; then appr=$(hook operator-presence "$OPERATOR" 2>/dev/null | tr -d ' ' | grep -E '^[0-9]+$' | head -1); fi
+  if [[ -f "$f" && ! -L "$f" && "$(stat -c %u "$f")" == "$ROOT_UID" ]]; then mark=$(grep -m1 -oE '^[0-9]+' "$f" || echo 0); fi
+  login=$(login_records "$OPERATOR")
+  local cfg_root="/etc/corporatetraveldc/presence.json"; [[ -n "$FAKE" ]] && cfg_root="${FAKE}/etc/presence.json"
+  PRESENCE_ROOT_CONFIG="$cfg_root" PRESENCE_CONFIG="${REPO_ROOT}/config/agent-gateway/presence.json" PRESENCE_ROOT_UID="$ROOT_UID" \
+    PYTHONPATH="${PY_SRC}" python3 - "${appr:-0}" "${mark:-0}" "${login:-0}" "${STATE_DIR}/operator-presence.json" "$now" <<'PYEOF'
+import json, os, sys
+from common import presence
+appr, mark, login, out, now = sys.argv[1:6]
+found = {"signed_approval": int(appr or 0), "presence_mark": int(mark or 0), "login": int(login or 0)}
+cfg = presence.config()
+t, src = presence.newest(found, cfg)
+doc = {"epoch": t, "source": src, "sources": found, "login_counts_as_presence": cfg["login_counts_as_presence"],
+       "config": cfg["from"], "state": presence.deadman_state(t, float(now), cfg), "deadman_days": cfg["deadman_days"],
+       "warn_days_before": cfg["warn_days_before"]}
+try:
+    tmp = out + ".tmp"
+    open(tmp, "w").write(json.dumps(doc, indent=1, sort_keys=True))
+    os.chmod(tmp, 0o644); os.replace(tmp, out)
+except OSError:
+    pass
+print(t, src)
+PYEOF
+}
+process_overrides() {   # verify + decide override orders; push every transition (p5)
+  local mut=0; (( MUTATE )) && mut=1
+  if (( mut )) && [[ -z "$FAKE" ]] && [[ ! -e "$OVERRIDE_DIR" ]]; then install -d -m 3775 -o root -g ctdc-dev "$OVERRIDE_DIR"; fi
+  [[ -d "$OVERRIDE_DIR" && ! -L "$OVERRIDE_DIR" ]] || return 0
+  if (( mut )) && [[ -z "$FAKE" && "$(stat -c %u "$OVERRIDE_DIR")" != 0 ]]; then log warn "override-orders is not root-owned -- skipped (squat?)"; return 0; fi
+  local out line
+  out=$(OVR_FAKE="$FAKE" OVR_HOOK="$HOOK_SCRIPT" OVR_OPERATOR="$OPERATOR" OVR_EUID="$EUID" ACCESS_OVERRIDE_STATE="$OVERRIDE_STATE" \
+        PYTHONPATH="${PY_SRC}" python3 - "$OVERRIDE_DIR" "$OVERRIDE_ROOT" "$OVERRIDE_STATE" "$INERT_DIR" "$now" "$mut" <<'PYEOF'
+import json, os, pwd, subprocess, sys
+from pathlib import Path
+from common import access_override as ao
+drop, root, state, inert, now, mut = sys.argv[1:7]
+fake, hook, operator = os.environ.get("OVR_FAKE"), os.environ.get("OVR_HOOK"), os.environ.get("OVR_OPERATOR")
+def signer(name):
+    if fake:
+        d = Path(fake) / "signers"
+        if not d.is_dir():
+            return {"state": "unavailable"}
+        f = d / name
+        st, role, kind = (f.read_text().split() + ["none", "-", "-"])[:3] if f.exists() else ("none", "-", "-")
+        pub = (d / f"{name}.pub").read_text().strip() if (d / f"{name}.pub").exists() else ""
+        return {"state": st, "role": role, "kind": kind, "pubkey": pub}
+    argv = [hook, "show", name]
+    if os.environ.get("OVR_EUID") == "0":
+        uid = pwd.getpwnam(operator).pw_uid
+        argv = ["runuser", "-u", operator, "--", "env", f"XDG_RUNTIME_DIR=/run/user/{uid}",
+                f"DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/{uid}/bus"] + argv
+    try:
+        lines = subprocess.run(argv, capture_output=True, text=True, timeout=60).stdout.splitlines()
+    except Exception:
+        return {"state": "unavailable"}
+    if not lines:
+        return {"state": "unavailable"}
+    st, role, kind = (lines[0].split() + ["none", "-", "-"])[:3]
+    return {"state": st, "role": role, "kind": kind, "pubkey": lines[1].strip() if len(lines) > 1 else ""}
+def owner_ok(p):
+    if fake:
+        return True
+    try:
+        u = pwd.getpwuid(p.stat().st_uid).pw_name
+        out = subprocess.run(["id", "-nG", u], capture_output=True, text=True).stdout.split()
+        return u == operator or "ctdc-dev" in out
+    except Exception:
+        return False
+r = ao.process(Path(drop), Path(root), Path(state), signer, Path(inert), now=float(now), mutate=mut == "1", owner_ok=owner_ok)
+for x in r["results"]:
+    print(json.dumps(x))
+PYEOF
+) || { log warn "override processing failed -- previous state kept"; return 0; }
+  while IFS= read -r line; do
+    [[ -n "$line" ]] || continue
+    local oc nm why tg ac iss
+    read -r oc nm why tg ac iss < <(python3 - "$line" <<'PYEOF'
+import json, sys
+d = json.loads(sys.argv[1])
+print(d.get("outcome", "?"), d.get("name") or "-", (d.get("why") or "-").replace(" ", "_")[:120], d.get("target", "-"),
+      d.get("action", "-"), ",".join(d.get("issuers") or []) or "-")
+PYEOF
+)
+    case "$oc" in
+      transition) log warn "ACCESS OVERRIDE: ${ac} ${tg} by ${iss}"
+        (( MUTATE )) && ntfy_send "Access override: ${ac} ${tg}" "Signed ${ac} of ${tg} took effect (issuers: ${iss}; reason: ${why//_/ })." 5 ;;
+      rejected) log warn "override order ${nm} REJECTED: ${why//_/ }" ;;
+      pending) log info "override order ${nm} pending: ${why//_/ }" ;;
+      *) log info "override order ${nm} ${oc}: ${why//_/ }" ;;
+    esac
+  done <<<"$out"
+}
+load_blocked() {   # fills BLOCKED[account]="<reason> (since)" from the decided state
+  BLOCKED=()
+  local line
+  while IFS=$'\t' read -r a why; do [[ -n "$a" ]] && BLOCKED[$a]="$why"; done < <(ACCESS_OVERRIDE_STATE="$OVERRIDE_STATE" PYTHONPATH="${PY_SRC}" python3 - <<'PYEOF'
+from common import access_override as ao
+for a, e in sorted((ao.load_state().get("blocked") or {}).items()):
+    print(f"{a}\t{(e.get('reason') or 'no reason')[:120]} (by {', '.join(e.get('issuers') or [])})")
+PYEOF
+)
+}
+
 # ------------------------------------------------------------------ main ----
 if [[ -n "$REACT" ]]; then reactivate "$REACT"; exit 0; fi
 
@@ -664,17 +811,23 @@ if [[ -n "$REACT" ]]; then reactivate "$REACT"; exit 0; fi
 # (common/agent_gateway.operator_seen_ok): record the operator's last login
 # where the web container can read it. 0644, operator-readable (nothing under
 # /var/lib/corporatetraveldc may be unreadable to the operator).
-if (( EXECUTE )) && [[ -z "$FAKE" ]]; then
-  _op_seen=$(last_login corporatetraveldc 2>/dev/null || echo 0)
-  if [[ "$_op_seen" =~ ^[0-9]+$ ]] && (( _op_seen > 0 )) && [[ ! -L "${STATE_DIR}/operator-last-login" ]]; then
+# 2026-12-13 (operator): presence from PROOF, not only a login (common/presence.py): the newest signed approval,
+# the root-owned sudo presence mark, or (when the config lets logins count) lastlog2 / sshd journal / wtmp -- wtmp
+# because mosh sessions write neither of the others, which tripped the dead-man after 14 days of daily use.
+if (( EXECUTE )) && { [[ -z "$FAKE" ]] || [[ -n "${LIVENESS_FAKE_PRESENCE:-}" ]]; }; then
+  read -r _op_seen _op_src < <(operator_presence)
+  if [[ "${_op_seen:-0}" =~ ^[0-9]+$ ]] && (( _op_seen > 0 )) && [[ ! -L "${STATE_DIR}/operator-last-login" ]]; then
     printf '%s\n' "$_op_seen" > "${STATE_DIR}/operator-last-login.tmp" && chmod 0644 "${STATE_DIR}/operator-last-login.tmp" \
       && mv -f "${STATE_DIR}/operator-last-login.tmp" "${STATE_DIR}/operator-last-login"
+    log info "operator presence: $(days $((now - _op_seen))) ago via ${_op_src}"
   fi
 fi
 
 mapfile -t ROWS < <(accounts)
 if (( MUTATE )); then prepare_order_dirs; stage_orders; fi
 process_orders
+process_overrides
+load_blocked
 if (( ${#ROWS[@]} == 0 )); then log info "no team accounts yet (groups ctdc-agents / ctdc-ops empty) -- nothing to evaluate"; exit 0; fi
 if (( STATUS )); then printf '%-20s %-12s %-8s %-7s %-9s %-6s %-40s %s\n' ACCOUNT GROUP KIND MODE STATE INERT DETAIL REASON; fi
 rc=0; HELD=0; AUTH_HELD=0

@@ -187,21 +187,37 @@ def request_thaw(requester: str = "operator-cli") -> dict:
     return {"approval_id": appr["id"]}
 
 
+def presence_lock() -> tuple[bool, str]:
+    """2026-12-13 (operator): a signed PRESENCE LOCK (common.access_override) refuses every refresh, call and new
+    link, whatever the presence evidence, until a signed unlock. Refuse, never revoke: unlocking resumes sessions."""
+    from common import access_override
+    lk = access_override.locked()
+    if lk:
+        return False, "presence lock: agent access is locked by a signed order until a signed unlock"
+    return True, ""
+
+
 def operator_seen_ok(now: float | None = None) -> tuple[bool, str]:
-    """Dead-man: the operator logged in within OPERATOR_DEADMAN_S (file written
-    hourly by the root team-liveness run). A missing/unreadable file fails
-    CLOSED only after the dead-man window from this process's first look."""
+    """Dead-man: the operator was PRESENT within OPERATOR_DEADMAN_S (file written hourly by the root team-liveness
+    run; 2026-12-13: presence = newest signed approval, sudo presence mark or login record, common.presence). A
+    missing/unreadable file fails CLOSED. A presence lock (common.access_override) is checked first and wins."""
     now = time.time() if now is None else now
+    ok, why = presence_lock()
+    if not ok:
+        return False, why
     try:
         seen = float(open(OPERATOR_SEEN_FILE).read().split()[0])
     except (OSError, ValueError, IndexError):
         return False, "operator presence unknown (team-liveness has not recorded the operator's last login)"
     if seen <= 0 or now - seen > OPERATOR_DEADMAN_S:
-        return False, "operator dead-man: no operator login within 14 days"
+        return False, "operator dead-man: no operator presence (signed approval, presence mark or login) within 14 days"
     return True, ""
 
 
 def account_live(account: str) -> tuple[bool, str]:
+    from common import access_override
+    if access_override.blocked(account):         # 2026-12-13: a signed account block outlives any re-login or re-key
+        return False, f"{account} is blocked by a signed account block"
     row = db.board_signer_get(account)
     if not row:
         return False, f"{account} has no board signer"
@@ -328,6 +344,9 @@ def authorize_start(slug: str, client_id: str, redirect_uri: str, code_challenge
     ok, why = account_live(con["account"])
     if not ok:
         raise GatewayError(403, "access_denied", why)
+    ok, why = presence_lock()
+    if not ok:
+        raise GatewayError(403, "access_denied", why)
     client = resolve_client(client_id, fetch=fetch)
     if not redirect_matches(client["redirect_uris"], redirect_uri):
         raise GatewayError(400, "invalid_request", "redirect_uri is not registered for this client")
@@ -408,6 +427,9 @@ def exchange_code(code: str, client_id: str, redirect_uri: str, verifier: str, n
     if not con:
         raise GatewayError(400, "invalid_grant", "connector disabled")
     ok, why = account_live(con["account"])
+    if not ok:
+        raise GatewayError(400, "invalid_grant", why)
+    ok, why = presence_lock()
     if not ok:
         raise GatewayError(400, "invalid_grant", why)
     cid = "cx_" + uuid.uuid4().hex[:16]

@@ -116,7 +116,11 @@ def approval_signer_get(account: str) -> dict | None:
         ensure(c)
         r = c.execute("SELECT account, pubkey, key_comment, active, registered_at, deactivated_at, note "
                       "FROM approval_signers WHERE account = ?", (account,)).fetchone()
-    return ({**dict(r), "active": bool(r["active"])} if r else None)
+    if not r:
+        return None
+    from common import access_override     # 2026-12-13: a blocked account's approval key never verifies
+    is_blocked = bool(access_override.blocked(account))
+    return {**dict(r), "active": bool(r["active"]) and not is_blocked, "blocked": is_blocked}
 
 
 def _board_pubkey_blobs() -> set[bytes]:

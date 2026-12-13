@@ -1,0 +1,7 @@
+{
+  "_doc": "Operator presence for the agent-gateway dead-man (common/presence.py). Presence = the newest of the listed sources: signed_approval (an approval the operator resolved with an SSH signature), presence_mark (the root-owned <state>/lastlogin/<operator> file, written with sudo), login (lastlog2, the sshd journal and wtmp, so mosh sessions count). login_counts_as_presence false = only the first two count, so a stolen login or session cannot keep agents alive. deadman_days: renewals stop after this long without presence; warn_days_before: the connector-quiet check pages this many days earlier. A root-owned /etc/corporatetraveldc/presence.json, when present, overrides this file. Operator-owned; edit and land like any tracked file.",
+  "login_counts_as_presence": true,
+  "deadman_days": 14,
+  "warn_days_before": 3,
+  "sources": ["signed_approval", "presence_mark", "login"]
+}

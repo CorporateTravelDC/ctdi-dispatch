@@ -11,6 +11,12 @@ when it is:
   quiet      active or held, but no call and no renewal for QUIET_HOURS (default 26; per connector in
              config/agent-gateway/connector-quiet.json, 0 = no quiet check)
 
+2026-12-13 (operator, after the operator dead-man tripped unnoticed): the same pass also pages on the OPERATOR side:
+
+  presence warn     operator presence older than deadman_days - warn_days_before (11 of 14): p4, ops-health
+  presence tripped  past the dead-man: every agent refresh is refused until presence is recorded: p5
+  presence lock     a signed presence lock is active (common.access_override): p5, daily until unlocked
+
 Each (connector, state) is pushed at most once per UTC day. States the link keeper already reports for its own
 connectors are left to it (revoked/never-linked for its watched slugs, quiet for slugs with its quiet tripwire), so
 one failure never pages twice. Disabled connectors and those listed under "off" are ignored. Pushes name the
@@ -28,6 +34,7 @@ from common import platform_sentinels as ps
 
 NAME = "connector-quiet"
 KIND = "connector_quiet"
+PRESENCE_KIND = "operator_presence"      # 2026-12-13: dead-man warning / tripped / presence lock
 DEFAULT_QUIET_H = float(os.environ.get("CONNECTOR_QUIET_HOURS", "26"))
 CONFIG = Path(os.environ.get("CONNECTOR_QUIET_CONFIG", str(Path(__file__).resolve().parents[2]
                                                          / "config/agent-gateway/connector-quiet.json")))
@@ -111,6 +118,40 @@ def due(rows: list[dict], now: float) -> list[dict]:
     return out
 
 
+def operator_rows(now: float, seen_file: str | None = None) -> list[dict]:
+    """Operator-side pages due now: presence warn/tripped and an active presence lock. Same shape as due()."""
+    from common import access_override, presence
+    out = []
+    path = seen_file or os.environ.get("OPERATOR_SEEN_FILE", "/var/lib/corporatetraveldc/team-liveness/operator-last-login")
+    try:
+        seen = float(open(path).read().split()[0])
+    except (OSError, ValueError, IndexError):
+        seen = 0.0
+    cfg = presence.config()
+    st = presence.deadman_state(seen, now, cfg)
+    if st != "ok":
+        left = cfg["deadman_days"] - (now - seen) / 86400 if seen else 0
+        msg = (f"Operator presence last recorded {_fmt(seen or None)}. "
+               + (f"The agent-gateway dead-man trips in {left:.1f} days: every agent's renewals stop. "
+                  if st == "warn" else "The agent-gateway dead-man has TRIPPED: every agent refresh is refused. ")
+               + "Record presence: sign any approval with your approver key (strongest), or "
+                 "`date +%s | sudo tee /var/lib/corporatetraveldc/team-liveness/lastlogin/<operator>`, or a fresh login "
+                 "if logins count; it takes effect at the next team-liveness run (hourly).")
+        out.append({"slug": "operator", "kind": PRESENCE_KIND, "state": f"presence-{st}", "key": f"presence-{st}:{_day(now)}",
+                    "title": f"Operator presence: {'dead-man in %.1f days' % left if st == 'warn' else 'DEAD-MAN TRIPPED'}",
+                    "message": msg, "priority": 4 if st == "warn" else 5})
+    lk = access_override.locked()
+    if lk:
+        out.append({"slug": "operator", "kind": PRESENCE_KIND, "state": "presence-lock", "key": f"presence-lock:{_day(now)}",
+                    "title": "PRESENCE LOCK active: agent access is off",
+                    "message": f"A signed presence lock is active since {_fmt(lk.get('since'))} "
+                               f"(issuers: {', '.join(lk.get('issuers') or []) or '?'}; reason: {lk.get('reason')}). Every "
+                               "agent refresh, call and new link is refused until a signed unlock: "
+                               "scripts/override-order.sh issue unlock \"<reason>\" (one admin, or two non-admins).",
+                    "priority": 5})
+    return out
+
+
 def _load() -> dict:
     try:
         return json.loads(STATE.read_text())
@@ -131,12 +172,12 @@ def run(now: float | None = None, gw=None, push: bool = True) -> list[dict]:
     rows = assess(gw, now)
     st = _load()
     sent = []
-    for d in due(rows, now):
+    for d in due(rows, now) + operator_rows(now):
         sk = f"{d['slug']}:{d['state']}"
         if st.get(sk) == d["key"]:
             continue
         if push:
-            ps.push(KIND, d["message"], title=d["title"], priority=4, entity=d["slug"],
+            ps.push(d.get("kind", KIND), d["message"], title=d["title"], priority=d.get("priority", 4), entity=d["slug"],
                     detail={"slug": d["slug"], "key": d["key"]})
             st[sk] = d["key"]
         sent.append(d)

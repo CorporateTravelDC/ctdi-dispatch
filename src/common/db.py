@@ -509,10 +509,14 @@ def board_signer_get(account: str) -> dict | None:
                       "role, kind FROM board_signers WHERE account = ?", (account,)).fetchone()
     if not r:
         return None
+    # 2026-12-13 (operator): a signed account block (common.access_override) makes the signer read inactive here,
+    # whatever the table says, so a re-activated or re-keyed row cannot bring a blocked account's signatures back.
+    from common import access_override
+    is_blocked = bool(access_override.blocked(r["account"]))
     return {"account": r["account"], "pubkey": r["pubkey"], "key_comment": r["key_comment"],
-            "active": bool(r["active"]), "registered_at": r["registered_at"],
+            "active": bool(r["active"]) and not is_blocked, "registered_at": r["registered_at"],
             "deactivated_at": r["deactivated_at"], "note": r["note"],
-            "role": r["role"] or "member", "kind": r["kind"] or "agent"}
+            "role": r["role"] or "member", "kind": r["kind"] or "agent", "blocked": is_blocked}
 
 
 BOARD_ROLES = ("admin", "member", "service")

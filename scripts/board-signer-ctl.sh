@@ -31,6 +31,9 @@
 #                                        create the pending approval (kind liveness) that the
 #                                        offline-lockdown path reads; prints its id. Sign it with
 #                                        scripts/approve.sh allow <id> (operator, 2026-10-15)
+#   operator-presence <account>          print the epoch of the newest approval <account> resolved with an SSH
+#                                        signature (0 if none): the strongest operator-presence source for the
+#                                        gateway dead-man (common/presence.py, team-liveness.sh; 2026-12-13)
 #   show       <account>                 line 1: "<active|inactive|none> <role> <kind>"
 #                                        line 2: the registered pubkey (if any)
 #   list
@@ -57,7 +60,7 @@ while (( $# )); do
   esac; shift
 done
 case "$CMD" in
-  register|deactivate|activate|revoke-tokens|show) [[ -n "$ACCT" ]] || usage ;;
+  register|deactivate|activate|revoke-tokens|show|operator-presence) [[ -n "$ACCT" ]] || usage ;;
   set-role) [[ -n "$ACCT" && ( -n "$ROLE" || -n "$KIND" ) ]] || usage ;;
   revoked-since) [[ -n "$ACCT" && "$ARG3" =~ ^[0-9]+(\.[0-9]+)?$ ]] || usage ;;
   rename) [[ -n "$ACCT" && "$ARG3" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || usage ;;
@@ -93,6 +96,22 @@ psql_run() {  # SQL on stdin
   PGPASSWORD="$pw" podman exec -i -e PGPASSWORD corporatetraveldc-pgsql psql -U "$PG_USER" -d "$PG_DB" -v ON_ERROR_STOP=1 -q "$@"
 }
 sql_lit() { printf "%s" "$1" | sed "s/'/''/g"; }
+# 2026-12-13 (operator): a signed account block (common/access_override.py) outlives any re-registration or
+# reactivation: register and activate refuse a blocked account, and show reports its signer inactive.
+blocked_now() {
+  PYTHONPATH="${REPO_ROOT}/src" python3 - "$1" <<'PYEOF'
+import sys
+from common import access_override
+sys.exit(0 if access_override.blocked(sys.argv[1]) else 1)
+PYEOF
+}
+case "$CMD" in
+  register|activate)
+    if blocked_now "$ACCT"; then
+      echo "refused: ${ACCT} is under a signed account block; it is lifted only by a signed unblock (scripts/override-order.sh issue unblock ${ACCT} \"<reason>\")" >&2
+      exit 77
+    fi ;;
+esac
 
 resolve_pubkey() {
   local f="$1"
@@ -224,9 +243,17 @@ COMMIT;
 EOF
       echo "renamed signer ${ACCT} -> ${ARG3}" ;;
     show)
-      psql_run -tA <<EOF
+      out=$(psql_run -tA <<EOF
 SELECT CASE WHEN active THEN 'active' ELSE 'inactive' END || ' ' || role || ' ' || kind FROM board_signers WHERE account = '$(sql_lit "$ACCT")';
 SELECT pubkey FROM board_signers WHERE account = '$(sql_lit "$ACCT")';
+EOF
+)
+      if blocked_now "$ACCT"; then out=$(printf '%s\n' "$out" | sed '1s/^active /inactive /'); fi
+      printf '%s\n' "$out" ;;
+    operator-presence)
+      psql_run -tA <<EOF
+SELECT COALESCE(FLOOR(MAX(resolved_at)), 0)::bigint FROM approval_requests
+WHERE resolved_by = '$(sql_lit "$ACCT")' AND resolution_sig IS NOT NULL AND status IN ('allowed', 'denied');
 EOF
       ;;
     list)
@@ -281,6 +308,13 @@ elif cmd == "rename":
         c.execute("UPDATE workspace_grants SET account = ? WHERE account = ?", (arg3, acct))
         c.execute("UPDATE approval_signers SET account = ? WHERE account = ?", (arg3, acct))
     print(f"renamed signer {acct} -> {arg3}" if r else f"no such signer: {acct}")
+elif cmd == "operator-presence":
+    from common import governance
+    governance._ensure_approvals()
+    with db.conn() as c:
+        r = c.execute("SELECT MAX(resolved_at) AS t FROM approval_requests WHERE resolved_by = ? AND resolution_sig IS NOT NULL"
+                      " AND status IN ('allowed', 'denied')", (acct,)).fetchone()
+    print(int(r["t"] or 0) if r else 0)
 elif cmd == "show":
     r = db.board_signer_get(acct)
     if r:

@@ -212,6 +212,7 @@ def _verify_with_ssh_keygen(pubkey_line: str, armored: str, message: bytes, sign
 
 
 KILL_NAMESPACE = "corporatetraveldc-kill"   # scripts/kill-order.sh (2026-10-04)
+OVERRIDE_NAMESPACE = "corporatetraveldc-override"   # scripts/override-order.sh: presence lock / account block (2026-12-13)
 
 
 def verify(pubkey_line: str, signature_b64: str, message: bytes, signer: str = "signer",

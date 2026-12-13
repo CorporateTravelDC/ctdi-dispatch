@@ -236,6 +236,9 @@ KINDS: dict[tuple[str, str], Rule] = {
     # 2026-12-13 every enabled connector's newest session (common.connector_quiet): unlinked / revoked / dormant / quiet,
     # once per connector, state and UTC day
     ("platform_ops", "connector_quiet"): _S(first=4, identity=("slug", "key")),
+    # 2026-12-13 (operator): the operator side of the same check -- presence nearing the gateway dead-man (p4), past
+    # it (p5) or a signed presence lock active (p5, daily); p5 passes the gate as hot
+    ("platform_ops", "operator_presence"): _S(first=4, identity=("slug", "key")),
     # 2026-12-06 (operator): a SWIM message carrying a watch's own identity rejected on airports, or
     # FDPS/TFMS/TBFM disagreeing on the destination (common.flight_mismatch). Once per watch and occurrence.
     ("platform_ops", "flight_match_mismatch"): _S(first=3, identity=("state", "occurrence")),

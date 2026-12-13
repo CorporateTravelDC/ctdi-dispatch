@@ -1,5 +1,5 @@
 {
-  "_doc": "Per-connector settings for the connector-quiet sentinel (common/connector_quiet.py). quiet_hours: hours of no call and no renewal before an active or held connector counts as quiet (default 26; 0 = no quiet check for that connector). off: connectors the sentinel never reports on (a reserve that is dormant by design). Operator-owned; edit and land like any tracked file.",
+  "_doc": "Per-connector settings for the connector-quiet sentinel (common/connector_quiet.py). quiet_hours: hours of no call and no renewal before an active or held connector counts as quiet (default 26; 0 = no quiet check for that connector). off: connectors the sentinel never reports on (a reserve that is dormant by design, or a connector never linked; operator 2026-12-13: claude, codex, grok never linked; claude-code is the dormant on-box reserve). Operator-owned; edit and land like any tracked file.",
   "quiet_hours": {"chatgpt": 0},
-  "off": []
+  "off": ["claude", "claude-code", "codex", "grok"]
 }
