@@ -63,6 +63,10 @@ out.event = m.openEvent(data.national);
 out.noEvent = m.openEvent({events: [{level: 'watch', closed_at: '2026-01-01T13:00:00Z'}]});
 out.counts = m.counts(data);
 out.emptyCounts = m.counts({});
+const win = {innerWidth: 400, innerHeight: 700};
+out.clampFar = m.clampPos({x: 900, y: -50}, {offsetWidth: 300, offsetHeight: 120}, win);
+out.clampIn = m.clampPos({x: 50, y: 60}, {offsetWidth: 300, offsetHeight: 120}, win);
+out.clampDocked = m.clampPos({x: null, y: null}, null, win);
 console.log(JSON.stringify(out));
 """
 
@@ -149,3 +153,18 @@ def test_box_always_lists_unplaced_and_layer_shows_no_aircraft_identity():
 def test_runner_proxy_injects_its_token_for_the_infra_map():
     import runner.main as rm
     assert "api/v1/nas/infra-map" in rm._TIER1_PATHS
+
+
+def test_dragged_box_stays_on_screen_and_docked_stays_docked(run):
+    assert run["clampFar"] == {"x": 96, "y": 4}            # 400 - 300 - 4 = 96; top margin 4
+    assert run["clampIn"] == {"x": 50, "y": 60}
+    assert run["clampDocked"] == {"x": None, "y": None}
+
+
+def test_box_is_draggable_persists_and_starts_collapsed_on_phones():
+    box = (NASI / "NasInfraBox.jsx").read_text()
+    assert "onMouseDown={onMouseDown} onTouchStart={onTouchStart}" in box
+    assert "nasinfra_box_pos" in box and "loadBool('nasinfra_box_open', !narrow)" in box
+    assert "if (moved.current) { moved.current = false; return }" in box     # a drag never toggles
+    css = (FRONT / "styles" / "main.css").read_text()
+    assert "@media (max-width: 640px)" in css and ".nasi-body { max-height: 40vh; }" in css

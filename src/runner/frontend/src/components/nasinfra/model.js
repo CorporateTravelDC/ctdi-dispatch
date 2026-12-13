@@ -123,3 +123,12 @@ export function counts(data) {
   return { ...by, places: places.length, unplaced: (data?.unplaced || []).length,
            signals: (data?.national?.signals || []).length, red: places.filter(p => p.severity === 'red').length }
 }
+
+// 2026-12-13: keep a dragged NAS box on screen (4 px margin). p = {x, y} or {x: null} (docked); el = the box
+// (offsetWidth/offsetHeight); win = {innerWidth, innerHeight}.
+export function clampPos(p, el, win) {
+  if (!p || p.x === null || p.x === undefined) return p
+  const w = (el && el.offsetWidth) || 300, h = (el && el.offsetHeight) || 40
+  const maxX = Math.max(0, win.innerWidth - w - 4), maxY = Math.max(0, win.innerHeight - h - 4)
+  return { x: Math.min(Math.max(4, p.x), maxX), y: Math.min(Math.max(4, p.y), maxY) }
+}

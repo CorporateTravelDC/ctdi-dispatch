@@ -2895,6 +2895,15 @@ body::before {
 .nasi-banner-watch { background: rgba(255, 176, 32, .16); color: #ffc861; }
 .nasi-banner-national { background: rgba(255, 59, 59, .2); color: #ff7a7a; }
 .nasi-body { padding: 4px 8px 8px; max-height: min(52vh, 460px); overflow-y: auto; display: grid; gap: 6px; }
+.nasi-head { touch-action: none; cursor: grab; }
+.nasi-head:active { cursor: grabbing; }
+.nasi-grip { color: #6f8499; margin-right: 2px; }
+.nasi-floating { box-shadow: 0 6px 18px rgba(0, 0, 0, .45); }
+@media (max-width: 640px) {
+  .nasi-box { width: min(300px, calc(100vw - 16px)); font-size: 0.66rem; }
+  .nasi-body { max-height: 40vh; }
+  .nasi-help { display: none; }
+}
 .nasi-summary { margin: 0; color: #eef4fb; font-family: var(--font-ui); font-size: 0.76rem; line-height: 1.35; }
 .nasi-note, .nasi-foot, .nasi-error { margin: 0; color: #8a94a6; }
 .nasi-error { color: #ffc861; }

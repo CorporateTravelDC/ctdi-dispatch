@@ -5,22 +5,97 @@
  * description per kind, the national signals and the unplaced list (always listed, with its count).
  * Note: the API gives the current count and its percentiles, not a time series, so each row is a scaled strip,
  * not a sparkline.
+ * 2026-12-13 (operator: "move just like everything else, not an eyesore on smaller devices"): drag by the header
+ * (mouse or touch, the WatchlistBadge pattern), position saved per device and kept on screen; a tap still toggles,
+ * a drag does not; double-tap the header to dock it again; on narrow screens it starts collapsed to its header.
  */
-import { useState } from 'react'
+import { useState, useRef, useCallback, useEffect } from 'react'
 import { loadBool, saveBool } from '../mapKit/format.js'
-import { kindRows, openEvent, counts, fmtUtcEt } from './model.js'
+import { kindRows, openEvent, counts, fmtUtcEt, clampPos } from './model.js'
+
+const POS_KEY = 'nasinfra_box_pos'
+const NARROW = 640
 
 export default function NasInfraBox({ data, error }) {
-  const [open, setOpen] = useState(() => loadBool('nasinfra_box_open', true))
-  const toggle = () => { setOpen(o => { saveBool('nasinfra_box_open', !o); return !o }) }
+  const narrow = typeof window !== 'undefined' && window.innerWidth <= NARROW
+  const [open, setOpen] = useState(() => loadBool('nasinfra_box_open', !narrow))
+  const [pos, setPos] = useState(() => {
+    try { return JSON.parse(localStorage.getItem(POS_KEY)) || { x: null, y: null } } catch { return { x: null, y: null } }
+  })
+  const boxRef = useRef(null)
+  const dragging = useRef(false)
+  const moved = useRef(false)
+  const origin = useRef(null)
+  const startPos = useRef(null)
+  const lastTap = useRef(0)
+
+  const save = (p) => { try { localStorage.setItem(POS_KEY, JSON.stringify(p)) } catch {} }
+  const beginDrag = useCallback((x, y) => {
+    dragging.current = true
+    moved.current = false
+    const r = boxRef.current.getBoundingClientRect()
+    origin.current = { x, y }
+    startPos.current = { x: pos.x ?? r.left, y: pos.y ?? r.top }
+  }, [pos])
+  const moveDrag = useCallback((x, y) => {
+    if (!dragging.current) return
+    if (Math.abs(x - origin.current.x) + Math.abs(y - origin.current.y) > 4) moved.current = true
+    if (!moved.current) return
+    setPos(clampPos({ x: startPos.current.x + (x - origin.current.x), y: startPos.current.y + (y - origin.current.y) }, boxRef.current, window))
+  }, [])
+  const endDrag = useCallback(() => {
+    dragging.current = false
+    setPos(p => { if (moved.current) save(p); return p })
+  }, [])
+  const onMouseDown = useCallback((e) => {
+    if (e.button !== 0) return
+    beginDrag(e.clientX, e.clientY)
+    const onMove = (ev) => moveDrag(ev.clientX, ev.clientY)
+    const onUp = () => { endDrag(); window.removeEventListener('mousemove', onMove); window.removeEventListener('mouseup', onUp) }
+    window.addEventListener('mousemove', onMove)
+    window.addEventListener('mouseup', onUp)
+  }, [beginDrag, moveDrag, endDrag])
+  const onTouchStart = useCallback((e) => {
+    const t = e.touches[0]
+    beginDrag(t.clientX, t.clientY)
+    const onTMove = (ev) => { const tt = ev.touches[0]; moveDrag(tt.clientX, tt.clientY) }
+    const onTEnd = () => { endDrag(); window.removeEventListener('touchmove', onTMove); window.removeEventListener('touchend', onTEnd) }
+    window.addEventListener('touchmove', onTMove, { passive: true })
+    window.addEventListener('touchend', onTEnd)
+  }, [beginDrag, moveDrag, endDrag])
+
+  // keep it on screen after a rotation or resize, and after opening (it grows)
+  useEffect(() => {
+    const fix = () => setPos(p => clampPos(p, boxRef.current, window))
+    window.addEventListener('resize', fix)
+    return () => window.removeEventListener('resize', fix)
+  }, [])
+  useEffect(() => { setPos(p => clampPos(p, boxRef.current, window)) }, [open])
+
+  const toggle = () => {
+    if (moved.current) { moved.current = false; return }            // a drag is not a tap
+    const now = Date.now()
+    if (now - lastTap.current < 350 && pos.x !== null) {             // double-tap: dock it again
+      lastTap.current = 0
+      setPos({ x: null, y: null }); save({ x: null, y: null })
+      setOpen(o => { saveBool('nasinfra_box_open', !o); return !o })  // undo the first tap's toggle
+      return
+    }
+    lastTap.current = now
+    setOpen(o => { saveBool('nasinfra_box_open', !o); return !o })
+  }
+  const posStyle = pos.x !== null ? { position: 'fixed', left: pos.x, top: pos.y, zIndex: 460 } : {}
   const ev = openEvent(data?.national)
   const c = counts(data)
   const rows = kindRows(data?.vs_normal)
   const noBase = data?.vs_normal?.baseline === 'no_baseline'
 
   return (
-    <section className={`nasi-box${open ? ' nasi-open' : ''}`} aria-label="NAS infrastructure">
-      <button type="button" className="nasi-head" onClick={toggle} aria-expanded={open} aria-controls="nasi-body">
+    <section ref={boxRef} className={`nasi-box${open ? ' nasi-open' : ''}${pos.x !== null ? ' nasi-floating' : ''}`}
+      style={posStyle} aria-label="NAS infrastructure">
+      <button type="button" className="nasi-head" onClick={toggle} onMouseDown={onMouseDown} onTouchStart={onTouchStart}
+        aria-expanded={open} aria-controls="nasi-body" title="Tap to open or close; drag to move; double-tap to dock">
+        <span className="nasi-grip" aria-hidden="true">⠿</span>
         <span className="nasi-title">NAS INFRA</span>
         <span className="nasi-pill">{c.places} places</span>
         {c.red > 0 && <span className="nasi-pill nasi-red">{c.red} down</span>}
