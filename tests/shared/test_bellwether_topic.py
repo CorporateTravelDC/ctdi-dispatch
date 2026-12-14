@@ -194,7 +194,7 @@ def test_permanent_bellwether_records():
         assert r["days_active"] == ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
         assert not is_vip_record(r), r["id"]
         if r["id"] != "perm-flight-ba293":
-            assert r["added"] == "2026-10-20" and r["added_by"] == "operator"
+            assert r["added"] in ("2026-10-20", "2026-12-14") and r["added_by"] == "operator"   # 12-14: top-airport pairs
             assert r["notes"].startswith("Bellwether") and "\n" not in r["notes"]
         sis = r.get("sister_flight")
         if sis:     # route pair partner: the reverse direction, pointing back
@@ -206,5 +206,8 @@ def test_permanent_bellwether_records():
     for r in recs:
         if is_vip_record(r):
             assert "alert_topic" not in r, r["id"]
+    # 2026-12-14 (operator): outbound/inbound pairs from Dulles or Reagan to the busiest US and global airports
+    for ident in ("DL343", "DL832", "AA2617", "AA1291", "UA946", "UA947", "TK8", "TK7", "KE94", "KE93", "AS1", "AS4"):
+        assert by_id[f"perm-flight-{ident.lower()}"]["alert_topic"] == "bellwether-alerts"
     for ident in ("UA882", "UA881", "NH112", "NH111", "AA280", "AA281", "KE031", "KE032", "NH125"):
         assert f"perm-flight-{ident.lower()}" in by_id
