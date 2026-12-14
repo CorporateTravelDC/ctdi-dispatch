@@ -19,6 +19,7 @@ Every push carries kind= for the push parity gate (common/push_policy_registry.p
 """
 from __future__ import annotations
 
+import datetime as dt
 import json
 import logging
 import time
@@ -313,6 +314,58 @@ def _trailing(c, kind: str, now: float, days: int = 7) -> float | None:
     return sum(vals) / len(vals) if len(vals) >= 3 else None
 
 
+# ---------------------------------------------------------------------------------------------- ops-plan rules
+
+def tracon_map(c) -> dict[str, str]:
+    """airport (FAA id) -> its TRACON, from the NASR reference (0104). Empty when NASR is not loaded."""
+    try:
+        return {r["nasr_id"]: r["tracon"] for r in _rows(c, "SELECT tracon, nasr_id FROM nasr_tracon_airports")}
+    except Exception:   # noqa: BLE001 -- not loaded yet (or the sqlite test double): constraints by TRACON uncredited
+        return {}
+
+
+def prior_programs_fn(c, now: float):
+    """R3's history: programs (GDP/GS) at the airport whose last fetch fell in the same hour of the week (+/-1 h) over
+    the previous days, today excluded. An approximation: nas_programs keeps one row per program with its LAST fetch
+    time, not its start. None (no pattern yet) when the table holds less than the window."""
+    try:
+        oldest = (dict(c.execute("SELECT MIN(fetched_at) AS m FROM nas_programs").fetchone() or {}) or {}).get("m")
+    except Exception:   # noqa: BLE001
+        oldest = None
+
+    def prior(airport: str, how: int, days: int):
+        if not oldest or now - float(oldest) < days * 86400:
+            return None
+        rows = _rows(c, "SELECT fetched_at FROM nas_programs WHERE facility IN (?, ?) AND fetched_at >= ? "
+                        "AND fetched_at < ? AND upper(coalesce(type, '')) IN ('GDP', 'GS')",
+                     (airport, "K" + airport, now - days * 86400, now - 12 * 3600))
+        n = 0
+        for r in rows:
+            d = dt.datetime.fromtimestamp(float(r["fetched_at"]), tz=dt.timezone.utc)
+            h = d.weekday() * 24 + d.hour
+            if min(abs(h - how), 168 - abs(h - how)) <= 1:
+                n += 1
+        return n
+    return prior
+
+
+def ops_plan_signals(c, now: float) -> list[nd.Signal]:
+    """The five ops-plan rules over today's (UTC) operations plans in nas_advisories. Recorded signals only
+    (level None: they never open an event or push) until each rule is backtested (spec v4 section 4)."""
+    from common import ops_plan as op
+    day0 = now - now % 86400
+    rows = _rows(c, "SELECT advisory_number, body, received_at FROM nas_advisories WHERE received_at >= ? "
+                    "AND received_at <= ? ORDER BY received_at", (day0, now))
+    plans = [op.parse(r["body"], float(r["received_at"])) for r in rows if op.is_ops_plan(r["body"])]
+    if not plans:
+        return []
+    tr = tracon_map(c)
+    hits = op.evaluate(plans, facility_of=tr.get, prior_programs=prior_programs_fn(c, now))
+    day = dt.datetime.fromtimestamp(day0, tz=dt.timezone.utc).strftime("%Y-%m-%d")
+    return [nd.Signal(h.rule, f"{h.key}|{day}", None, now, "tfms",
+                      {"text": h.text, "airports": h.places, **h.detail, "plans": len(plans)}) for h in hits]
+
+
 # ---------------------------------------------------------------------------------------------- pushes
 
 def _send(topic: str, title: str, body: str, kind: str, priority: int, entity: str, detail: dict) -> bool:
@@ -457,6 +510,7 @@ def collect(c, now: float, gs_report: dict | None) -> tuple[list[nd.Signal], dic
         return nd.eram_signals(recent, hist, span)
     sig += _try("eram", _eram, [])
     sig += nd.breadth_signal(esc, now)
+    sig += _try("ops_plan", lambda: ops_plan_signals(c, now), [])
 
     nd.gate(sig, health, read_failover(), read_load_tier())
     picture = {"sites": sites, "levels": {k: v[1] for k, v in levels.items()}, "baselines": bases,
