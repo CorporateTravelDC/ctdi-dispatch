@@ -182,6 +182,8 @@ PG_TABLES: frozenset[str] = frozenset({
     "nasr_cycles", "nasr_airports", "nasr_tracon_airports", "nasr_artcc_boundaries",
     # 2026-12-14: arrival gate pressure from TFDM, conflict episodes and hourly counters (pg_schema/0105)
     "tfdm_gate_conflicts", "tfdm_arrival_hours",
+    # 2026-12-14: ordinary-day baselines mined from the Borg archives (pg_schema/0106)
+    "baseline_series", "baseline_anomalies", "baseline_runs",
     "demo_archive_days",
     # 2026-11-24: created by 0085-0089 without being registered here, so test_pg_migrate's table-set check
     # failed on the operator's scratch schema (it skips without one). The only reader of this set is
