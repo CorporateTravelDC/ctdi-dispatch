@@ -67,6 +67,7 @@ import math
 import os
 import bisect
 import re
+import sys
 import time
 from itertools import count, islice
 import sqlite3  # only for isinstance() in _create_schema()'s test-double branch -- see its docstring
@@ -1217,6 +1218,8 @@ CAUSAL_MIN_SAMPLES = 5
 # evidence quotes at most 3, so retaining more buys nothing and was the main
 # term in the 2026-09-22 OOM (465M against a 384M ceiling).
 _PAIR_SAMPLE_CAP = 64
+_CAUSAL_PROGRESS_EVERY = 1000
+_CAUSAL_TOUCH_S = 60
 
 _CAUSAL_EVIDENCE_RE = re.compile(
     r"^self=(?P<self>[^;]+);target=(?P<target>[^;]+);n=(?P<n>\d+);"
@@ -1409,9 +1412,31 @@ def assign_causal_associations(conn, window_days: int = CAUSAL_WINDOW_DAYS,
             path_ents.setdefault(pth, set()).add(ent)
 
     event_times = _entity_event_times(conn, window_days)
+    # 2026-12-14 (18:58Z): this phase ran past the compile's 10-min idle-in-transaction limit and the whole compile
+    # was lost after 2,411 s. Everything below is Python between statements: the transaction sat idle while every
+    # entity pair rebuilt its partner's event-time list. Each entity's times are now built once, finished rows are
+    # written in batches as they accumulate, a progress line goes out every _CAUSAL_PROGRESS_EVERY pairs, and a
+    # stretch with nothing to write still touches the session every _CAUSAL_TOUCH_S, so the limit only fires on a
+    # session that has really stopped.
+    times_of = {ent: [t for t, _ in evs] for ent, evs in event_times.items()}
+    insert_sql = "INSERT OR IGNORE INTO semantic_note_derivations VALUES (?,?,?,?,?)"
+    written = 0
+    last_touch = started = time.monotonic()
+    print(f"semantic compile: causal: {len(pair_notes)} entity pairs, {total_pairs} note pairs, "
+          f"{len(event_times)} entities with movements", file=sys.stderr, flush=True)
 
     out: list[tuple] = []
-    for (a, b), nids in pair_notes.items():
+    for done, ((a, b), nids) in enumerate(pair_notes.items(), 1):
+        if done % _CAUSAL_PROGRESS_EVERY == 0:
+            print(f"semantic compile: causal: {done}/{len(pair_notes)} pairs, {written + len(out)} rows "
+                  f"({time.monotonic() - started:.0f}s)", file=sys.stderr, flush=True)
+        if len(out) >= _COMPILE_BATCH_ROWS:
+            written += _write_batches(conn, insert_sql, out)
+            out = []
+            last_touch = time.monotonic()
+        elif time.monotonic() - last_touch >= _CAUSAL_TOUCH_S:
+            conn.execute("SELECT 1").fetchone()
+            last_touch = time.monotonic()
         n = len(nids)
         if n < min_samples:
             continue
@@ -1452,7 +1477,7 @@ def assign_causal_associations(conn, window_days: int = CAUSAL_WINDOW_DAYS,
         # side by side and never merged -- when they disagree that IS the
         # finding (e.g. a diversion written up hours after it happened).
         ev_dir, ev_lag, ev_n = _event_lead_lag(
-            event_times.get(a, []), event_times.get(b, []))
+            event_times.get(a, []), event_times.get(b, []), times_of.get(b))
 
         sample = ";".join(sorted(p for p, _ in sorted(npairs))[:3])
         newest = max(npairs, key=lambda np: max(note_ts[np[0]], note_ts[np[1]]))
@@ -1469,9 +1494,10 @@ def assign_causal_associations(conn, window_days: int = CAUSAL_WINDOW_DAYS,
                   f"window_days={window_days};samples={sample}")
             out.append((anchor, "statistically_associated", other_ent, ev, "causal"))
 
-    _write_batches(conn,
-        "INSERT OR IGNORE INTO semantic_note_derivations VALUES (?,?,?,?,?)", out)
-    return len(out)
+    written += _write_batches(conn, insert_sql, out)
+    print(f"semantic compile: causal: done, {written} rows in {time.monotonic() - started:.0f}s",
+          file=sys.stderr, flush=True)
+    return written
 
 
 def _entities_of(in_window: dict[str, set[str]], path: str) -> set[str]:
@@ -1564,7 +1590,8 @@ def _entity_event_times(conn, window_days: int) -> dict[str, list[tuple[float, s
 
 
 def _event_lead_lag(ev_a: list[tuple[float, str]],
-                    ev_b: list[tuple[float, str]]) -> tuple[str, str, int]:
+                    ev_b: list[tuple[float, str]],
+                    b_times: list[float] | None = None) -> tuple[str, str, int]:
     """(direction, median_signed_minutes_as_str, n_matched) between two
     entities' REAL movements.
 
@@ -1577,7 +1604,8 @@ def _event_lead_lag(ev_a: list[tuple[float, str]],
     inconsistent ordering is a fabricated number."""
     if not ev_a or not ev_b:
         return "ambiguous", "", 0
-    b_times = [t for t, _ in ev_b]
+    if b_times is None:   # callers in a loop pass the entity's times, built once
+        b_times = [t for t, _ in ev_b]
     horizon = _EVENT_PAIR_HORIZON_MIN * 60
     deltas: list[float] = []
     for ta, _ in ev_a:
@@ -2374,6 +2402,17 @@ def compile_layer(db_path: str | None = None,
     # 2026-12-13: a statement timeout (12-12 00:05Z, 12-13 17:43Z) named no phase -- the phase=... lines are INFO and
     # the unit logs WARNING and up. The failure line now names the phase it died in and how long it had run.
     phase = "connect"
+    # 2026-12-14: per-phase durations go to stderr (the unit's journal keeps it; INFO is filtered out), so the next
+    # slow or killed run shows where its time went, not only the phase it died in.
+    marks = {"t": t0}
+
+    def step(name: str) -> str:
+        now_m = time.monotonic()
+        print(f"semantic compile: phase={phase} took {now_m - marks['t']:.0f}s; phase={name} started "
+              f"at +{now_m - t0:.0f}s", file=sys.stderr, flush=True)
+        marks["t"] = now_m
+        return name
+
     try:
         with _connect(db_path) as conn:
             # 2026-09-19: the pre-write cache-warming reads that used to live
@@ -2382,39 +2421,39 @@ def compile_layer(db_path: str | None = None,
             # see _connect()'s HISTORICAL comment above. Postgres's MVCC has
             # no such lock to avoid, so they were removed rather than kept as
             # meaningless overhead.
-            phase = "schema"
+            phase = step("schema")
             _apply_batch_timeouts(conn)   # D6: before the TRUNCATE takes its locks
             _create_schema(conn)
             _write_model(conn, m)
-            phase = "assign"
+            phase = step("assign")
             result = assign(conn, m)
             _log.info("semantic compile: phase=derivations started")
-            phase = "derivations"
+            phase = step("derivations")
             result["derivations"] = assign_derivations(conn)
-            phase = "chronology"
+            phase = step("chronology")
             result["chronology_edges"] = assign_chronology(conn)
             _log.info("semantic compile: phase=geometry started")
-            phase = "geometry"
+            phase = step("geometry")
             result["geometry_edges"] = assign_geometry(conn)
             # Phase 2 runs AFTER assign_geometry in the same pass, by necessity:
             # it aggregates the proximate_to edges that call just wrote. Running it
             # against a stale graph would measure the previous compile's geometry.
             _log.info("semantic compile: phase=causal started; geometry_edges=%d",
                       result["geometry_edges"])
-            phase = "causal"
+            phase = step("causal")
             result["causal_edges"] = assign_causal_associations(conn)
             # Phase 3 consumes Phase 2's output, so it runs last in the chain.
             _log.info("semantic compile: phase=clusters started; causal_edges=%d",
                       result["causal_edges"])
-            phase = "clusters"
+            phase = step("clusters")
             result["cluster_edges"] = assign_clusters(conn)
             # Concept level: reads the semantic_note_concepts assign() wrote
             # above; independent of the transit chain.
-            phase = "concept_associations"
+            phase = step("concept_associations")
             result["concept_association_edges"] = assign_concept_associations(conn, m)
-            phase = "concept_clusters"
+            phase = step("concept_clusters")
             result["concept_cluster_edges"] = assign_concept_clusters(conn)
-            phase = "commit"
+            phase = step("commit")
 
             finished = datetime.now(timezone.utc)
             now = finished.isoformat()

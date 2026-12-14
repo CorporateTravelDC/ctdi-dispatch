@@ -636,7 +636,15 @@ def main() -> int:
         except OSError as e:  # the cache only saves time; a failed write never fails the compile
             print(f"knowledge-graph: fetch cache not saved ({type(e).__name__})", file=sys.stderr)
 
-    graph = build(paths, contents, require_semantic=True)
+    try:
+        graph = build(paths, contents, require_semantic=True)
+    except psycopg.errors.LockNotAvailable:
+        # 2026-12-14 (17:40Z): a running semantic compile holds its tables from its TRUNCATE to its commit, so the
+        # overlay read waited out lock_timeout and the job failed. Deferred, not failed: the served graph is kept and
+        # the .path unit rebuilds the graph as soon as that compile commits (the timer covers a compile that fails).
+        print("knowledge-graph: the semantic compile is running and holds the semantic tables; previous output "
+              "preserved, the graph rebuilds when the compile commits", file=sys.stderr)
+        return 0
     publish_graph(graph, args.out, json_only=args.json_only)
     m = graph["meta"]
     print(f"graph.json: {m['node_count']} nodes, {m['edge_count']} edges "

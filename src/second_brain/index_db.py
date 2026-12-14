@@ -47,6 +47,7 @@ import argparse
 import re
 import os
 import sys
+import time
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from xml.etree import ElementTree as ET
@@ -339,7 +340,7 @@ def _category_for(path: str) -> str:
     return _FOLDER_CATEGORY.get(parts[0], "uncategorized")
 
 
-def _propfind(url: str, auth: tuple[str, str], depth: str = "1") -> ET.Element:
+def _propfind(url: str, auth: tuple[str, str], depth: str = "1", timeout: int = 15) -> ET.Element:
     body = """<?xml version="1.0" encoding="utf-8"?>
 <d:propfind xmlns:d="DAV:">
   <d:prop>
@@ -359,7 +360,7 @@ def _propfind(url: str, auth: tuple[str, str], depth: str = "1") -> ET.Element:
             # trust its real public hostname, not 127.0.0.1.
             "Host": "cloud.example.com",
         },
-        timeout=15,
+        timeout=timeout,
         # 2026-10-06: never follow a redirect. A redirect to another host makes
         # requests drop the Authorization header, so the follow-up is an
         # anonymous request that 401s -- exactly how this scan failed silently
@@ -372,6 +373,63 @@ def _propfind(url: str, auth: tuple[str, str], depth: str = "1") -> ET.Element:
             "(collection URLs must end in '/')", response=resp)
     resp.raise_for_status()
     return ET.fromstring(resp.content)
+
+
+def _file_entry(resp: ET.Element) -> dict | None:
+    """{path, size, mtime, etag} for one PROPFIND <response> naming a file; None for a collection or a foreign href."""
+    href_el = resp.find(f"{_DAV_NS}href")
+    if href_el is None or href_el.text is None:
+        return None
+    href = requests.utils.unquote(href_el.text)
+    marker = f"/remote.php/dav/files/{NEXTCLOUD_USER}/"
+    if marker not in href:
+        return None
+    item_path = href.split(marker, 1)[1]
+    prop = resp.find(f"{_DAV_NS}propstat/{_DAV_NS}prop")
+    if not item_path or prop is None:
+        return None
+    rt = prop.find(f"{_DAV_NS}resourcetype")
+    if rt is not None and rt.find(f"{_DAV_NS}collection") is not None:
+        return None
+    size_el = prop.find(f"{_DAV_NS}getcontentlength")
+    mtime_el = prop.find(f"{_DAV_NS}getlastmodified")
+    etag_el = prop.find(f"{_DAV_NS}getetag")
+    return {
+        "path": item_path,
+        "size": int(size_el.text) if size_el is not None and size_el.text else 0,
+        "mtime": mtime_el.text if mtime_el is not None else None,
+        "etag": etag_el.text if etag_el is not None else None,
+    }
+
+
+# 2026-12-14: the scan made one PROPFIND per folder and took 7 min 48 s for 27,433 files (1.2 s of it CPU: the rest
+# was waiting on the server, folder by folder), past the unit's 300 s limit, so three runs that day were killed. The
+# knowledge graph lists the same tree in ONE Depth: infinity PROPFIND; the scan now does the same and walks folder
+# by folder only if the server refuses an infinite listing.
+_LIST_TIMEOUT_S = 180
+_SCAN_BATCH = 1000
+
+
+def _list_webdav(base_url: str, auth: tuple[str, str], rel_path: str,
+                 errors: list[str]) -> list[dict]:
+    """Every file under rel_path in one Depth: infinity PROPFIND; falls back to _walk_webdav when the server
+    refuses it (403/400/501 -- Nextcloud can be configured to). Any other failure is an error, never 0 files."""
+    url = f"{base_url}/{rel_path}".rstrip("/") + "/"
+    try:
+        root = _propfind(url, auth, depth="infinity", timeout=_LIST_TIMEOUT_S)
+    except requests.exceptions.HTTPError as exc:
+        code = exc.response.status_code if exc.response is not None else None
+        if code in (400, 403, 501):
+            print(f"  infinite listing refused ({code}); walking folder by folder", file=sys.stderr, flush=True)
+            return _walk_webdav(base_url, auth, rel_path, errors)
+        print(f"  ! listing failed for {rel_path or '/'}: {exc}", file=sys.stderr)
+        errors.append(f"{rel_path or '/'}: {exc}")
+        return []
+    except requests.exceptions.RequestException as exc:
+        print(f"  ! listing failed for {rel_path or '/'}: {exc}", file=sys.stderr)
+        errors.append(f"{rel_path or '/'}: {exc}")
+        return []
+    return [e for e in map(_file_entry, root.findall(f"{_DAV_NS}response")) if e is not None]
 
 
 def _walk_webdav(base_url: str, auth: tuple[str, str], rel_path: str = "",
@@ -459,30 +517,42 @@ def scan_vault(conn) -> dict:
     auth = (NEXTCLOUD_USER, password)
     base_url = f"{WEBDAV_BASE}/{NEXTCLOUD_USER}"
     errors: list[str] = []
-    files = _walk_webdav(base_url, auth, rel_path=BUSINESS_ROOT, errors=errors)
+    t0 = time.monotonic()
+    files = _list_webdav(base_url, auth, BUSINESS_ROOT, errors)
+    print(f"  listed {len(files)} files in {time.monotonic() - t0:.0f}s", file=sys.stderr, flush=True)
 
+    # One read of every known ETag instead of one SELECT per file; only new or changed files are written, committed
+    # every _SCAN_BATCH writes so a killed run keeps what it finished (the next run picks up the rest).
+    known = {r["path"]: r["etag"] for r in conn.execute("SELECT path, etag FROM vault_documents").fetchall()}
     now = datetime.now(timezone.utc).isoformat()
     new_count = 0
     updated_count = 0
-    for f in files:
-        filename = f["path"].rsplit("/", 1)[-1]
-        category = _category_for(f["path"])
-        existing = conn.execute(
-            "SELECT etag FROM vault_documents WHERE path=?", (f["path"],)
-        ).fetchone()
-        if existing is None:
+    pending = 0
+    for i, f in enumerate(files, 1):
+        path = f["path"]
+        if path not in known:
             conn.execute(
                 "INSERT INTO vault_documents(path, filename, category, size_bytes, mtime, etag, indexed_at) "
                 "VALUES (?, ?, ?, ?, ?, ?, ?)",
-                (f["path"], filename, category, f["size"], f["mtime"], f["etag"], now),
+                (path, path.rsplit("/", 1)[-1], _category_for(path), f["size"], f["mtime"], f["etag"], now),
             )
+            known[path] = f["etag"]
             new_count += 1
-        elif existing["etag"] != f["etag"]:
+            pending += 1
+        elif known[path] != f["etag"]:
             conn.execute(
                 "UPDATE vault_documents SET size_bytes=?, mtime=?, etag=?, indexed_at=? WHERE path=?",
-                (f["size"], f["mtime"], f["etag"], now, f["path"]),
+                (f["size"], f["mtime"], f["etag"], now, path),
             )
+            known[path] = f["etag"]
             updated_count += 1
+            pending += 1
+        if pending >= _SCAN_BATCH:
+            conn.commit()
+            pending = 0
+        if i % _SCAN_BATCH == 0:
+            print(f"  progress: {i}/{len(files)} checked, {new_count} new, {updated_count} updated "
+                  f"({time.monotonic() - t0:.0f}s)", file=sys.stderr, flush=True)
     conn.commit()
     return {
         "total_seen": len(files),
