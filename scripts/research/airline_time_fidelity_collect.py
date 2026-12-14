@@ -190,6 +190,13 @@ def collect(c, now: float) -> list[dict]:
     ph = ",".join("?" * len(DC_AIRPORTS))
     w_calls, w_routes = watched_scope(c, now)
     calls = sorted(w_calls) or [""]               # an empty IN () is a syntax error
+    # 2026-12-14: this scan of flight_ooooi_times (900 MB, no updated_at index) hit the 60 s platform statement
+    # timeout 12 times since 11-30 (00:25Z today). A bounded per-transaction limit, the D6 pattern; an updated_at
+    # index is the lasting fix (backlog). Inline, not db.batch_statement_timeout: this file is piped into the WEB
+    # container, whose image may predate that helper.
+    from common import db_backend
+    if db_backend.backend() == "postgres":
+        c.execute("SET LOCAL statement_timeout = '10min'")
     flights = [dict(r) for r in c.execute(
         f"SELECT * FROM flight_ooooi_times WHERE updated_at >= ? AND "
         f"(origin IN ({ph}) OR destination IN ({ph}) OR callsign IN ({','.join('?' * len(calls))}) "

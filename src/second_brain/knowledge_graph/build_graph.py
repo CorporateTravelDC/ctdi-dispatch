@@ -200,11 +200,14 @@ _FETCH_RETRY_BACKOFF_S = 1.5
 
 def fetch_all(sess: requests.Session, rel_paths: list[str],
               etags: dict[str, str] | None = None,
-              cache: dict[str, dict] | None = None) -> dict[str, str]:
+              cache: dict[str, dict] | None = None,
+              save=None, save_every: int = 1000) -> dict[str, str]:
     """Fetch every vault file's content over WebDAV, 8-way concurrent.
 
     With etags (from enumerate_vault) and cache (load_fetch_cache), a note whose ETag matches its cached entry is
-    taken from the cache and not fetched; a note with no ETag is always fetched.
+    taken from the cache and not fetched; a note with no ETag is always fetched. With save, it is called with
+    everything gathered so far every save_every fetched notes, so a run killed by the unit's timeout still leaves the
+    cache warmer for the next one (2026-12-14: the cold first run was killed at 30 min and saved nothing).
 
     2026-09-05 (real incident): _one() used to have no exception handling
     at all -- a single flaky file GET (requests.exceptions.ReadTimeout,
@@ -253,10 +256,17 @@ def fetch_all(sess: requests.Session, rel_paths: list[str],
             out[p] = hit["text"]
         else:
             todo.append(p)
+    fetched = 0
     with ThreadPoolExecutor(max_workers=8) as ex:
         for p, text in ex.map(_one, todo):
             if text is not None:
                 out[p] = text
+                fetched += 1
+                if save is not None and fetched % save_every == 0:
+                    try:
+                        save(out)
+                    except OSError:
+                        pass  # the cache only saves time
     return out
 
 
@@ -605,11 +615,17 @@ def main() -> int:
           flush=True)
     etags = dict(_LAST_ETAGS)
     cache = load_fetch_cache() if etags else {}
-    contents = fetch_all(sess, md, etags, cache)
+    saver = (lambda got: save_fetch_cache(got, etags)) if etags else None
+    contents = fetch_all(sess, md, etags, cache, saver)
     reused = sum(1 for p in md if etags.get(p) and cache.get(p, {}).get("etag") == etags[p])
     print(f"fetched {len(contents)} readable notes ({reused} unchanged, from the cache)", flush=True)
     missing = len(set(md) - contents.keys())
     if missing:
+        if saver is not None:
+            try:
+                saver(contents)
+            except OSError:
+                pass
         print(f"knowledge-graph: incomplete fetch ({missing} of {len(md)} notes missing); "
               "previous output preserved", file=sys.stderr)
         return 1

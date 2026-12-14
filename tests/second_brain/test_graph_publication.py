@@ -223,3 +223,13 @@ def test_fetch_cache_unreadable_is_empty(bg, tmp_path):
 
 def test_cache_lives_outside_the_served_directory(bg):
     assert not bg._CACHE_PATH.startswith(bg._LIVE_DIR + '/')
+
+
+def test_fetch_saves_progress_so_a_killed_run_warms_the_cache(bg, monkeypatch):
+    """2026-12-14: the cold first run was killed at 30 min and saved nothing; the fetch now saves as it goes."""
+    monkeypatch.setattr(bg.webdav_client, '_base_url', lambda: 'http://fixture.invalid/dav')
+    sess, _calls = _counting_session({f'n{i}.md': str(i) for i in range(5)})
+    saved = []
+    out = bg.fetch_all(sess, [f'n{i}.md' for i in range(5)], {}, {}, save=lambda got: saved.append(len(got)),
+                       save_every=2)
+    assert len(out) == 5 and saved == [2, 4]

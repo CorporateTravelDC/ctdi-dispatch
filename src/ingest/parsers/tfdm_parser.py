@@ -53,6 +53,7 @@ Schema evidence (element names are used only where a public document shows them)
 """
 from __future__ import annotations
 
+import re
 import logging
 import threading
 import time
@@ -292,6 +293,26 @@ def _flight_record(fl) -> dict | None:
     }
 
 
+_TAG_HINT = re.compile(r"stand|gate|parking|spot", re.I)
+
+
+def _tag_census(root) -> None:
+    """2026-12-13: the stand census counted 1.15 M flight records (54,522 published by DC aerodromes) and not one
+    carried a stand, so the parser's path (standInformation@standName) may not be the one the feed uses. Count the
+    element and attribute NAMES that look like a stand or gate (schema names only, never a value), once per message."""
+    seen = set()
+    for el in root.iter():
+        name = _local(el.tag)
+        if _TAG_HINT.search(name):
+            seen.add(name)
+        for a in el.attrib:
+            an = _local(a)
+            if _TAG_HINT.search(an):
+                seen.add(f"{name}@{an}")
+    for name in seen:
+        count("TagCensus", name)
+
+
 def parse_ttp_message(payload: bytes, headers: dict | None = None) -> dict:
     """{data_group, message_type, flights: [...]} for one TTP message. Never raises:
     a body that is not XML (or empty, as the header-only sync markers are) comes back
@@ -316,6 +337,7 @@ def parse_ttp_message(payload: bytes, headers: dict | None = None) -> dict:
     # The publishing aerodrome (JMS header AERODROME). Kept on each record: an arrival stand is
     # recorded only when it is the destination's own publication (record_stands).
     pub = str(headers.get("AERODROME") or "").strip().upper() or None
+    _tag_census(root)
     flights = [el for el in root.iter() if _local(el.tag) == "flight"]
     for fl in flights:
         rec = _flight_record(fl)

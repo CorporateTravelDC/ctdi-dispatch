@@ -617,3 +617,15 @@ def test_stand_census_counts_where_stands_stop(monkeypatch):
     assert c[("StandCensus", "with_stand")] == 1
     assert c[("StandCensus", "selected")] == 1
     assert c[("StandCensus", "error_ValueError")] == 1
+
+
+def test_tag_census_counts_stand_like_names_never_values():
+    """2026-12-13: element/attribute names that look like a stand or gate are counted once per message."""
+    from ingest.parsers import tfdm_parser as tp
+    tp.reset_counts()
+    xml = (b'<msg><flight><departure><parkingPosition name="S1"/></departure>'
+           b'<arrival><gateInfo gateId="S2"/><gateInfo gateId="S3"/></arrival></flight></msg>')
+    tp.parse_ttp_message(xml, {"DATA_GROUP": "FlightData", "MESSAGE_TYPE": "FlightUpdate"})
+    c = {k[1]: v for k, v in tp.counts().items() if k[0] == "TagCensus"}
+    assert c == {"parkingPosition": 1, "gateInfo": 1, "gateInfo@gateId": 1}
+    assert not any("S1" in k or "S2" in k for k in c)
