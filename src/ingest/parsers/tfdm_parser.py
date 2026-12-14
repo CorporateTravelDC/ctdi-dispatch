@@ -290,7 +290,56 @@ def _flight_record(fl) -> dict | None:
         "apreq_release": apreq,
         "tmi_ids": sorted({t.strip() for t in tmi.split(",") if t.strip()}) if tmi else [],
         "clearance_delivery": clearance,
+        # 2026-12-14 (operator): arrival-side gate evidence TFDM actually carries (live samples and the tag census:
+        # no stands, but spots, a ramp region, TFDM's own taxi-in estimates and predictedGateConflict).
+        **_arrival_gate_fields(arr),
     }
+
+
+_FALSEY = frozenset({"FALSE", "0", "N", "NO", "NONE", "CLEARED"})
+_DUR_RE = re.compile(r"^-?P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+(?:\.\d+)?)S)?)?$")
+
+
+def iso_duration_s(v) -> int | None:
+    """Seconds from an ISO 8601 duration as TFDM sends it (PT13M, PT1M30S); None for anything else."""
+    m = _DUR_RE.match((v or "").strip().upper()) if v else None
+    if not m or not any(m.groups()):
+        return None
+    d, h, mi, se = (float(x) if x else 0.0 for x in m.groups())
+    return int(round(d * 86400 + h * 3600 + mi * 60 + se))
+
+
+def gate_conflict_state(el) -> bool | None:
+    """predictedGateConflict: absent -> None (says nothing); present -> True unless its text or a value-like
+    attribute says false. No live sample of the element exists yet (2026-12-14), so this reads it tolerantly and
+    the census keeps samples of messages that carry it."""
+    if el is None:
+        return None
+    vals = [(_text(el) or "").strip().upper()] + [str(v).strip().upper() for k, v in el.attrib.items()
+                                                  if _local(k) in ("value", "conflict", "indicator", "status")]
+    return not any(v in _FALSEY for v in vals if v)
+
+
+def _arrival_gate_fields(arr) -> dict:
+    out = {"gate_conflict": None, "arrival_spot_region": None, "taxi_in_total_s": None, "taxi_in_ramp_s": None,
+           "taxi_in_movement_s": None, "runway_arrival_estimated": None}
+    if arr is None:
+        return out
+    out["gate_conflict"] = gate_conflict_state(_find(arr, "predictedGateConflict"))
+    for name in ("actualArrivalSpot", "predictedArrivalSpot"):
+        region = _attr(_find(arr, name), "spotRegion")
+        if region:
+            out["arrival_spot_region"] = str(region).strip().upper()[:16]
+            break
+    tt = _find(arr, "arrivalTaxiTime")
+    if tt is not None:
+        out["taxi_in_total_s"] = iso_duration_s(_text(_find(tt, "totalEstimatedTaxiInTime")))
+        out["taxi_in_ramp_s"] = iso_duration_s(_text(_find(tt, "estimatedArrivalRampTransitTime")))
+        out["taxi_in_movement_s"] = iso_duration_s(_text(_find(tt, "estimatedArrivalMovementAreaTransitTime")))
+    rat = _find(arr, "runwayArrivalTime")
+    if rat is not None:
+        out["runway_arrival_estimated"] = _when(_find(rat, "estimated"))
+    return out
 
 
 _TAG_HINT = re.compile(r"stand|gate|parking|spot", re.I)
@@ -439,6 +488,19 @@ def handle(payload: bytes, headers: dict | None = None) -> bool:
     if parsed["data_group"] != "FlightData" or not parsed["flights"]:
         return False
     stored = record_stands(parsed) > 0
+    # 2026-12-14 (operator): arrival gate pressure (common.tfdm_gate): conflict episodes and hourly counters per
+    # airport, airline and ramp region. Keep raw samples of messages that carry a gate conflict: no live sample of
+    # the element existed when this was written. Never raises.
+    try:
+        from common import tfdm_gate
+        for rec in parsed["flights"]:
+            if rec.get("aerodrome"):
+                tfdm_gate.observe(rec)
+        if b"GateConflict" in (payload or b""):
+            from ingest import census
+            census.sample("tfdm", "ttp_FlightData_GateConflict", payload)
+    except Exception as e:
+        log.debug("tfdm: gate pass: %s", type(e).__name__)
     # 2026-11-19: pre-departure identity authority + clearance/TMI/APREQ alerts for WATCHED legs only
     # (common.tfdm_authority). Never raises; a failure leaves stands and counts untouched.
     try:

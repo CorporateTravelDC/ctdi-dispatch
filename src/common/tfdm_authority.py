@@ -297,6 +297,62 @@ def alerts(entry: dict, rec: dict, now: float | None = None, has_fdps_plan=None)
     return sent
 
 
+# 2026-12-14 (operator): arrival gate conflicts for watched legs. TFDM publishes predictedGateConflict on the
+# DESTINATION's arrival record, which often carries no off-block time, so the occurrence is matched on TFDM's
+# estimated runway arrival instead (fail closed without one). One push when a conflict is predicted (p4), one when
+# it clears after having been predicted (p3); the push policy dedupes on the state.
+ARRIVAL_AFTER_DAY_S = 18 * 3600
+_gate_pushed: dict[str, str] = {}
+
+
+def arrival_occurrence(entry: dict, rec: dict, now: float | None = None) -> str | None:
+    """Why this destination-published record is NOT the watch's dated arrival, or None when it is."""
+    from common import flight_instance as fi
+    if fi.airports_agree(rec.get("aerodrome"), entry.get("destination")) is not True:
+        return "not_the_destination_publication"
+    try:
+        eta = fi.to_epoch(rec.get("runway_arrival_estimated")) if rec.get("runway_arrival_estimated") else None
+    except Exception:
+        eta = None
+    if eta is None:
+        return "record_has_no_runway_eta"
+    day0, day1 = fi.watch_day_start(entry, now), fi.watch_day_end(entry, now)
+    if not (day0 <= eta < day1 + ARRIVAL_AFTER_DAY_S):
+        return "other_day_occurrence"
+    if fi.airports_agree(entry.get("origin"), rec.get("departure_airport")) is False:
+        return "origin_disagrees"
+    return None
+
+
+def gate_alerts(entry: dict, rec: dict, now: float | None = None) -> list[str]:
+    conflict = rec.get("gate_conflict")
+    if conflict is None or arrival_occurrence(entry, rec, now):
+        return []
+    eid = str(entry.get("id"))
+    prev = _gate_pushed.get(eid)
+    leg = f"{entry.get('identifier')} {entry.get('origin')}-{entry.get('destination')}"
+    region = rec.get("arrival_spot_region")
+    taxi = rec.get("taxi_in_total_s")
+    if conflict and prev != "predicted":
+        extra = []
+        if region:
+            extra.append(f"ramp region {region}")
+        if taxi is not None:
+            extra.append(f"TFDM taxi-in estimate {round(taxi / 60)} min")
+        tail = f" ({'; '.join(extra)})" if extra else ""
+        _hit(entry, f"{leg}: TFDM predicts a gate conflict on arrival{tail}; expect a wait for the gate after landing",
+             {"watchlist_trigger": "tfdm_gate_conflict", "state": "predicted", "spot_region": region,
+              "taxi_in_total_s": taxi}, 4)
+        _gate_pushed[eid] = "predicted"
+        return ["tfdm_gate_conflict"]
+    if not conflict and prev == "predicted":
+        _hit(entry, f"{leg}: gate conflict cleared (TFDM)",
+             {"watchlist_trigger": "tfdm_gate_conflict", "state": "cleared", "spot_region": region}, 3)
+        _gate_pushed[eid] = "cleared"
+        return ["tfdm_gate_conflict"]
+    return []
+
+
 def process(rec: dict, now: float | None = None) -> bool:
     """Entry point from the TFDM handler. True when a watch was bound. Never raises."""
     try:
@@ -306,6 +362,7 @@ def process(rec: dict, now: float | None = None) -> bool:
             return False
         bound = False
         for entry in _watched(now).get(cs, ()):
+            gate_alerts(entry, rec, now)
             if same_occurrence(entry, rec, now):
                 continue
             if bind_identity(entry, rec, now) == "bound":

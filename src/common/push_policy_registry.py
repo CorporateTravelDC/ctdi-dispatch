@@ -163,6 +163,8 @@ KINDS: dict[tuple[str, str], Rule] = {
     ("aviation", "tfdm_awaiting_clearance"): _S(first=4, identity=("state",)),
     ("aviation", "tfdm_tmi"): _S(first=4, identity=("tmi",)),
     ("aviation", "tfdm_apreq_release"): _S(first=4, identity=("release",)),
+    # 2026-12-14 (operator): TFDM predictedGateConflict on a watched arrival; predicted p4, cleared p3.
+    ("aviation", "tfdm_gate_conflict"): _S(first=4, identity=("state",)),
     ("aviation", "tfms_tmi"): _S(identity=("fca_id", "fca_name"), sub=("fca_id", "fca_name"),
                                  note="first assignment p3; re-sends suppressed"),
     ("aviation", "tfms_tmi_update"): _SG(sub=("tmi_id", "tmiId", "fca_id")),
