@@ -385,17 +385,76 @@ def _send(topic: str, title: str, body: str, kind: str, priority: int, entity: s
         return False
 
 
-def zone_topics(facilities: list[str]) -> list[str]:
+# 2026-12-14 (operator): all 20 CONUS centres get a nasinfra zone topic, not only the 8 shared zones. Kept to this
+# family: shared.sector_coalesce._ARTCC_GROUPS also routes tbfm/tfms/fdps/itws/stdds, and widening it would start
+# per-zone pushes there too. A facility resolves to its centre through the shared map first, then the NASR reference
+# (an airport's responsible centre; a TRACON's by the majority of its airports). Topic: nasinfra-<centre>, with the
+# shared zones keeping their existing keys (ZTL is "zatl").
+CONUS_CENTRES = ("ZAB", "ZAU", "ZBW", "ZDC", "ZDV", "ZFW", "ZHU", "ZID", "ZJX", "ZKC", "ZLA", "ZLC", "ZMA", "ZME",
+                 "ZMP", "ZNY", "ZOA", "ZOB", "ZSE", "ZTL")
+_ZONE_KEY = {"ZTL": "zatl"}
+_centre_cache: dict = {"at": 0.0, "map": {}}
+
+
+def _nasr_centre_map() -> dict[str, str]:
+    """facility (airport FAA id, ICAO id or TRACON) -> its centre, from NASR; cached an hour; {} when not loaded."""
+    if time.time() - _centre_cache["at"] < 3600:
+        return _centre_cache["map"]
+    m: dict[str, str] = {}
+    try:
+        from common import db
+        from collections import Counter
+        with db.conn() as c:
+            for r in _rows(c, "SELECT nasr_id, icao_id, artcc FROM nasr_airports WHERE artcc IS NOT NULL"):
+                a = str(r["artcc"]).strip().upper()
+                if a in CONUS_CENTRES:
+                    m[str(r["nasr_id"]).upper()] = a
+                    if r.get("icao_id"):
+                        m[str(r["icao_id"]).upper()] = a
+            votes: dict = {}
+            for r in _rows(c, "SELECT tracon, nasr_id FROM nasr_tracon_airports"):
+                a = m.get(str(r["nasr_id"]).upper())
+                if a:
+                    votes.setdefault(str(r["tracon"]).upper(), Counter())[a] += 1
+            for t, v in votes.items():
+                m.setdefault(t, v.most_common(1)[0][0])
+    except Exception as e:   # noqa: BLE001 -- no NASR yet: the shared 8 zones still route
+        log.debug("nas_infra: NASR centre map unavailable (%s)", type(e).__name__)
+    _centre_cache.update(at=time.time(), map=m)
+    return m
+
+
+def centre_of(facility: str | None) -> str | None:
+    f = (facility or "").split(":")[0].strip().upper()
+    if len(f) == 4 and f.startswith("KZ"):
+        f = f[1:]
+    if f in CONUS_CENTRES:
+        return f
+    return _nasr_centre_map().get(f)
+
+
+def zone_key(facility: str | None) -> str | None:
     from shared import sector_coalesce as sc
-    return sorted({t for t in (sc.sector_ntfy_topic(f.split(":")[0], family=FAMILY) for f in facilities) if t})
+    t = sc.sector_ntfy_topic((facility or "").split(":")[0], family=FAMILY)
+    if t:
+        return t[len(FAMILY) + 1:]
+    c = centre_of(facility)
+    return _ZONE_KEY.get(c, c.lower()) if c else None
+
+
+def zone_topics(facilities: list[str]) -> list[str]:
+    return sorted({f"{FAMILY}-{k}" for k in (zone_key(f) for f in facilities) if k})
 
 
 def push_episode(ep: dict) -> bool:
     """Non-escalating tier: recorded against its zone; pushed on its zone topic only when the zone's trend is
     escalating (sector_coalesce's escalating-only gate). Unzoned places stay in the runner feed / map only."""
     from shared import sector_coalesce as sc
-    topic = sc.sector_ntfy_topic(ep["facility"], family=FAMILY)
+    key = zone_key(ep["facility"])
+    topic = f"{FAMILY}-{key}" if key else None
     sector = sc.resolve_sector(ep["facility"])
+    if sector == "OTHER" and key:
+        sector = key                       # a centre outside the shared 8 keeps its own escalation window
     cls = sc.record_event(sector, FAMILY)
     if not topic or cls["sector_silenced"] or cls["feed_silenced"] or not cls["escalating"]:
         return False
