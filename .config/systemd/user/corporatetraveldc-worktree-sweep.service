@@ -1,0 +1,12 @@
+[Unit]
+Description=Worktree sweep: save, then remove, every worktree stale for more than 48 h (scripts/worktree-sweep.sh, operator 2026-12-15)
+OnFailure=corporatetraveldc-unit-failure-notify@%n.service
+
+[Service]
+Type=oneshot
+Nice=19
+IOSchedulingClass=idle
+CPUWeight=10
+TimeoutStartSec=900
+WorkingDirectory=/opt/corporatetraveldc/private/ctdi-dispatch-internal
+ExecStart=/usr/bin/bash /opt/corporatetraveldc/private/ctdi-dispatch-internal/scripts/worktree-sweep.sh

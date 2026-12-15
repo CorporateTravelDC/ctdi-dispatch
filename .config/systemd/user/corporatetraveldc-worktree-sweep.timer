@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily 10:20 UTC -- worktree sweep, 48 h rule (scripts/worktree-sweep.sh)
+# no Requires=/Wants= on the service (docs/BOOT_STORM_TIMER_REQUIRES.md)
+
+[Timer]
+OnCalendar=*-*-* 10:20:00 UTC
+RandomizedDelaySec=120s
+Persistent=true
+
+[Install]
+WantedBy=timers.target
