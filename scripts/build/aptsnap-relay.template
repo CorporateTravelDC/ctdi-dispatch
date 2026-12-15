@@ -84,6 +84,16 @@ echo "   live output follows; also kept in $RLOG"
 scripts/relay-wait-load.sh
 bash scripts/serialized-rollout.sh 2>&1 | tee "$RLOG"
 cp "$RLOG" /srv/ctdc-ea/ 2>/dev/null || true
+
+step "E. Postgres: the canary for each of the three databases, the new image only on a clean canary"
+# 2026-12-15 (operator): the full rollout skips Postgres by design; the repin refreshes it here. Heavy jobs are paused
+# for the step (a canary dumps the live schema; an apply restarts a database) and resume whatever happens.
+hj_pause
+bash scripts/build/repin-pg-canary.sh 2>&1 | tee -a "$RLOG"
+PG_RC=${PIPESTATUS[0]}
+hj_resume
+cp "$RLOG" /srv/ctdc-ea/ 2>/dev/null || true
+(( PG_RC == 0 )) || echo "!! a Postgres canary or apply failed (summary above); the live databases it names are unchanged"
 python3 scripts/build/apt-snapshot-guard.py </dev/null || true
 echo "aptsnap.relay complete; log $RLOG"
 RELAY_DONE=1

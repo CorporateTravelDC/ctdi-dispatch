@@ -263,6 +263,15 @@ if [[ -z "$SKIP_UNITS" && $FROM_REFRESH != 1 ]]; then
     echo "################ summary ################"; printf '%s\n' "${SUMMARY[@]}"; exit 1
   fi
   SUMMARY+=("images outside the rollout rows: rebuilt and re-pulled")
+  # 2026-12-15 (operator): every container defined in the OTHER local repositories too (discovered, never listed);
+  # a running one is restarted on its new image. Postgres is the repin's canary step, not this one.
+  echo "################ containers defined in the other local repositories ################"
+  if "$REPO/scripts/build/refresh-repo-containers.sh"; then
+    SUMMARY+=("other repositories' containers: rebuilt, re-pulled, restarted where running")
+  else
+    SUMMARY+=("other repositories' containers: FAILED (see above)")
+    echo "################ summary ################"; printf '%s\n' "${SUMMARY[@]}"; exit 1
+  fi
 fi
 
 echo "################ summary ################"
