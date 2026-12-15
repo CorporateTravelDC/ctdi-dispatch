@@ -22,6 +22,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import logging
+import re
 import time
 from pathlib import Path
 
@@ -335,28 +336,43 @@ def tracon_map(c) -> dict[str, str]:
 
 
 def prior_programs_fn(c, now: float):
-    """R3's history: programs (GDP/GS) at the airport whose last fetch fell in the same hour of the week (+/-1 h) over
-    the previous days, today excluded. An approximation: nas_programs keeps one row per program with its LAST fetch
-    time, not its start. None (no pattern yet) when the table holds less than the window."""
+    """R3's history: program advisories (ground delay program or ground stop, not a cancellation) that name the
+    airport, issued in the same hour of the week (+/-1 h) over the previous days, the last 12 h excluded.
+
+    2026-12-15 (spec v4 backtest): this read nas_programs, which keeps one row per program at its LAST fetch time. The
+    archive replay showed that is not a start time, and the rule fired on ordinary days (12-13, 12-14). The advisory
+    archive (nas_advisories) has each program advisory at the time it was issued. None (no pattern yet, so R3 never
+    fires) until the archive spans the whole window: about 28 days after it began."""
+    from common import ops_plan as op
     try:
-        oldest = (dict(c.execute("SELECT MIN(fetched_at) AS m FROM nas_programs").fetchone() or {}) or {}).get("m")
+        oldest = (dict(c.execute("SELECT MIN(received_at) AS m FROM nas_advisories").fetchone() or {}) or {}).get("m")
     except Exception:   # noqa: BLE001
         oldest = None
+    cache: dict[int, list[tuple[str, int]]] = {}
+
+    def _programs(days: int) -> list[tuple[str, int]]:
+        if days not in cache:
+            out = []
+            for r in _rows(c, "SELECT title, facilities, received_at FROM nas_advisories WHERE received_at >= ? "
+                              "AND received_at < ?", (now - days * 86400, now - 12 * 3600)):
+                title = (r["title"] or "").upper()
+                if not op.PROGRAM_RX.search(title) or _CANCEL_RX.search(title):
+                    continue
+                d = dt.datetime.fromtimestamp(float(r["received_at"]), tz=dt.timezone.utc)
+                out.append((f" {title} {(r['facilities'] or '').upper()} ".replace("/", " "), d.weekday() * 24 + d.hour))
+            cache[days] = out
+        return cache[days]
 
     def prior(airport: str, how: int, days: int):
         if not oldest or now - float(oldest) < days * 86400:
             return None
-        rows = _rows(c, "SELECT fetched_at FROM nas_programs WHERE facility IN (?, ?) AND fetched_at >= ? "
-                        "AND fetched_at < ? AND upper(coalesce(type, '')) IN ('GDP', 'GS')",
-                     (airport, "K" + airport, now - days * 86400, now - 12 * 3600))
-        n = 0
-        for r in rows:
-            d = dt.datetime.fromtimestamp(float(r["fetched_at"]), tz=dt.timezone.utc)
-            h = d.weekday() * 24 + d.hour
-            if min(abs(h - how), 168 - abs(h - how)) <= 1:
-                n += 1
-        return n
+        names = {airport.upper(), "K" + airport.upper()}
+        return sum(1 for text, h in _programs(days)
+                   if any(f" {n} " in text for n in names) and min(abs(h - how), 168 - abs(h - how)) <= 1)
     return prior
+
+
+_CANCEL_RX = re.compile(r"\b(CNX|CNXL|CANCEL(?:LED|LATION)?)\b")
 
 
 def ops_plan_signals(c, now: float) -> list[nd.Signal]:

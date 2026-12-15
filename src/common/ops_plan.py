@@ -36,6 +36,9 @@ NONWX_CAUSE_RX = re.compile(r"\b(LAUNCH|REENTRY|STARSHIP|SPACE|MILITARY|DAHLGREN
                             r"CONSTRUCTION|RWY|RUNWAY|VIP|SECURITY|CAPACITY|SYSTEM\s+CAPACITY|OUTAGE|SEASONAL)\b", re.I)
 VOLUME_RX = re.compile(r"\bVOLUME\b", re.I)
 PROGRAM_RX = re.compile(r"(GROUND\s+STOP|GROUND\s+DELAY\s+PROGRAM|DELAY\s+PROGRAM|GDP|GS)\b", re.I)
+# 2026-12-15 (backtest 12-13/12-14): R3 matched "NATIONWIDE" as if it were an airport. R3 judges airports only.
+AIRPORT_RX = re.compile(r"^(K?[A-Z0-9]{3}|[A-Z]{4})$")
+NOT_AN_AIRPORT = frozenset({"ALL", "NATIONWIDE", "NATIONAL", "NONE"})
 _TIME_RX = re.compile(r"^(AFTER|UNTIL|FROM)?\s*(\d{4})?\s*(\d{4})?\s*-\s*(.+)$")
 _ISSUED_RX = re.compile(r"^(\d{2})/(\d{2})/(\d{2})\s+(\d{2}):(\d{2})\b")
 
@@ -259,6 +262,8 @@ def volume_off_pattern(plan: Plan, prior_programs=None, at: float | None = None)
         if not PROGRAM_RX.search(pl.what):
             continue
         for a in pl.places:
+            if a.upper() in NOT_AN_AIRPORT or not AIRPORT_RX.match(a.upper()):
+                continue                                   # not an airport: R3 has no hour-of-week norm for it
             why = cons.get(a, "")
             if why and not VOLUME_RX.search(why) and WEATHER_RX.search(why):
                 continue                                   # weather-caused: not this rule
