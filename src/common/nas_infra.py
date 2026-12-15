@@ -292,26 +292,36 @@ def read_restrictions(c, now: float, window_s: float) -> list[dict]:
     return out
 
 
+# 2026-12-14: new sample kinds for the actual-movement counts, so their trailing baseline never mixes in the old
+# flight_events counts ("departures"/"arrivals", left as history). The collapse rule stays silent until three days of
+# the new counts exist at the time of day being judged.
+DEP_KIND, ARR_KIND = "departures_actual", "arrivals_actual"
+TRAILING_MIN_DAYS = 3
+
+
 def _flight_counts(c, now: float) -> tuple[int, int]:
-    """Departures / arrivals with a time in the last 30 min, among flight_events rows updated in the last 2 h (the
-    updated_at index bounds the scan)."""
-    r = c.execute("""SELECT
-            SUM(CASE WHEN departure_time BETWEEN ? AND ? THEN 1 ELSE 0 END) AS dep,
-            SUM(CASE WHEN arrival_time BETWEEN ? AND ? THEN 1 ELSE 0 END) AS arr
-        FROM flight_events WHERE updated_at >= ?""",
-                  (now - nd.WINDOW_S, now, now - nd.WINDOW_S, now, now - 7200)).fetchone()
-    r = dict(r) if r is not None else {}
-    return int(r.get("dep") or 0), int(r.get("arr") or 0)
+    """Actual takeoffs / landings in the last 30 min, from TFMS departure/arrival messages (common.flight_movements).
+
+    2026-12-14 (spec v4): this used to count flight_events rows with a departure time in the window; 88% of those rows
+    carry none, so the count was thin and noisy and fired a false NAS WATCH (04:31 ET). The airline OOOI times are no
+    better for this: they are revised estimates, and a held flight keeps a past one. The rows that fall out of the
+    retention window are pruned here (one cheap DELETE on the time index every 10 minutes)."""
+    from common import flight_movements
+    flight_movements.prune(c, now)
+    return flight_movements.counts(c, now, nd.WINDOW_S)
 
 
-def _trailing(c, kind: str, now: float, days: int = 7) -> float | None:
-    """Mean of the kind's samples at this time of day (+/-1 h) over the previous `days`; None below 3 samples."""
+def _trailing(c, kind: str, now: float, days: int = 7, min_days: int = 1) -> float | None:
+    """Mean of the kind's samples at this time of day (+/-1 h) over the previous `days`; None below 3 samples or when
+    they come from fewer than `min_days` distinct days (one day's samples are one day, not a baseline)."""
     rows = _rows(c, "SELECT sampled_at, sites FROM nas_breadth_samples WHERE kind = ? AND sampled_at >= ? "
                     "AND sampled_at < ?", (kind, now - days * 86400, now - 3600))
     tod = now % 86400
-    vals = [r["sites"] for r in rows
+    hits = [r for r in rows
             if min(abs(r["sampled_at"] % 86400 - tod), 86400 - abs(r["sampled_at"] % 86400 - tod)) <= 3600]
-    return sum(vals) / len(vals) if len(vals) >= 3 else None
+    if len(hits) < 3 or len({int((now - r["sampled_at"] + 3600) // 86400) for r in hits}) < min_days:
+        return None
+    return sum(r["sites"] for r in hits) / len(hits)
 
 
 # ---------------------------------------------------------------------------------------------- ops-plan rules
@@ -503,7 +513,7 @@ def collect(c, now: float, gs_report: dict | None) -> tuple[list[nd.Signal], dic
     sites = _try("breadth", lambda: _breadth_sites(c, now), {k: [] for k in nd.KINDS})
     dep, arr = _try("flight_counts", lambda: _flight_counts(c, now), (0, 0))
     sample_at = nd.bucket(now, 600)
-    for kind, val, lst in [(k, len(v), v) for k, v in sites.items()] + [("departures", dep, []), ("arrivals", arr, [])]:
+    for kind, val, lst in [(k, len(v), v) for k, v in sites.items()] + [(DEP_KIND, dep, []), (ARR_KIND, arr, [])]:
         c.execute("""INSERT INTO nas_breadth_samples (kind, sampled_at, sites, site_list) VALUES (?, ?, ?, ?)
                      ON CONFLICT (kind, sampled_at) DO NOTHING""", (kind, sample_at, val, ",".join(lst)[:2000]))
     levels, bases = {}, {}
@@ -532,8 +542,8 @@ def collect(c, now: float, gs_report: dict | None) -> tuple[list[nd.Signal], dic
         for r in _rows(c, "SELECT id, received_at, msg_text FROM acars_messages ORDER BY id DESC LIMIT 5000")
         if (_iso_epoch(r["received_at"]) or 0) >= now - 3600]), [])
     sig += _try("comms", lambda: nd.comms_signals(read_restrictions(c, now, nd.COMMS_WINDOW_S), now), [])
-    dep_tr = _try("trailing", lambda: _trailing(c, "departures", now), None)
-    arr_tr = _try("trailing", lambda: _trailing(c, "arrivals", now), None)
+    dep_tr = _try("trailing", lambda: _trailing(c, DEP_KIND, now, min_days=TRAILING_MIN_DAYS), None)
+    arr_tr = _try("trailing", lambda: _trailing(c, ARR_KIND, now, min_days=TRAILING_MIN_DAYS), None)
     sig += nd.collapse_signal(dep, dep_tr, arr, arr_tr, now)
 
     def _stdds():

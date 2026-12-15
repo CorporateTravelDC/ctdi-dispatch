@@ -1173,13 +1173,16 @@ def _handle_departure_information(fltd_message: ET.Element) -> None:
           > ncsmFlightTimeData > etd[etdType="ACTUAL", timeValue], eta[...]
     """
     callsign, gufi, origin, destination = _qualified_aircraft_id(fltd_message)
-    entry = _match_watchlist_flight(callsign, **_leg_context(fltd_message, origin, destination))
-    if entry is None:
-        return
     body = _find_child(fltd_message, "departureInformation")
     time_of_dep = _find_child(body, "timeOfDeparture") if body is not None else None
     dep_time = _text(time_of_dep)
     estimated = (time_of_dep.get("estimated") if time_of_dep is not None else None) == "true"
+    # 2026-12-14 (spec v4): every actual takeoff, watched or not, for the NAS departure-collapse count.
+    from common import flight_movements
+    flight_movements.record(gufi, "dep", dep_time, estimated, origin, destination)
+    entry = _match_watchlist_flight(callsign, **_leg_context(fltd_message, origin, destination))
+    if entry is None:
+        return
     summary = f"Departed {origin or '?'} ({'estimated' if estimated else 'actual'} {dep_time or '?'})"
     detail = {
         "watchlist_trigger": "tfms_departure",
@@ -1198,13 +1201,16 @@ def _handle_arrival_information(fltd_message: ET.Element) -> None:
           > ncsmFlightTimeData > etd[...], eta[etaType="ACTUAL", timeValue]
     """
     callsign, gufi, origin, destination = _qualified_aircraft_id(fltd_message)
-    entry = _match_watchlist_flight(callsign, **_leg_context(fltd_message, origin, destination))
-    if entry is None:
-        return
     body = _find_child(fltd_message, "arrivalInformation")
     time_of_arr = _find_child(body, "timeOfArrival") if body is not None else None
     arr_time = _text(time_of_arr)
     estimated = (time_of_arr.get("estimated") if time_of_arr is not None else None) == "true"
+    # 2026-12-14 (spec v4): every actual landing, watched or not, the collapse rule's arrival guard.
+    from common import flight_movements
+    flight_movements.record(gufi, "arr", arr_time, estimated, origin, destination)
+    entry = _match_watchlist_flight(callsign, **_leg_context(fltd_message, origin, destination))
+    if entry is None:
+        return
     summary = f"Arrived {destination or '?'} ({'estimated' if estimated else 'actual'} {arr_time or '?'})"
     detail = {
         "watchlist_trigger": "tfms_arrival",

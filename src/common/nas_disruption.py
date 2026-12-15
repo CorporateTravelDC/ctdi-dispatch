@@ -192,7 +192,8 @@ def collapse_signal(dep_now: float, dep_trailing: float | None, arr_now: float, 
     if not dep_trailing or not arr_trailing or dep_trailing < COLLAPSE_MIN_TRAILING:
         return []
     if dep_now < COLLAPSE_DEP_RATIO * dep_trailing and arr_now >= COLLAPSE_ARR_GUARD * arr_trailing:
-        return [Signal("departure_collapse", f"collapse:{bucket(now)}", "watch", now, "fdps",
+        # 2026-12-14: the counts come from TFMS departure/arrival messages, so a stale TFMS feed makes it ours.
+        return [Signal("departure_collapse", f"collapse:{bucket(now)}", "watch", now, "tfms",
                        {"departures": dep_now, "trailing": round(dep_trailing, 1), "arrivals": arr_now,
                         "arrivals_trailing": round(arr_trailing, 1)})]
     return []
