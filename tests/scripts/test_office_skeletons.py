@@ -119,7 +119,7 @@ def test_pins_are_the_verified_tags():
         "corporatetraveldc-umami": "ghcr.io/umami-software/umami:3.5.0@sha256:b4d5eb12d9ee8503ef9c70538c7fd2babd037ae660c5fbef39c728dc8f4ed398",
         "corporatetraveldc-firefly-importer": "docker.io/fireflyiii/data-importer:version-2.3.5@sha256:382dc6d4e71e21ad4117406e043bf4a221820e9a67b9f0e43725881f345b61dc",
         "corporatetraveldc-freshrss": "docker.io/freshrss/freshrss:1.31.0@sha256:97d4bd1ac3a00eaa7ff9b759d98490e149e6d4fa9619c982c345268f1921a660",
-        "corporatetraveldc-whisper": "ghcr.io/ggml-org/whisper.cpp:main-arm64@sha256:55c836c9e23a7f8d1cf5c89f7f495b2e9d97ded0479d0091238becb88e787ef6",
+        "corporatetraveldc-whisper": "ghcr.io/ggml-org/whisper.cpp:main-arm64@sha256:63e81983c9f8c020c7d89cd8c28627b9d8c94a1f1499df7eaf30ab402feb592f",
         "corporatetraveldc-twenty": "docker.io/twentycrm/twenty:v2.64.1@sha256:8e4ed75db13d96d1e378e1ee508a66ba22fe2ba11a6d5777a74b377b52ede29c",
         "corporatetraveldc-twenty-worker": "docker.io/twentycrm/twenty:v2.64.1@sha256:8e4ed75db13d96d1e378e1ee508a66ba22fe2ba11a6d5777a74b377b52ede29c",
     }
