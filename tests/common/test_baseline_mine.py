@@ -57,6 +57,6 @@ def test_store_report_and_cross_links():
     meta = {"rows": 1, "census_null_rate": {}, "span": [H, H]}
     bm.store("flight_events", "arch-1", counts, meta, [("departures", "all", "ALL", H, 5, 100.0, -9.0)])
     bm.store("nas_programs", "arch-1", Counter({("program_gs", "airport", "ZZA", H): 3}), meta,
-             [("program_gs", "airport", "ZZA", H + 1800, 9, 0.0, 9.0)])
+             [("program_gs", "all", "ALL", H + 1800, 9, 0.0, 9.0)])   # 12-15: links need the same place or both ALL
     text = bm.report()
-    assert "flight_events from arch-1" in text and "Cross-links between tables (1)" in text
+    assert "flight_events from arch-1" in text and "Cross-links between tables (1;" in text
