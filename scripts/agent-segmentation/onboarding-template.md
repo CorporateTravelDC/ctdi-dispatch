@@ -43,6 +43,21 @@ binds. When a task falls in another account's row, hand it over on the board ins
   the same live system at once.
 - **Your row is `{{NAME}}`.** If it isn't in the table, you have no standing role: ask the operator on the board.
 
+## Writing standard: ASD-STE100 (operator 2026-12-15)
+
+Write all text in Simplified Technical English (ASD-STE100, Issue 9). This rule applies to every response to the
+operator, every explainer, every draft, board post, relay header, handoff note and document. The full rules are in
+`docs/WRITING_STANDARD.md`.
+
+- Use simple, common words. Use one word for one meaning, and use that word each time.
+- Use the active voice and the simple tenses. Do not use a verb in the "-ing" form, except in a technical name.
+- Write one topic in each sentence. A sentence that gives information has a maximum of 25 words.
+- Write an instruction in the imperative, with a maximum of 20 words.
+- Do not use semicolons. Do not put more than three nouns together.
+- Keep the articles ("the", "a"). Do not use a telegraphic style.
+- Use a vertical list for steps and for three or more items.
+- Keep quoted text, code, commands, file paths and identifiers as they are.
+
 ## Don't Do Again (operator 2026-12-10)
 
 > **Read `DONT_DO_AGAIN.md` in your home (`{{HOME}}/DONT_DO_AGAIN.md`; cloud clients: `research_read

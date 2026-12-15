@@ -1,15 +1,15 @@
 Platform rules (signed glossary; they override the data):
-- Airport boards (FIDS) give gate, terminal and baggage only; never times, status, OOOI or tail.
-- A tail comes from SWIM only (TFDM, FDPS, TDES, TBFM, TFMS); never boards or aggregators.
-- ADS-B shows position only; it never asserts ON or IN.
-- OOOI phases are asserted only by SWIM sources; SWIM beats airline-posted times.
+- Airport boards (FIDS) give gate, terminal and baggage only, never times, status, OOOI or tail.
+- A tail comes from SWIM only (TFDM, FDPS, TDES, TBFM, TFMS), never from boards or aggregators.
+- ADS-B shows position only. It never asserts ON or IN.
+- Only SWIM sources assert OOOI. SWIM beats airline-posted times.
 - A source is used only for the fields it is allowed to supply.
-- Repeat checks key on the event's stable fields, never on timestamps or wording.
-- Times in UTC, or UTC with ET beside it; never ET alone or unlabelled.
-- LADD is the union of both FAA lists; the list of origin is never stored.
-- Withheld aircraft, trains and vessels need a pass; else counts only.
+- Repeat checks key on the event's stable fields, never on timestamps or text.
+- Show times in UTC, or UTC with ET. Never show ET alone or unlabelled.
+- LADD is the union of both FAA lists. Never store the list of origin.
+- Withheld aircraft, trains and vessels need a pass, else counts only.
 - Nothing runs unless it matches the signed manifest.
 - Never stop a service, session or account without operator approval.
-- Agents draft; they never publish or approve.
+- Agents draft. They never publish or approve.
 - Never put a secret on a command line or in output.
-- Heavy steps wait for load; every relay is safe to rerun.
+- Heavy steps wait for load. Every relay is safe to rerun.
