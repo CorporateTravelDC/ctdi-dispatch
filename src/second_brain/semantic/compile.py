@@ -1006,14 +1006,81 @@ def _extract_train_refs(text: str) -> set[str]:
 
 
 def _extract_station_codes_in_text(text: str, known: dict[str, tuple[float, float]]) -> set[str]:
+    """Station codes written as codes: upper case, whole token (2026-12-16, see _train_station_anchors)."""
     if not text or not known:
         return set()
-    upper = text.upper()
-    found = set()
+    return {code for code in known if _station_code_re(code).search(text)}
+
+
+# 2026-12-16 (operator: "a parsing/indexing issue or a real gap?"): the geometry had 2,195,468 space-only edges,
+# almost all trains. Two parsing faults, not a real gap:
+#   1. station codes were matched in text.upper(), so the English words "was" and "met" read as WAS (Washington Union
+#      Station) and MET (Metropark): nearly every note that named a train was put at one station;
+#   2. every train in a note took the note's FIRST station, so a digest listing ten trains on ten routes put all ten
+#      at one place.
+# Now a code counts only as written (upper case, whole token, not inside an all-caps run of ordinary words), and each
+# train mention takes the station on its OWN line (the platform writes "Train N (route): ORIG->DEST" and
+# "Train N -> DEST" under a "Station: CODE" header), else no position: insufficient data, never a guess.
+_STATION_HEADER_RE = re.compile(r"^\s*Station:\s*([A-Z]{3})\b", re.M)
+_CAPS_WORD_RE = re.compile(r"\b[A-Z]{2,}\b")
+
+
+def _station_code_re(code: str) -> re.Pattern:
+    return re.compile(rf"(?<![A-Za-z0-9]){re.escape(code)}(?![A-Za-z0-9])")
+
+
+# The full names ops_brief.py writes in place of codes (its AMTRAK_STATIONS), multi-word names only: a bare city
+# name ("Alexandria", "Providence") is too common in prose to stand for a station.
+_STATION_NAMES = {
+    "Washington Union Station": "WAS", "New York Penn Station": "NYP", "Boston South Station": "BOS",
+    "Philadelphia 30th St": "PHL", "Baltimore Penn Station": "BAL", "Newark Penn Station": "NWK",
+    "BWI Rail Station": "BWI", "New Carrollton": "NCR",
+}
+
+
+def _codes_on_line(line: str, known: dict[str, tuple[float, float]]) -> list[tuple[int, str]]:
+    """(offset, code) for each station code written as a code on one line. A line that is mostly upper-case words
+    (a shouted heading such as 'IT WAS LATE') is prose, not codes, unless the code sits beside a route arrow."""
+    caps = [w for w in _CAPS_WORD_RE.findall(line) if w not in known]
+    shouting = len(caps) >= 2
+    out = []
     for code in known:
-        if re.search(rf"\b{re.escape(code)}\b", upper):
-            found.add(code)
-    return found
+        for m in _station_code_re(code).finditer(line):
+            near = line[max(0, m.start() - 3):m.end() + 3]
+            if shouting and not any(a in near for a in ("->", "→", "/", "(")):
+                continue
+            out.append((m.start(), code))
+    for name, code in _STATION_NAMES.items():
+        if code in known:
+            out.extend((m.start(), code) for m in re.finditer(re.escape(name), line))
+    return sorted(out)
+
+
+def _train_station_anchors(text: str, known: dict[str, tuple[float, float]]) -> dict[str, str | None]:
+    """train number -> the station written beside its FIRST anchored mention, else None.
+    The same line first (the code nearest after the mention, else nearest before it), then the nearest
+    "Station: CODE" header above the mention."""
+    out: dict[str, str | None] = {}
+    if not text:
+        return out
+    headers = [(m.start(), m.group(1)) for m in _STATION_HEADER_RE.finditer(text) if m.group(1) in known]
+    for m in _TRAIN_RE.finditer(text):
+        num = m.group(1)
+        if out.get(num):
+            continue
+        ls = text.rfind("\n", 0, m.start()) + 1
+        le = text.find("\n", m.end())
+        le = len(text) if le < 0 else le
+        codes = _codes_on_line(text[ls:le], known) if known else []
+        at = m.start() - ls
+        after = [c for off, c in codes if off >= m.end() - ls]
+        before = [c for off, c in codes if off < at]
+        anchor = after[0] if after else (before[-1] if before else None)
+        if anchor is None:
+            above = [c for off, c in headers if off < m.start()]
+            anchor = above[-1] if above else None
+        out[num] = anchor
+    return out
 
 
 # How far a note's own real timestamp may drift from a live flight_events row's
@@ -1250,18 +1317,13 @@ def assign_geometry(conn) -> int:
             source = "flight_events" if pos else None
             facts.append((n["path"], "flight", f"{airline}{num}", dt, epoch, lat, lon, source, ts_str))
 
-        train_nums = _extract_train_refs(text)
-        if train_nums:
-            station_codes = _extract_station_codes_in_text(text, stations)
-            # Deterministic choice when a note names more than one station:
-            # the one mentioned FIRST in the text, not an arbitrary set order.
-            anchor = min(station_codes, key=lambda c: text.upper().find(c)) if station_codes else None
+        # 2026-12-16: each train takes the station written beside it (_train_station_anchors), not the note's first.
+        for train_num, anchor in sorted(_train_station_anchors(text, stations).items()):
             lat, lon, source = (None, None, None)
             if anchor:
                 lat, lon = stations[anchor]
                 source = "station_coordinates"
-            for train_num in train_nums:
-                facts.append((n["path"], "train", train_num, dt, epoch, lat, lon, source, ts_str))
+            facts.append((n["path"], "train", train_num, dt, epoch, lat, lon, source, ts_str))
 
         for mmsi in sorted(_extract_vessel_refs(text)):
             pos = _lookup_vessel_position(conn, mmsi, epoch)
