@@ -1089,6 +1089,78 @@ def _lookup_flight_position(conn, airline: str, flight_num: str,
     return row["position_lat"], row["position_lon"]
 
 
+def _geometry_candidates(facts: list[tuple], radius_km: float):
+    """For each i (ascending), the sorted j > i that can be time_ok or space_ok. Superset of the real matches."""
+    import math
+    n = len(facts)
+    window_s = GEO_TIME_WINDOW_MIN * 60.0
+    order = sorted(range(n), key=lambda k: facts[k][3].timestamp())
+    times = [facts[k][3].timestamp() for k in order]
+    by_time: list[list[int]] = [[] for _ in range(n)]
+    for a in range(n):
+        ia, ta = order[a], times[a]
+        b = a + 1
+        while b < n and times[b] - ta <= window_s + 1.0:     # +1 s guards float edge cases; the exact test runs later
+            ib = order[b]
+            lo, hi = (ia, ib) if ia < ib else (ib, ia)
+            by_time[lo].append(hi)
+            b += 1
+    located = [k for k in range(n) if facts[k][5] is not None and facts[k][6] is not None]
+    by_space: list[list[int]] = [[] for _ in range(n)]
+    if located:
+        dlat = radius_km / 110.0 + 1e-9                        # a degree of latitude is >= 110.5 km
+        max_abs_lat = min(89.0, max(abs(facts[k][5]) for k in located))
+        dlon = dlat / max(math.cos(math.radians(max_abs_lat)), 0.01)
+        grid: dict[tuple[int, int], list[int]] = {}
+        for k in located:
+            grid.setdefault((math.floor(facts[k][5] / dlat), math.floor(facts[k][6] / dlon)), []).append(k)
+        for (cx, cy), members in grid.items():
+            near = [m for dx in (-1, 0, 1) for dy in (-1, 0, 1) for m in grid.get((cx + dx, cy + dy), ())]
+            for i in members:
+                by_space[i].extend(j for j in near if j > i)
+    for i in range(n):
+        cand = by_time[i]
+        if by_space[i]:
+            cand = cand + by_space[i]
+        if cand:
+            yield i, sorted(set(cand))
+
+
+def _geometry_edge_rows(facts: list[tuple], radius_km: float):
+    """The geometric edges, row for row as the old all-pairs loop produced them."""
+    for i, js in _geometry_candidates(facts, radius_km):
+        path_i, type_i, id_i, dt_i, _epoch_i, lat_i, lon_i, _src_i, _ts_i = facts[i]
+        for j in js:
+            path_j, type_j, id_j, dt_j, _epoch_j, lat_j, lon_j, _src_j, _ts_j = facts[j]
+            if path_i == path_j:
+                continue
+            if type_i == type_j and id_i == id_j:
+                continue  # same real-world instance -- concept co-occurrence, not geometry
+
+            time_delta_min = abs((dt_i - dt_j).total_seconds()) / 60.0
+            time_ok = time_delta_min <= GEO_TIME_WINDOW_MIN
+
+            distance_km = None
+            space_ok = False
+            if lat_i is not None and lat_j is not None:
+                distance_km = _haversine_km(lat_i, lon_i, lat_j, lon_j)
+                space_ok = distance_km <= radius_km
+
+            if not time_ok and not space_ok:
+                continue
+            matched = "both" if (time_ok and space_ok) else ("space_only" if space_ok else "time_only")
+            dist_str = f"{distance_km:.2f}" if distance_km is not None else ""
+
+            ev_fwd = (f"self={type_i}:{id_i};target={type_j}:{id_j};"
+                      f"distance_km={dist_str};time_delta_min={time_delta_min:.1f};"
+                      f"method=haversine;matched={matched}")
+            ev_rev = (f"self={type_j}:{id_j};target={type_i}:{id_i};"
+                      f"distance_km={dist_str};time_delta_min={time_delta_min:.1f};"
+                      f"method=haversine;matched={matched}")
+            yield (path_i, "proximate_to", path_j, ev_fwd, "geometric")
+            yield (path_j, "proximate_to", path_i, ev_rev, "geometric")
+
+
 def assign_geometry(conn) -> int:
     """Geometric reasoning Phase 0 (docs/GEOMETRIC_REASONING_DESIGN_2026-09-17.md)
     -- writes INTO semantic_note_derivations (relation='proximate_to',
@@ -1208,38 +1280,13 @@ def assign_geometry(conn) -> int:
         "INSERT OR IGNORE INTO semantic_note_instance_refs VALUES (?,?,?,?,?,?,?)", refs_out)
 
     def edge_rows():
-        n = len(facts)
-        for i in range(n):
-            path_i, type_i, id_i, dt_i, _epoch_i, lat_i, lon_i, _src_i, _ts_i = facts[i]
-            for j in range(i + 1, n):
-                path_j, type_j, id_j, dt_j, _epoch_j, lat_j, lon_j, _src_j, _ts_j = facts[j]
-                if path_i == path_j:
-                    continue
-                if type_i == type_j and id_i == id_j:
-                    continue  # same real-world instance -- concept co-occurrence, not geometry
-
-                time_delta_min = abs((dt_i - dt_j).total_seconds()) / 60.0
-                time_ok = time_delta_min <= GEO_TIME_WINDOW_MIN
-
-                distance_km = None
-                space_ok = False
-                if lat_i is not None and lat_j is not None:
-                    distance_km = _haversine_km(lat_i, lon_i, lat_j, lon_j)
-                    space_ok = distance_km <= radius_km
-
-                if not time_ok and not space_ok:
-                    continue
-                matched = "both" if (time_ok and space_ok) else ("space_only" if space_ok else "time_only")
-                dist_str = f"{distance_km:.2f}" if distance_km is not None else ""
-
-                ev_fwd = (f"self={type_i}:{id_i};target={type_j}:{id_j};"
-                          f"distance_km={dist_str};time_delta_min={time_delta_min:.1f};"
-                          f"method=haversine;matched={matched}")
-                ev_rev = (f"self={type_j}:{id_j};target={type_i}:{id_i};"
-                          f"distance_km={dist_str};time_delta_min={time_delta_min:.1f};"
-                          f"method=haversine;matched={matched}")
-                yield (path_i, "proximate_to", path_j, ev_fwd, "geometric")
-                yield (path_j, "proximate_to", path_i, ev_rev, "geometric")
+        # 2026-12-16: was an all-pairs loop (n^2/2 checks in Python; 22 min of the compile). The same pairs are now
+        # found as the union of two candidate sets, then put through the SAME tests in the SAME order (i, then j):
+        #   - time: facts sorted by epoch, so every j within GEO_TIME_WINDOW_MIN of i is a short forward scan;
+        #   - space: facts with coordinates bucketed on a grid whose cells are at least radius_km on each side, so
+        #     every j within radius_km of i sits in i's cell or one of the 8 around it.
+        # The output rows are identical to the old loop (tests/second_brain/test_geometry_sweep_20261216.py).
+        yield from _geometry_edge_rows(facts, radius_km)
 
     return _write_batches(conn,
         "INSERT OR IGNORE INTO semantic_note_derivations VALUES (?,?,?,?,?)", edge_rows())

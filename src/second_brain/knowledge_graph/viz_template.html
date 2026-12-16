@@ -175,19 +175,32 @@ function radius(n) {
 let alpha = 1;
 const springK = 0.02, springLen = 70;
 function tick() {
-  if (alpha < 0.003) return;
+  if (alpha < 0.003 || document.hidden) return;   // 2026-12-16: no layout work in a hidden tab
+  // 2026-12-16: repulsion only reaches 500 px (d2 > 250000 is skipped), so each node is checked only against nodes in
+  // its own 500 px grid cell and the 8 around it -- the same pairs and the same forces as the old all-pairs loop,
+  // which did about 22 million checks per frame at 6,700 nodes and locked up phones and tablets.
+  const CELL = 500, grid = new Map();
+  for (let i = 0; i < N; i++) {
+    const key = Math.floor(nodes[i].x / CELL) + "," + Math.floor(nodes[i].y / CELL);
+    let c = grid.get(key); if (!c) grid.set(key, c = []); c.push(i);
+  }
   for (let i = 0; i < N; i++) {
     const a = nodes[i];
-    for (let j = i + 1; j < N; j++) {
-      const b = nodes[j];
-      let dx = a.x - b.x, dy = a.y - b.y;
-      let d2 = dx * dx + dy * dy;
-      if (d2 < 1) { d2 = 1; dx = 1; }
-      if (d2 > 250000) continue;
-      const f = 900 / d2;
-      const d = Math.sqrt(d2), ux = dx / d, uy = dy / d;
-      a.vx += ux * f; a.vy += uy * f;
-      b.vx -= ux * f; b.vy -= uy * f;
+    const cx = Math.floor(a.x / CELL), cy = Math.floor(a.y / CELL);
+    for (let ox = -1; ox <= 1; ox++) for (let oy = -1; oy <= 1; oy++) {
+      const c = grid.get((cx + ox) + "," + (cy + oy)); if (!c) continue;
+      for (const j of c) {
+        if (j <= i) continue;
+        const b = nodes[j];
+        let dx = a.x - b.x, dy = a.y - b.y;
+        let d2 = dx * dx + dy * dy;
+        if (d2 < 1) { d2 = 1; dx = 1; }
+        if (d2 > 250000) continue;
+        const f = 900 / d2;
+        const d = Math.sqrt(d2), ux = dx / d, uy = dy / d;
+        a.vx += ux * f; a.vy += uy * f;
+        b.vx -= ux * f; b.vy -= uy * f;
+      }
     }
   }
   for (const e of edges) {
