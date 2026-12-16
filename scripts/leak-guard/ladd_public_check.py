@@ -42,6 +42,13 @@ into privacy-review-allow.sha256 by hash and stops re-triggering.
 Every hit line names its industry and class ('ladd-identifier' for aviation, as before;
 'maritime-identifier' ...). The allow file applies to every industry.
 
+2026-12-16 (operator, casebook G60/D31): dual-purpose screen (privacy_lists.py, beside
+aviation_spans). A letters-only entry, which can never be a real registration, counts only after a
+real key: not after a command-line flag ('-r') or part of a longer name ('$TAIL_FILE'), and in a
+code file not as part of a name itself. Safety scan: every form with a digit and every hyphenated
+mark keeps the old rule in every file; data files keep it for letters-only entries too. Screened
+hits never fail the push but are listed as "screened (not counted)", locations only.
+
 Office files (.docx/.pptx/.xlsx/.odt...) are scanned through their XML text,
 not their compressed bytes; other binaries (a NUL in the first 8 KiB) are skipped.
 
@@ -100,9 +107,12 @@ def hits_in_text(text: str, ladd: set[str], allow: set[str]) -> list[int]:
     return [n for n, line in enumerate(text.splitlines(), 1) if matching_tokens(line, ladd, allow)]
 
 
-def privacy_spans(text: str, lists: pl.PrivacyLists, allow: set[str]) -> tuple[bytes, dict[str, list]]:
+def privacy_spans(text: str, lists: pl.PrivacyLists, allow: set[str], name: str | None = None,
+                  screened: list | None = None) -> tuple[bytes, dict[str, list]]:
+    """name (the file's path) turns on the dual-purpose screen (privacy_lists.file_kind)."""
     blob = text.encode("utf-8", "replace")
-    return blob, pl.spans_by_industry(blob, lists, allow)
+    kind = pl.file_kind(name, blob[:2]) if name else None
+    return blob, pl.spans_by_industry(blob, lists, allow, kind, screened)
 
 
 def privacy_hits(text: str, lists: pl.PrivacyLists, allow: set[str]) -> dict[str, list[int]]:
@@ -141,6 +151,7 @@ def walk(root: Path):
 
 SUSPECT_ALLOW = pl.SUSPECT_ALLOW
 SUSPECT = "suspect:"          # scan_tree key prefix: suspected identifier, vertical with no list
+SCREENED = "screened"         # scan_tree key: letters-only hits in code syntax (G60/D31); never fail
 
 
 def load_suspect_allow() -> set[str]:
@@ -154,8 +165,11 @@ def scan_tree(root: Path, lists: pl.PrivacyLists, allow: set[str],
     found = {}
     for p in walk(root):
         for label, text in file_texts(p):
-            blob, spans = privacy_spans(text, lists, allow)
+            screened: list = []
+            blob, spans = privacy_spans(text, lists, allow, label, screened)
             hits = {ind: pl.line_numbers(blob, ss) for ind, ss in spans.items()}
+            if screened:
+                hits[SCREENED] = pl.line_numbers(blob, screened)
             sus: dict[str, list] = {}
             for x in pl.suspects(blob, lists, suspect_allow):
                 sus.setdefault(SUSPECT + x.industry, []).append((x.start, x.end))
@@ -181,11 +195,14 @@ def review(root: Path, lists: pl.PrivacyLists, allow: set[str], suspect_allow: s
     sus: dict[tuple[str, str], list] = {}
     for p in walk(root):
         for label, text in file_texts(p):
-            blob, spans = privacy_spans(text, lists, allow)
+            screened: list = []
+            blob, spans = privacy_spans(text, lists, allow, label, screened)
+            if screened:
+                spans = {**spans, SCREENED: screened}
             loc = f"{p.relative_to(root)}{label[len(p.name):]}"
             for ind, ss in spans.items():
                 for a, b in ss:
-                    tok = pl.normalize(blob[a:b]).decode("utf-8", "replace") if ind != pl.AVIATION \
+                    tok = pl.normalize(blob[a:b]).decode("utf-8", "replace") if ind not in (pl.AVIATION, SCREENED) \
                         else blob[a:b].decode("utf-8", "replace")
                     n = pl.line_numbers(blob, [(a, b)])[0]
                     e = seen.setdefault((ind, tok), [0, f"{loc}:{n}"])
@@ -210,7 +227,7 @@ def review(root: Path, lists: pl.PrivacyLists, allow: set[str], suspect_allow: s
             print(f"    not sensitive -> append to {SUSPECT_ALLOW}:")
             print(f"      {pl.suspect_hash(ind, v.encode())}  not sensitive: {x.where}, reviewed {today}")
         print(f"{len(sus)} distinct suspected value(s). Nothing is appended automatically.")
-    return 1 if (seen or sus) else 0
+    return 1 if (any(ind != SCREENED for ind, _t in seen) or sus) else 0
 
 
 def main(argv=None) -> int:
@@ -231,6 +248,7 @@ def main(argv=None) -> int:
     if a.review:
         return review(a.tree, lists, load_allow())
     found = scan_tree(a.tree, lists, load_allow())
+    screened = {f: h.pop(SCREENED) for f, h in found.items() if SCREENED in h}
     matches = {f: {k: v for k, v in h.items() if not k.startswith(SUSPECT)} for f, h in found.items()}
     matches = {f: h for f, h in matches.items() if h}
     held = {f: {k[len(SUSPECT):]: v for k, v in h.items() if k.startswith(SUSPECT)} for f, h in found.items()}
@@ -260,6 +278,11 @@ def main(argv=None) -> int:
         print("  review in YOUR terminal only: scripts/leak-guard/ladd_public_check.py --tree DIR --review "
               "(list on stdin, as push-public.sh pipes it); add real ones to the vertical's list by hand, "
               f"not-sensitive ones by hash to {SUSPECT_ALLOW.name}")
+    if screened:
+        print(f"ladd-public-check: screened (not counted) -- {sum(len(v) for v in screened.values())} letters-only "
+              f"match(es) in code syntax or without a real key, in {len(screened)} file(s) (G60/D31; locations only):")
+        for f, ls in sorted(screened.items()):
+            print(f"  {f}: line(s) {', '.join(map(str, ls[:20]))}{' ...' if len(ls) > 20 else ''} [screened]")
     if matches or held:
         return 1
     print(f"ladd-public-check: clean ({len(ladd)} identifiers checked; {lists.summary()})")

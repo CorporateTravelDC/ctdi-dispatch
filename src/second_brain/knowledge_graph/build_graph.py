@@ -588,6 +588,38 @@ def publish_graph(graph: dict, out_dir: str, *, json_only: bool = False) -> None
                 pass
 
 
+# 2026-12-16: the graph takes its semantic edges from the last committed semantic compile. From 12-14 11:41Z the
+# compile failed on every run, and this job kept "succeeding" for two days: edges frozen at 18,921 while new notes
+# piled up as isolated nodes. The graph is still published (the notes are current), but the run now fails -- and so
+# notifies -- when its semantic input is older than SEMANTIC_STALE_HOURS (default 13 h: the compile is scheduled
+# four times a day, so this means at least two missed compiles in a row).
+SEMANTIC_STALE_HOURS_DEFAULT = 13.0
+
+
+def semantic_staleness_hours(meta: dict, now: "datetime | None" = None) -> "float | None":
+    """Hours since the semantic compile the graph was built from; None when the graph carries no compile time."""
+    from datetime import datetime, timezone
+    raw = meta.get("semantic_compiled_at")
+    if not raw:
+        return None
+    try:
+        ts = datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if ts.tzinfo is None:
+        ts = ts.replace(tzinfo=timezone.utc)
+    now = now or datetime.now(timezone.utc)
+    return (now - ts).total_seconds() / 3600.0
+
+
+def _stale_limit_hours() -> float:
+    try:
+        v = float(os.environ.get("SEMANTIC_STALE_HOURS", SEMANTIC_STALE_HOURS_DEFAULT))
+        return v if v > 0 else SEMANTIC_STALE_HOURS_DEFAULT
+    except ValueError:
+        return SEMANTIC_STALE_HOURS_DEFAULT
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", default=_LIVE_DIR,
@@ -666,6 +698,13 @@ def main() -> int:
             vault_path = f"{webdav_client.BUSINESS_ROOT}/04-Syntheses/vault-graph.html"
             webdav_client.put(vault_path, html)
             print(f"pushed to vault: {vault_path}")
+
+    age = semantic_staleness_hours(m)
+    if age is not None and age > _stale_limit_hours():
+        print(f"knowledge-graph: STALE semantic input: the last committed semantic compile is {age:.1f} h old "
+              f"(limit {_stale_limit_hours():.0f} h). The graph is published, but its semantic edges are frozen at "
+              "that compile; fix the semantic compile.", file=sys.stderr)
+        return 2
     return 0
 
 

@@ -66,6 +66,10 @@ INDEXES=(
     # db.get_flight_plan_by_flight_num() `flight_num = ? AND origin IN (...)`: flight_num
     # was only the second column of (airline, flight_num), so every call walked the index.
     "idx_flight_events_flight_num_origin|flight_events|public.flight_events (flight_num, origin)"
+    # 2026-12-16: the semantic compile's geometry lookup (`airline = ? AND flight_num = ? AND updated_at BETWEEN`,
+    # nearest to the note's time). With (airline, flight_num) alone, each lookup read the flight number's whole
+    # history; the phase reached 24-35 min of the compile's 60. This makes each lookup one short range read.
+    "idx_flight_events_num_updated|flight_events|public.flight_events (airline, flight_num, updated_at)"
 )
 REINDEX_TARGET="idx_flight_events_updated_at"
 

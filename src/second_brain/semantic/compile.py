@@ -315,6 +315,25 @@ def _iter_rows(conn, sql: str, params=()):
         cur.close()
 
 
+class _Pulse:
+    """Keep a long pure-Python stretch from tripping the compile's idle-in-transaction limit.
+
+    2026-12-16 root cause (no successful compile since 12-14 11:41Z): the causal phase's setup did tens of minutes of
+    Python between statements, so Postgres ended the session at the 10-min idle limit and the whole compile was lost.
+    Call the pulse inside such a loop: it touches the session at most every `every` seconds, so the limit still fires
+    on a session that has really stopped, but never on one that is working."""
+
+    def __init__(self, conn, every: float | None = None):
+        self.conn, self.every = conn, (_CAUSAL_TOUCH_S if every is None else every)
+        self.last = time.monotonic()
+
+    def __call__(self) -> None:
+        now = time.monotonic()
+        if now - self.last >= self.every:
+            self.conn.execute("SELECT 1").fetchone()
+            self.last = now
+
+
 def _write_batches(conn, sql: str, rows) -> int:
     """Write every row within the caller's transaction, with bounded buffers.
 
@@ -913,10 +932,26 @@ def _valid_flight_pairs(conn) -> set[tuple[str, str]]:
     won't validate either -- same honesty-over-completeness principle
     Phase 0 already accepts for position resolution, now also gating
     extraction itself."""
-    rows = conn.execute(
-        "SELECT DISTINCT airline, flight_num FROM flight_events "
-        "WHERE airline IS NOT NULL AND flight_num IS NOT NULL").fetchall()
-    return {(r["airline"], r["flight_num"]) for r in rows}
+    if isinstance(conn, sqlite3.Connection):
+        rows = conn.execute(
+            "SELECT DISTINCT airline, flight_num FROM flight_events "
+            "WHERE airline IS NOT NULL AND flight_num IS NOT NULL").fetchall()
+        return {(r["airline"], r["flight_num"]) for r in rows}
+    # 2026-12-16: a loose index scan on idx_flight_events_airline_num -- one probe per distinct pair -- in place of
+    # SELECT DISTINCT, which read the whole 7.3 GB table on every compile. Same set of pairs.
+    return {(r["airline"], r["flight_num"]) for r in _iter_rows(conn, """
+        WITH RECURSIVE t(airline, flight_num) AS (
+            (SELECT airline, flight_num FROM flight_events
+              WHERE airline IS NOT NULL AND flight_num IS NOT NULL
+              ORDER BY airline, flight_num LIMIT 1)
+            UNION ALL
+            SELECT n.airline, n.flight_num FROM t, LATERAL (
+                SELECT airline, flight_num FROM flight_events
+                 WHERE (airline, flight_num) > (t.airline, t.flight_num)
+                   AND airline IS NOT NULL AND flight_num IS NOT NULL
+                 ORDER BY airline, flight_num LIMIT 1) n
+        )
+        SELECT airline, flight_num FROM t""")}
 
 
 def _known_station_codes(conn) -> dict[str, tuple[float, float]]:
@@ -1035,12 +1070,17 @@ def _lookup_drone_position(conn, uas_id: str, note_epoch: float) -> tuple[float,
 
 def _lookup_flight_position(conn, airline: str, flight_num: str,
                              note_epoch: float) -> tuple[float, float] | None:
+    # 2026-12-16: bounded to the gate window. Unbounded, every lookup read and sorted the flight number's whole
+    # history in flight_events (7.3 GB), and the geometry phase grew to 24-35 min. The answer is the same: a row
+    # outside the gate was rejected below anyway. Served by idx_flight_events_num_updated (scripts/pg-maintenance.sh).
     row = conn.execute(
         """SELECT position_lat, position_lon, updated_at FROM flight_events
            WHERE airline = ? AND flight_num = ?
+             AND updated_at BETWEEN ? AND ?
              AND position_lat IS NOT NULL AND position_lon IS NOT NULL
            ORDER BY ABS(updated_at - ?) ASC LIMIT 1""",
-        (airline, flight_num, note_epoch),
+        (airline, flight_num, note_epoch - _FLIGHT_INSTANCE_GATE_SECONDS,
+         note_epoch + _FLIGHT_INSTANCE_GATE_SECONDS, note_epoch),
     ).fetchone()
     if not row:
         return None
@@ -1401,16 +1441,20 @@ def assign_causal_associations(conn, window_days: int = CAUSAL_WINDOW_DAYS,
     # 9,256 -- silently wrong, because every individual number still looked
     # plausible.
     total_pairs = len(npair_of)
+    pulse = _Pulse(conn)
     ent_pairs: dict[str, set[int]] = {}
     for (a, b), nids in pair_notes.items():
+        pulse()
         ent_pairs.setdefault(a, set()).update(nids)
         ent_pairs.setdefault(b, set()).update(nids)
 
     path_ents: dict[str, set[str]] = {}
     for ent, paths in in_window.items():
+        pulse()
         for pth in paths:
             path_ents.setdefault(pth, set()).add(ent)
 
+    print("semantic compile: causal: reading movement times", file=sys.stderr, flush=True)
     event_times = _entity_event_times(conn, window_days)
     # 2026-12-14 (18:58Z): this phase ran past the compile's 10-min idle-in-transaction limit and the whole compile
     # was lost after 2,411 s. Everything below is Python between statements: the transaction sat idle while every
@@ -1556,31 +1600,42 @@ def _entity_event_times(conn, window_days: int) -> dict[str, list[tuple[float, s
         if ts and ts >= cutoff:
             out.setdefault(ent, []).append((ts, kind))
 
-    for r in conn.execute(
+    # 2026-12-16 root cause of the 12-14..12-16 compile failures: these four reads were whole-table fetchall()s
+    # (flight_events alone is 7.3 GB), filtered to the window in Python while the transaction sat idle past the
+    # compile's 10-min limit. Each read now asks the server for the window only, and streams it (every batch of
+    # _COMPILE_BATCH_ROWS is a server round trip, so the session is never idle for long). The add() filter above
+    # still applies the exact cutoff; the SQL bounds only drop rows that add() would drop:
+    #   - flight_ooooi_times: a row last updated before the cutoff (less a day) holds no time inside the window;
+    #   - flight_events: departure_time/arrival_time are epochs, compared directly;
+    #   - train_events: a stop fetched more than two days before the cutoff is not a stop inside the window.
+    lo = int(cutoff) - 86400
+    lo_train = int(cutoff) - 2 * 86400
+    for r in _iter_rows(conn,
             "SELECT airline, flight_num, airline_out_time, airline_off_time, "
             "airline_on_time, airline_in_time FROM flight_ooooi_times "
-            "WHERE airline IS NOT NULL AND flight_num IS NOT NULL").fetchall():
+            "WHERE airline IS NOT NULL AND flight_num IS NOT NULL "
+            f"AND (updated_at IS NULL OR updated_at >= {lo})"):
         ent = f"flight:{r['airline']}{r['flight_num']}"
         for col, kind in (("airline_out_time", "out"), ("airline_off_time", "off"),
                           ("airline_on_time", "on"), ("airline_in_time", "in")):
             add(ent, _parse_event_ts(r[col]), kind)
 
-    for r in conn.execute(
+    for r in _iter_rows(conn,
             "SELECT airline, flight_num, departure_time, arrival_time "
             "FROM flight_events WHERE airline IS NOT NULL AND flight_num IS NOT NULL "
-            "AND (departure_time IS NOT NULL OR arrival_time IS NOT NULL)").fetchall():
+            f"AND (departure_time >= {int(cutoff)} OR arrival_time >= {int(cutoff)})"):
         ent = f"flight:{r['airline']}{r['flight_num']}"
         add(ent, _parse_event_ts(r["departure_time"]), "dep")
         add(ent, _parse_event_ts(r["arrival_time"]), "arr")
 
-    for r in conn.execute(
+    for r in _iter_rows(conn,
             "SELECT callsign, diversion_detected_at FROM fdps_diversion_continuations "
-            "WHERE callsign IS NOT NULL").fetchall():
+            "WHERE callsign IS NOT NULL"):
         add(f"flight:{r['callsign']}", _parse_event_ts(r["diversion_detected_at"]), "diversion")
 
-    for r in conn.execute(
+    for r in _iter_rows(conn,
             "SELECT train_number, scheduled_time, estimated_time FROM train_events "
-            "WHERE train_number IS NOT NULL").fetchall():
+            f"WHERE train_number IS NOT NULL AND (fetched_at IS NULL OR fetched_at >= {lo_train})"):
         ts = _parse_event_ts(r["estimated_time"]) or _parse_event_ts(r["scheduled_time"])
         add(f"train:{r['train_number']}", ts, "train_stop")
 

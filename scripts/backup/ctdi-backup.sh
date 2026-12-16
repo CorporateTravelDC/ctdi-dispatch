@@ -399,11 +399,15 @@ done
 paths=("$stage" "${vol_paths[@]}" /var/lib/corporatetraveldc /etc/corporatetraveldc /var/lib/vnstat /var/lib/ntfy /var/lib/openwebui "${op_paths[@]}")
 # 2026-10-11: root-only files the operator account cannot read (re-issuable credentials held for
 # root services) are excluded rather than letting Borg warn on them every night.
+# 2026-12-16: device-access-firewall.json (root:root 0640, rewritten by config/device-access/device_access.py on every
+# run, so nothing is lost) made every night since at least 12-05 end "with WARNINGS"; a warning that is always there
+# hides the one that matters.
 # 2026-10-24: Proton Bridge's local mail cache (gluon, ~1.3 GB, re-synced from Proton on login), its logs (~190 MB)
 # and downloaded updates (~200 MB), Open WebUI's derived cache, and tar1090's own git checkout
 # (globe_history/tar1090-update, re-cloned by the image) are not state anyone would lose -- excluded.
 excludes=(--exclude /var/lib/corporatetraveldc/models --exclude 'sh:**/__pycache__' --exclude 'sh:**/*.tmp'
           --exclude /etc/corporatetraveldc/cf-honeypot.token
+          --exclude /var/lib/corporatetraveldc/device-access-firewall.json
           --exclude 'sh:**/protonbridge-data/_data/.local/share/protonmail/bridge-v3/gluon'
           --exclude 'sh:**/protonbridge-data/_data/.local/share/protonmail/bridge-v3/logs'
           --exclude 'sh:**/protonbridge-data/_data/.local/share/protonmail/bridge-v3/updates'
@@ -453,6 +457,7 @@ log "stage monitor: dumps used $(( ${stage_bytes:-0} / 1073741824 )) GiB (estima
 phase "3/4 prune"
 podman unshare env BORG_PASSCOMMAND="$BORG_PASSCOMMAND" BORG_REPO="$BORG_REPO" \
   borg prune --keep-daily "$KEEP_D" --keep-weekly "$KEEP_W" --keep-monthly "$KEEP_M" --glob-archives 'ctdi-*'
+touch "${STATE}/compact-pending"   # a prune ran: the next verified local release has something to compact
 python3 "$LEDGER_PY" append backup --json "{\"archive\": ${arch_id}, \"dumps\": ${dumps_meta}, \"include_cui\": $( [[ "$INCLUDE_CUI" == 1 ]] && echo true || echo false ), \"borg_warnings\": $( (( borg_warn )) && echo true || echo false ), \"repo\": \"local\"}" >/dev/null
 log "archive ${archive} done"
 
@@ -515,12 +520,21 @@ release_skipped() {   # $1 = why; recorded, nothing deleted
 }
 local_release() {   # $1 = where the data is verified; borg compact, then the audit entry of what it removed
   local before after
+  # 2026-12-16: the hourly catch-up re-triggered itself. Every `borg compact` commits a new transaction (new
+  # index/hints/integrity files) even when nothing was pruned, and the catch-up syncs whenever a file on the stick is
+  # newer than the verified manifest -- so each hour's compact set off the next hour's sync: 5 files and 17.9 MB re-sent
+  # every hour since 12-03, Proton's remote-only count 312 -> 1,772. Compact now runs only after a prune (the marker
+  # below). Once a compact has run, the next catch-up syncs and verifies its new metadata once, and then stays quiet.
+  if [[ ! -e "${STATE}/compact-pending" ]]; then
+    release_skipped "nothing pruned since the last compaction"; return 0
+  fi
   before="$(mktemp "${STATE}/release.before.XXXX")"; after="$(mktemp "${STATE}/release.after.XXXX")"
   podman unshare find "$BACKUP_REPO" -type f -printf '%P\t%s\n' | sort > "$before"
   if ! podman unshare env BORG_PASSCOMMAND="$BORG_PASSCOMMAND" BORG_REPO="$BORG_REPO" borg compact; then
     rm -f "$before" "$after"; release_skipped "borg compact failed"; return 0
   fi
   podman unshare find "$BACKUP_REPO" -type f -printf '%P\t%s\n' | sort > "$after"
+  rm -f "${STATE}/compact-pending"
   local audit
   audit="$(python3 - "$VERIFIED_MANIFEST" "$before" "$after" "$1" "$archive" <<'PY'
 import json, sys

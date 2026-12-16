@@ -31,7 +31,8 @@ esac
 """
 
 NAMES = ["idx_nas_programs_active", "idx_flight_ooooi_times_callsign_updated",
-         "idx_flight_events_registration_upper", "idx_flight_events_flight_num_origin"]
+         "idx_flight_events_registration_upper", "idx_flight_events_flight_num_origin",
+         "idx_flight_events_num_updated"]
 
 
 def _env(tmp_path, **extra):

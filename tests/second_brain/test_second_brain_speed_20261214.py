@@ -192,10 +192,11 @@ def _causal_db():
         CREATE TABLE semantic_note_derivations (path TEXT, relation TEXT, target TEXT, evidence TEXT, kind TEXT,
                                                 PRIMARY KEY (path, relation, target, evidence));
         CREATE TABLE flight_ooooi_times (airline TEXT, flight_num TEXT, airline_out_time TEXT,
-                                         airline_off_time TEXT, airline_on_time TEXT, airline_in_time TEXT);
+                                         airline_off_time TEXT, airline_on_time TEXT, airline_in_time TEXT,
+                                         updated_at REAL);
         CREATE TABLE flight_events (airline TEXT, flight_num TEXT, departure_time REAL, arrival_time REAL);
         CREATE TABLE fdps_diversion_continuations (callsign TEXT, diversion_detected_at TEXT);
-        CREATE TABLE train_events (train_number TEXT, scheduled_time TEXT, estimated_time TEXT);
+        CREATE TABLE train_events (train_number TEXT, scheduled_time TEXT, estimated_time TEXT, fetched_at REAL);
     """)
     now = datetime.now(timezone.utc)
     notes = [f"corporatetraveldc/04-Syntheses/daily/n{i}.md" for i in range(8)]
@@ -214,9 +215,9 @@ def _causal_db():
                      (pa, "preceded_by", pb, "fixture", "chronological"))
     for d in range(1, 7):
         t = now - timedelta(days=d)
-        conn.execute("INSERT INTO flight_ooooi_times VALUES (?,?,?,?,?,?)",
+        conn.execute("INSERT INTO flight_ooooi_times VALUES (?,?,?,?,?,?,NULL)",
                      ("QQQ", "123", t.isoformat(), None, None, None))
-        conn.execute("INSERT INTO flight_ooooi_times VALUES (?,?,?,?,?,?)",
+        conn.execute("INSERT INTO flight_ooooi_times VALUES (?,?,?,?,?,?,NULL)",
                      ("UAL", "9999", (t + timedelta(minutes=30)).isoformat(), None, None, None))
     conn.commit()
     return conn

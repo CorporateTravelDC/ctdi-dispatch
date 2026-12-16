@@ -339,6 +339,66 @@ def aviation_context(text: bytes, pos: int) -> bool:
     return AVIATION_CONTEXT.search(text[max(0, pos - CONTEXT_WINDOW):pos]) is not None
 
 
+# 2026-12-16 (operator, casebook G60/D31): the dual-purpose screen. The push tripwire
+# refused a shell script for the fourth or fifth time over an ordinary word: a code token
+# such as a '-r' flag or the 'TAIL' in '$TAIL_FILE' had counted as aviation context for
+# the next word. A letters-only entry can never be a real US registration (every N-number
+# has a digit after the N), so ONLY letters-only hits are screened in context:
+#   key context  the key must be a real key: not a command-line flag ('-r', '--tail') and
+#                not part of a longer name ('TAIL_FILE', '$hex_dump'); code and doc files.
+#   use context  in a code file, a word that is part of a name ('$X_WORD', 'WORD_X',
+#                '${WORD}', '/path/WORD') is code syntax, not a value, and a key needs ':' or
+#                '=' before the value ('tail FILE' is a command and its argument).
+# Safety scan: every form with a digit (N-forms, registry forms, letters-first forms) and
+# every hyphenated mark keeps the rules above unchanged, in every file and position; data
+# files (csv, json, yaml ...) and callers that give no file kind keep the old rule for
+# letters-only hits too. A screened hit is never silent: it goes to `screened` for the
+# push log (locations only).
+CODE_KIND, DOC_KIND, DATA_KIND = "code", "doc", "data"
+_CODE_SUFFIXES = {".sh", ".bash", ".py", ".js", ".mjs", ".ts", ".go", ".rs", ".c", ".h", ".sql", ".nft",
+                  ".service", ".timer", ".socket", ".path", ".container", ".network", ".volume",
+                  ".conf", ".cfg", ".ini", ".toml", ".mk", ".dockerfile", ".containerfile", ".lua", ".pl"}
+_CODE_NAMES = {"Makefile", "Dockerfile", "Containerfile", "Justfile"}
+_DOC_SUFFIXES = {".md", ".txt", ".rst", ".html", ".htm", ".adoc"}
+_AVIATION_KEY = re.compile(AVIATION_CONTEXT.pattern.replace(rb"(?:tails?|", rb"(?P<key>tails?|", 1))
+_NAME_JOIN = (ord("_"),)
+_NAME_LEAD = (ord("$"), ord("{"), ord("_"), ord("/"), ord("."))
+
+
+def file_kind(name: str, head: bytes = b"") -> str:
+    """code / doc / data, from the file name (and a shebang)."""
+    p = name.rsplit("/", 1)[-1]
+    suf = ("." + p.rsplit(".", 1)[-1].lower()) if "." in p else ""
+    if p in _CODE_NAMES or suf in _CODE_SUFFIXES or head.startswith(b"#!"):
+        return CODE_KIND
+    if suf in _DOC_SUFFIXES:
+        return DOC_KIND
+    return DATA_KIND
+
+
+def real_key_context(blob: bytes, text: bytes, pos: int, kind: str | None = None) -> bool:
+    """aviation_context, but the key is a real key: not a flag, not part of a longer name or a
+    path. In a code file a key also needs ':' or '=' before the value ('tail: X', 'r=X',
+    '"callsign": "X"'), so a command and its argument ('tail FILE') is not a key."""
+    lo = max(0, pos - CONTEXT_WINDOW)
+    m = _AVIATION_KEY.search(text[lo:pos])
+    if m is None:
+        return False
+    ks, ke = lo + m.start("key"), lo + m.end("key")
+    before = blob[ks - 1] if ks > 0 else 32
+    after = blob[ke] if ke < len(blob) else 32
+    if before in (ord("-"), ord("_"), ord("$"), ord("{"), ord("/"), ord(".")) or after in _NAME_JOIN + (ord("/"),):
+        return False
+    return kind != CODE_KIND or any(c in b":=" for c in blob[ke:pos])
+
+
+def code_name_part(blob: bytes, pos: int, end: int) -> bool:
+    """The word at blob[pos:end] is part of a name in code: '$X_WORD', 'WORD_X', '${WORD}'."""
+    before = blob[pos - 1] if pos > 0 else 32
+    after = blob[end] if end < len(blob) else 32
+    return before in _NAME_LEAD or after in _NAME_JOIN + (ord("/"), ord("."))
+
+
 def _aviation_hit_strings(text: bytes, forms: frozenset[bytes], allow: set[str]) -> set[bytes]:
     toks = set(text.split())
     hits = toks & forms
@@ -349,8 +409,11 @@ def _aviation_hit_strings(text: bytes, forms: frozenset[bytes], allow: set[str])
 
 
 def aviation_spans(blob: bytes, forms: frozenset[bytes] | None, allow: set[str],
-                   text: bytes | None = None, blocks: list[AisBlock] | None = None) -> list[tuple[int, int]]:
-    """(start, end) of every listed whole token or hyphen part, sorted, non-overlapping."""
+                   text: bytes | None = None, blocks: list[AisBlock] | None = None,
+                   kind: str | None = None, screened: list | None = None) -> list[tuple[int, int]]:
+    """(start, end) of every listed whole token or hyphen part, sorted, non-overlapping.
+    kind (code / doc / data, file_kind()) turns on the dual-purpose screen for letters-only
+    hits; each screened hit's (start, end) is appended to `screened`."""
     if not forms:
         return []
     text = token_text(blob) if text is None else text
@@ -363,6 +426,7 @@ def aviation_spans(blob: bytes, forms: frozenset[bytes] | None, allow: set[str],
     for h in hits:
         stops = (32,) if b"-" in h else (32, 45)    # hyphenated entry: whole tokens only
         short = aviation_short_form(h)
+        screen = kind in (CODE_KIND, DOC_KIND) and h.isalpha()      # safety scan: letters only
         pos = text.find(h)
         while pos >= 0:
             end = pos + len(h)
@@ -371,7 +435,12 @@ def aviation_spans(blob: bytes, forms: frozenset[bytes] | None, allow: set[str],
                     and (not short or (aviation_context(text, pos)
                                        and not in_maritime_record(blob, pos, blocks)))
                     and not in_foreign_field(blob, text, pos, h, blocks)):
-                spans.append((pos, end))
+                if screen and (not real_key_context(blob, text, pos, kind)
+                               or (kind == CODE_KIND and code_name_part(blob, pos, end))):
+                    if screened is not None:
+                        screened.append((pos, end))
+                else:
+                    spans.append((pos, end))
             pos = text.find(h, pos + 1)
     return _merge(spans)
 
@@ -547,8 +616,10 @@ def load_keyed_lists() -> dict[str, KeyedList]:
     return {ind: load_keyed_list(ind) for ind in KEYED_INDUSTRIES}
 
 
-def spans_by_industry(blob: bytes, lists: PrivacyLists, allow: set[str]) -> dict[str, list[tuple[int, int]]]:
-    """industry -> spans. One token text and one AIS-block parse per blob."""
+def spans_by_industry(blob: bytes, lists: PrivacyLists, allow: set[str], kind: str | None = None,
+                      screened: list | None = None) -> dict[str, list[tuple[int, int]]]:
+    """industry -> spans. One token text and one AIS-block parse per blob. kind and screened:
+    aviation_spans' dual-purpose screen (file_kind())."""
     active = [kl for kl in lists.keyed.values() if kl.count]
     if not lists.aviation and not active:
         return {}
@@ -556,7 +627,7 @@ def spans_by_industry(blob: bytes, lists: PrivacyLists, allow: set[str]) -> dict
     blocks = ais_blocks(blob)
     out = {}
     if lists.aviation:
-        s = aviation_spans(blob, lists.aviation, allow, text, blocks)
+        s = aviation_spans(blob, lists.aviation, allow, text, blocks, kind, screened)
         if s:
             out[AVIATION] = s
     for kl in active:
