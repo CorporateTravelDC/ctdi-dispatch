@@ -208,7 +208,7 @@ def _causal_db():
     for i in range(len(notes) - 1):
         pa, pb = notes[i], notes[i + 1]
         for x, y, s, t in ((pa, pb, A, B), (pb, pa, B, A)):
-            ev = f"self={s};target={t};distance_km=1.0;time_delta_min=5;method=haversine;matched=fixture"
+            ev = f"self={s};target={t};distance_km=1.0;time_delta_min=5;method=haversine;matched=both"
             conn.execute("INSERT INTO semantic_note_derivations VALUES (?,?,?,?,?)",
                          (x, "proximate_to", y, ev, "geometric"))
         conn.execute("INSERT INTO semantic_note_derivations VALUES (?,?,?,?,?)",

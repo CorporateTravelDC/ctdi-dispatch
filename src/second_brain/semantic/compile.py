@@ -1193,8 +1193,13 @@ def _geometry_candidates(facts: list[tuple], radius_km: float):
             yield i, sorted(set(cand))
 
 
-def _geometry_edge_rows(facts: list[tuple], radius_km: float):
-    """The geometric edges, row for row as the old all-pairs loop produced them."""
+def _geometry_edge_rows(facts: list[tuple], radius_km: float, place_of=None):
+    """The geometric edges, row for row as the old all-pairs loop produced them.
+
+    2026-12-17 (operator: pairing -> linking): with place_of (fact index -> "station:CODE" or None), a pair that
+    matches on SPACE ONLY and has a station-anchored fact on either side is not written: _place_rows() links each
+    fact once to the station's place node instead, so "same station" is one hub, not n x (n-1) / 2 pairs. Pairs that
+    match on time (time_only, both) and space-only pairs between two free positions (flight, vessel, drone) stay."""
     for i, js in _geometry_candidates(facts, radius_km):
         path_i, type_i, id_i, dt_i, _epoch_i, lat_i, lon_i, _src_i, _ts_i = facts[i]
         for j in js:
@@ -1216,6 +1221,8 @@ def _geometry_edge_rows(facts: list[tuple], radius_km: float):
             if not time_ok and not space_ok:
                 continue
             matched = "both" if (time_ok and space_ok) else ("space_only" if space_ok else "time_only")
+            if matched == "space_only" and place_of is not None and (place_of(i) or place_of(j)):
+                continue  # carried by the place node (_place_rows)
             dist_str = f"{distance_km:.2f}" if distance_km is not None else ""
 
             ev_fwd = (f"self={type_i}:{id_i};target={type_j}:{id_j};"
@@ -1226,6 +1233,36 @@ def _geometry_edge_rows(facts: list[tuple], radius_km: float):
                       f"method=haversine;matched={matched}")
             yield (path_i, "proximate_to", path_j, ev_fwd, "geometric")
             yield (path_j, "proximate_to", path_i, ev_rev, "geometric")
+
+
+PLACE_PREFIX = "place:"
+_PLACE_EVIDENCE_RE = re.compile(
+    r"^self=(?P<self>[^;]+);place=(?P<place>[^;]+);distance_km=(?P<distance_km>[^;]*);method=(?P<method>.+)$")
+
+
+def _place_rows(facts: list[tuple], radius_km: float, stations: dict[str, tuple[float, float]], place_of):
+    """One link per fact to each place it sits at (2026-12-17). A station-anchored fact is `located_at` its station;
+    a fact with its own position (flight, vessel, drone) is `near_place` each station within radius_km. A station
+    near another station needs no edge: the place nodes carry their own coordinates (station_coordinates)."""
+    seen = set()
+    for i, f in enumerate(facts):
+        path, itype, ident, _dt, _ep, lat, lon, _src, _ts = f
+        if lat is None:
+            continue
+        own = place_of(i)
+        if own:
+            hits = [(own, 0.0, "station_anchor", "located_at")]
+        else:
+            hits = [(f"station:{code}", d, "haversine", "near_place")
+                    for code, (slat, slon) in sorted(stations.items())
+                    if (d := _haversine_km(lat, lon, slat, slon)) <= radius_km]
+        for place, dist, method, relation in hits:
+            key = (path, place, itype, ident)
+            if key in seen:
+                continue
+            seen.add(key)
+            yield (path, relation, PLACE_PREFIX + place,
+                   f"self={itype}:{ident};place={place};distance_km={dist:.2f};method={method}", "geometric")
 
 
 def assign_geometry(conn) -> int:
@@ -1348,7 +1385,19 @@ def assign_geometry(conn) -> int:
         #   - space: facts with coordinates bucketed on a grid whose cells are at least radius_km on each side, so
         #     every j within radius_km of i sits in i's cell or one of the 8 around it.
         # The output rows are identical to the old loop (tests/second_brain/test_geometry_sweep_20261216.py).
-        yield from _geometry_edge_rows(facts, radius_km)
+        # 2026-12-17: station-anchored facts link once to their station's place node (_place_rows); the space-only
+        # pairs between them are no longer written (2,195,468 rows before the 12-16 parse fix, 592,016 after).
+        code_at = {(round(la, 6), round(lo, 6)): code for code, (la, lo) in stations.items()}
+
+        def place_of(k):
+            f = facts[k]
+            if f[7] != "station_coordinates" or f[5] is None:
+                return None
+            code = code_at.get((round(f[5], 6), round(f[6], 6)))
+            return f"station:{code}" if code else None
+
+        yield from _geometry_edge_rows(facts, radius_km, place_of)
+        yield from _place_rows(facts, radius_km, stations, place_of)
 
     return _write_batches(conn,
         "INSERT OR IGNORE INTO semantic_note_derivations VALUES (?,?,?,?,?)", edge_rows())
@@ -1367,6 +1416,7 @@ CAUSAL_MIN_SAMPLES = 5
 # evidence quotes at most 3, so retaining more buys nothing and was the main
 # term in the 2026-09-22 OOM (465M against a 384M ceiling).
 _PAIR_SAMPLE_CAP = 64
+CAUSAL_MATCH = "both"     # 2026-12-17: the only geometric match that counts as co-location for causal N
 _CAUSAL_PROGRESS_EVERY = 1000
 _CAUSAL_TOUCH_S = 60
 
@@ -1497,11 +1547,17 @@ def assign_causal_associations(conn, window_days: int = CAUSAL_WINDOW_DAYS,
     pair_notes: dict[tuple[str, str], set[int]] = {}
     npair_id: dict[tuple[str, str], int] = {}
     npair_of: list[tuple[str, str]] = []
+    # 2026-12-17 (operator: rework the causal link logic): only pairs that matched on BOTH time and place count as
+    # co-location. A place-only pair (the same station three weeks apart) or a time-only pair (two notes written in
+    # the same half hour) is not evidence that two events go together; before the 12-16 parse fix they were 98% of
+    # the geometric rows and set most of the N values here. Place links (located_at / near_place) are not pairs and
+    # never feed this step.
     for r in _iter_rows(conn,
             "SELECT path, target, evidence FROM semantic_note_derivations "
-            "WHERE kind='geometric'"):
+            "WHERE kind='geometric' AND relation='proximate_to' "
+            f"AND evidence LIKE '%matched={CAUSAL_MATCH}'"):   # a fixed constant: no parameters (raw cursor on Postgres)
         m = _GEOMETRY_EVIDENCE_RE.match(r["evidence"] or "")
-        if not m:
+        if not m or m.group("matched") != CAUSAL_MATCH:
             continue
         a, b = m.group("self"), m.group("target")
         if a == b:
@@ -2235,7 +2291,20 @@ def query_all_angles(entity: str, db_path: str | None = None) -> dict:
                 cluster.append({"relation": relation, "target": target, "evidence": evidence})
 
         geo_matches: list[dict] = []
+        places: list[dict] = []
         for ev in geometric_raw:
+            pm = _PLACE_EVIDENCE_RE.match(ev)
+            if pm:
+                # 2026-12-17: a place link, not a pair; how many OTHER notes link to the same place is one count.
+                d = pm.groupdict()
+                others = conn.execute(
+                    "SELECT COUNT(DISTINCT path) AS n FROM semantic_note_derivations "
+                    "WHERE kind = 'geometric' AND target = ? AND path != ?",
+                    (PLACE_PREFIX + d["place"], entity)).fetchone()["n"]
+                places.append({"self": d["self"], "place": d["place"],
+                               "distance_km": float(d["distance_km"]) if d["distance_km"] else None,
+                               "other_notes": int(others)})
+                continue
             m = _GEOMETRY_EVIDENCE_RE.match(ev)
             if not m:
                 continue  # defensive only -- assign_geometry() always writes this exact shape
@@ -2298,6 +2367,7 @@ def query_all_angles(entity: str, db_path: str | None = None) -> dict:
                 "threshold_min": GEO_TIME_WINDOW_MIN,
                 "candidates_evaluated": candidates_evaluated,
                 "matches": geo_matches,
+                "places": sorted(places, key=lambda x: (x["distance_km"] or 0.0, x["place"], x["self"])),
             },
             "causal": causal,
             "cluster": cluster,
@@ -2355,6 +2425,10 @@ def format_all_angles_block(result: dict) -> str:
             f"Pair {i} — {g['self']} ↔ {g['target']}: {sep}; "
             f"time-window overlap {g['time_delta_min']:.0f}min."
         )
+    for i, pl in enumerate(geo.get("places", []), start=1):
+        at = "at" if not pl["distance_km"] else f"{pl['distance_km']:.1f}km from"
+        lines.append(f"Place {i} — {pl['self']} {at} {pl['place']}: "
+                     f"{pl['other_notes']} other notes reference this place.")
     lines.append(
         f"{geo['candidates_evaluated']} candidates evaluated; {len(matches)} within threshold. "
         "Co-occurrence only, no causal relation computed."
