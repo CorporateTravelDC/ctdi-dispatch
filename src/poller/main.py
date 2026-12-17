@@ -112,7 +112,11 @@ SKILL_SCHEDULE: list[dict] = [
     # actually ran (missing __main__ entry point -- see the skill's module
     # docstring). Redesigned as a 30-day retention + Nextcloud archival job;
     # daily is plenty for a 30-day-out window.
-    {"name": "flight-cleanup",  "script": "poller/skills/flight_events_cleanup.py", "interval": 86400},
+    # 2026-12-17: it ran under the default 120 s skill timeout, so each daily run was killed after a few batches and
+    # 461,932 rows older than 35 days piled up. Now the overnight window and 3,600 s, like its siblings below; the
+    # skill stops itself at FLIGHT_CLEANUP_BUDGET_S (3,000 s) between batches and verifies every offload first.
+    {"name": "flight-cleanup",  "script": "poller/skills/flight_events_cleanup.py", "interval": 86400,
+     "timeout": 3600, "maintenance_only": True},
     # 2026-09-23: direct sibling of flight-cleanup above (operator directive:
     # "mirror the flight events log behavior ... for the surface movement").
     # surface_movement_events had NO retention path at all -- absent from

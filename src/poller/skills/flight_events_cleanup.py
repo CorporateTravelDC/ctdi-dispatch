@@ -38,14 +38,29 @@ written:
 Together this explains flight_events reaching 219k+ rows / ~6.6GB despite
 a "policy" that was supposedly deleting anything over an hour old for as
 long as the file existed: it simply never executed.
+
+2026-12-17 (operator: "offload before losing the data, and prune to 30 days"): 461,932 rows older than 35 days
+(flight_events 7.45 GB). The skill ran with the poller's default 120 s skill timeout, unlike its siblings
+(surface-cleanup, audit-log-archive: 900 s, maintenance window), so each daily run was killed after a few batches
+while ingest added far more. Now:
+  - it runs in the overnight maintenance window with a 3,600 s timeout, and stops cleanly at its own budget
+    (FLIGHT_CLEANUP_BUDGET_S, default 3,000 s) between batches, before the hard kill;
+  - OFFLOAD IS VERIFIED before any delete: each batch is written create-only (never over an existing archive),
+    read back, and its SHA-256 compared with what was sent. Any upload, read-back or hash failure stops the run
+    and deletes nothing from that batch;
+  - a run logs rows archived, batches and whether the budget stopped it, so a backlog is visible in the log.
+Retention stays 30 days, and watched flights stay live whatever their age.
 """
 from __future__ import annotations
 
 import gzip
+import hashlib
 import io
 import json
 import logging
+import os
 import tarfile
+import time
 from datetime import datetime, timezone
 
 from common import db
@@ -61,6 +76,9 @@ RETENTION_DAYS = 30
 # of how large a first-run backlog turns out to be (e.g. the very first
 # time this runs 30 days from now, or after any gap where it didn't run).
 BATCH_SIZE = 1000
+# 2026-12-17: the run stops between batches once this many seconds have passed, well inside the poller's 3,600 s
+# timeout for this skill, so a kill never lands mid-batch in normal running.
+RUN_BUDGET_S = int(os.environ.get("FLIGHT_CLEANUP_BUDGET_S", "3000"))
 ARCHIVE_WEBDAV_DIR = f"{webdav_client.BUSINESS_ROOT}/archives/flight_events"
 
 
@@ -84,30 +102,48 @@ def _build_archive_tarball(rows: list[dict]) -> bytes:
     return tar_buf.getvalue()
 
 
-def run() -> None:
+def _verified_offload(rel_path: str, tarball: bytes) -> None:
+    """Write the batch create-only, read it back, compare SHA-256. Raises on any failure (nothing is deleted)."""
+    webdav_client.put_create_only(rel_path, tarball, content_type="application/gzip")
+    back = webdav_client.get(rel_path)
+    if back is None:
+        raise RuntimeError("archive not found on read-back")
+    if hashlib.sha256(back).hexdigest() != hashlib.sha256(tarball).hexdigest():
+        raise RuntimeError(f"archive read-back differs ({len(back)} of {len(tarball)} bytes)")
+
+
+def run(budget_s: float | None = None) -> dict:
+    budget_s = RUN_BUDGET_S if budget_s is None else budget_s
+    started = time.monotonic()
     total_archived = 0
     total_bytes = 0
     batch_num = 0
+    stopped_by_budget = False
     run_stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%SZ")
 
     while True:
+        if time.monotonic() - started >= budget_s:
+            stopped_by_budget = True
+            log.info("flight_events_cleanup: budget of %ds reached after %d batch(es); the rest waits for the next run",
+                     budget_s, batch_num)
+            break
         rows = db.export_old_flight_events(cutoff_days=RETENTION_DAYS, limit=BATCH_SIZE)
         if not rows:
             break
 
         flight_ids = [r["flight_id"] for r in rows]
         tarball = _build_archive_tarball(rows)
-        tar_name = f"flight_events_archive_{run_stamp}_batch{batch_num:03d}.tar.gz"
+        tar_name = f"flight_events_archive_{run_stamp}_batch{batch_num:04d}.tar.gz"
         rel_path = f"{ARCHIVE_WEBDAV_DIR}/{tar_name}"
 
         try:
-            webdav_client.put(rel_path, tarball, content_type="application/gzip")
+            _verified_offload(rel_path, tarball)
         except Exception as e:
             # Upload failed -- do NOT delete anything from the live table.
             # Better to retry next run (rows just get re-exported, oldest
             # first) than to lose data that was never actually archived.
             log.error(
-                "flight_events_cleanup: Nextcloud upload failed on batch %d (%s), "
+                "flight_events_cleanup: verified offload failed on batch %d (%s), "
                 "stopping this run -- %d row(s) in this batch remain live, "
                 "%d already archived+deleted earlier in this run",
                 batch_num, e, len(rows), total_archived,
@@ -131,11 +167,12 @@ def run() -> None:
 
     if total_archived:
         log.info(
-            "flight_events_cleanup: run complete -- %d row(s) archived (%d bytes total) across %d batch(es)",
-            total_archived, total_bytes, batch_num,
+            "flight_events_cleanup: run complete -- %d row(s) archived (%d bytes total) across %d batch(es)%s",
+            total_archived, total_bytes, batch_num, " (budget reached; backlog remains)" if stopped_by_budget else "",
         )
     else:
-        log.debug("flight_events_cleanup: nothing older than %dd to archive", RETENTION_DAYS)
+        log.info("flight_events_cleanup: nothing older than %dd archived this run", RETENTION_DAYS)
+    return {"archived": total_archived, "bytes": total_bytes, "batches": batch_num, "budget_stop": stopped_by_budget}
 
 
 def run_lookaside_continuity() -> dict | None:
