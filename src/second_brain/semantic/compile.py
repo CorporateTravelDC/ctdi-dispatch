@@ -1135,25 +1135,34 @@ def _lookup_drone_position(conn, uas_id: str, note_epoch: float) -> tuple[float,
     return row["lat"], row["lon"]
 
 
-def _lookup_flight_position(conn, airline: str, flight_num: str,
-                             note_epoch: float) -> tuple[float, float] | None:
-    # 2026-12-16: bounded to the gate window. Unbounded, every lookup read and sorted the flight number's whole
-    # history in flight_events (7.3 GB), and the geometry phase grew to 24-35 min. The answer is the same: a row
-    # outside the gate was rejected below anyway. Served by idx_flight_events_num_updated (scripts/pg-maintenance.sh).
+def _lookup_flight_context(conn, airline: str, flight_num: str, note_epoch: float) -> dict | None:
+    """The flight row nearest the note's time inside the gate: its position (from the nearest row that has one) and
+    its origin and destination (2026-12-18, geometry v2 airport and route hubs). None when no row is in the gate.
+    The position is the same answer _lookup_flight_position() always gave: rows with a position sort first."""
     row = conn.execute(
-        """SELECT position_lat, position_lon, updated_at FROM flight_events
+        """SELECT position_lat, position_lon, origin, destination, updated_at FROM flight_events
            WHERE airline = ? AND flight_num = ?
              AND updated_at BETWEEN ? AND ?
-             AND position_lat IS NOT NULL AND position_lon IS NOT NULL
-           ORDER BY ABS(updated_at - ?) ASC LIMIT 1""",
+           ORDER BY (position_lat IS NULL OR position_lon IS NULL) ASC, ABS(updated_at - ?) ASC LIMIT 1""",
         (airline, flight_num, note_epoch - _FLIGHT_INSTANCE_GATE_SECONDS,
          note_epoch + _FLIGHT_INSTANCE_GATE_SECONDS, note_epoch),
     ).fetchone()
-    if not row:
+    if not row or abs(row["updated_at"] - note_epoch) > _FLIGHT_INSTANCE_GATE_SECONDS:
         return None
-    if abs(row["updated_at"] - note_epoch) > _FLIGHT_INSTANCE_GATE_SECONDS:
-        return None
-    return row["position_lat"], row["position_lon"]
+    pos = None
+    if row["position_lat"] is not None and row["position_lon"] is not None:
+        pos = (row["position_lat"], row["position_lon"])
+    return {"pos": pos, "origin": row["origin"] or None, "destination": row["destination"] or None}
+
+
+def _lookup_flight_position(conn, airline: str, flight_num: str,
+                            note_epoch: float) -> tuple[float, float] | None:
+    # 2026-12-16: bounded to the gate window. Unbounded, every lookup read and sorted the flight number's whole
+    # history in flight_events (7.3 GB), and the geometry phase grew to 24-35 min. The answer is the same: a row
+    # outside the gate was rejected below anyway. Served by idx_flight_events_num_updated (scripts/pg-maintenance.sh).
+    # 2026-12-18: one query with the airports (_lookup_flight_context); the position answer is unchanged.
+    ctx = _lookup_flight_context(conn, airline, flight_num, note_epoch)
+    return ctx["pos"] if ctx else None
 
 
 def _geometry_candidates(facts: list[tuple], radius_km: float):
@@ -1265,6 +1274,92 @@ def _place_rows(facts: list[tuple], radius_km: float, stations: dict[str, tuple[
                    f"self={itype}:{ident};place={place};distance_km={dist:.2f};method={method}", "geometric")
 
 
+# Geometry v2, phase 1 (operator 2026-12-17, DESIGN-v2 sections 2-4 and 12): hubs, links and pairs within a hub.
+# Written beside the v1 rows as their own index version (kind='geometric_v2'). Nothing reads v2 yet: the causal
+# tier and the note blocks stay on v1 until the operator switches, and a switch back is one DELETE.
+GEOMETRY_V2_KIND = "geometric_v2"
+HUB_PREFIX = "hub:"
+# Delay limit per hub type, minutes. PLACEHOLDERS until rgeomeasure's grid sets them (DESIGN-v2 section 6).
+# Override each with SEMANTIC_HUB_DELAY_<TYPE>_MIN; HUB_PAIR_K with SEMANTIC_HUB_PAIR_K.
+HUB_DELAY_MIN = {"airport": 180.0, "station": 60.0, "carrier": 60.0, "route": 360.0}
+HUB_PAIR_K = 3
+_HUB_EVIDENCE_RE = re.compile(r"^self=(?P<self>[^;]+);hub=(?P<hub>[^;]+);role=(?P<role>[^;]+);at=(?P<at>.*)$")
+_FOLLOWS_EVIDENCE_RE = re.compile(
+    r"^self=(?P<self>[^;]+);target=(?P<target>[^;]+);hub=(?P<hub>[^;]+);delay_min=(?P<delay>[^;]+);rank=(?P<rank>\d+)$")
+
+
+def _hub_delay_min(hub_type: str) -> float:
+    raw = os.environ.get(f"SEMANTIC_HUB_DELAY_{hub_type.upper()}_MIN", "")
+    try:
+        v = float(raw) if raw else HUB_DELAY_MIN[hub_type]
+    except ValueError:
+        v = HUB_DELAY_MIN[hub_type]
+    return max(0.0, v)
+
+
+def _hub_pair_k() -> int:
+    try:
+        return max(1, int(os.environ.get("SEMANTIC_HUB_PAIR_K", "") or HUB_PAIR_K))
+    except ValueError:
+        return HUB_PAIR_K
+
+
+def _hub_rows(facts: list[tuple], hubs_of: list[list[tuple[str, str]]]):
+    """Links (member_of_hub, one per fact per hub) and pairs within a hub (follows_in_hub, earlier note to later
+    note, at most k later members per fact per hub, inside that hub type's delay limit). hubs_of[i] lists
+    (hub id "type:key", role) for facts[i]. A pair never joins a note to itself or one real instance to itself."""
+    members: dict[str, list[int]] = {}
+    seen_links = set()
+    for i, f in enumerate(facts):
+        path, itype, ident, _dt, _ep, _lat, _lon, _src, ts_str = f
+        for hub, role in hubs_of[i]:
+            members.setdefault(hub, []).append(i)
+            key = (path, hub, itype, ident)
+            if key in seen_links:
+                continue
+            seen_links.add(key)
+            yield (path, "member_of_hub", HUB_PREFIX + hub,
+                   f"self={itype}:{ident};hub={hub};role={role};at={ts_str}", GEOMETRY_V2_KIND)
+    k = _hub_pair_k()
+    seen_pairs = set()
+    for hub in sorted(members):
+        limit_s = _hub_delay_min(hub.split(":", 1)[0]) * 60.0
+        idx = sorted(set(members[hub]), key=lambda m: (facts[m][4], facts[m][0], facts[m][1], facts[m][2]))
+        for a_pos, a in enumerate(idx):
+            fa = facts[a]
+            taken = 0
+            for b in idx[a_pos + 1:]:
+                fb = facts[b]
+                delay_s = fb[4] - fa[4]
+                if delay_s > limit_s + 1e-6:
+                    break
+                if fb[0] == fa[0] or (fb[1] == fa[1] and fb[2] == fa[2]):
+                    continue
+                key = (fa[0], fb[0], hub)
+                if key in seen_pairs:
+                    continue
+                seen_pairs.add(key)
+                taken += 1
+                yield (fa[0], "follows_in_hub", fb[0],
+                       f"self={fa[1]}:{fa[2]};target={fb[1]}:{fb[2]};hub={hub};"
+                       f"delay_min={delay_s / 60.0:.1f};rank={taken}", GEOMETRY_V2_KIND)
+                if taken >= k:
+                    break
+
+
+def _flight_hubs(airline: str, ctx: dict | None) -> list[tuple[str, str]]:
+    hubs = [(f"carrier:{airline}", "operator")]
+    if ctx:
+        o, d = ctx.get("origin"), ctx.get("destination")
+        if o:
+            hubs.append((f"airport:{o}", "origin"))
+        if d:
+            hubs.append((f"airport:{d}", "destination"))
+        if o and d:
+            hubs.append((f"route:{o}-{d}", "city_pair"))
+    return hubs
+
+
 def assign_geometry(conn) -> int:
     """Geometric reasoning Phase 0 (docs/GEOMETRIC_REASONING_DESIGN_2026-09-17.md)
     -- writes INTO semantic_note_derivations (relation='proximate_to',
@@ -1330,6 +1425,7 @@ def assign_geometry(conn) -> int:
     radius_km = _geo_proximity_radius_km()
 
     conn.execute("DELETE FROM semantic_note_derivations WHERE kind='geometric'")
+    conn.execute("DELETE FROM semantic_note_derivations WHERE kind='geometric_v2'")    # GEOMETRY_V2_KIND
 
     notes = _iter_rows(conn, """
         SELECT vd.path, vd.mtime, vd.indexed_at,
@@ -1341,6 +1437,7 @@ def assign_geometry(conn) -> int:
 
     # (path, instance_type, identifier, dt, epoch, lat, lon, source)
     facts: list[tuple] = []
+    hubs_of: list[list[tuple[str, str]]] = []       # geometry v2: the hubs of facts[i], same index
     for n in notes:
         dt, ts_str = _resolve_note_ts(n["mtime"], n["indexed_at"])
         epoch = dt.timestamp()
@@ -1349,10 +1446,12 @@ def assign_geometry(conn) -> int:
         text = _ALL_ANGLES_SPAN_RE.sub("", f"{n['title']}\n{n['content'][:20000]}")
 
         for airline, num in _extract_flight_refs(text, valid_pairs):
-            pos = _lookup_flight_position(conn, airline, num, epoch)
+            ctx = _lookup_flight_context(conn, airline, num, epoch)
+            pos = ctx["pos"] if ctx else None
             lat, lon = pos if pos else (None, None)
             source = "flight_events" if pos else None
             facts.append((n["path"], "flight", f"{airline}{num}", dt, epoch, lat, lon, source, ts_str))
+            hubs_of.append(_flight_hubs(airline, ctx))
 
         # 2026-12-16: each train takes the station written beside it (_train_station_anchors), not the note's first.
         for train_num, anchor in sorted(_train_station_anchors(text, stations).items()):
@@ -1361,17 +1460,20 @@ def assign_geometry(conn) -> int:
                 lat, lon = stations[anchor]
                 source = "station_coordinates"
             facts.append((n["path"], "train", train_num, dt, epoch, lat, lon, source, ts_str))
+            hubs_of.append([(f"station:{anchor}", "anchor")] if anchor else [])
 
         for mmsi in sorted(_extract_vessel_refs(text)):
             pos = _lookup_vessel_position(conn, mmsi, epoch)
             lat, lon, source = pos if pos else (None, None, None)
             facts.append((n["path"], "vessel", mmsi, dt, epoch, lat, lon, source, ts_str))
+            hubs_of.append([])
 
         for uas_id in sorted(_extract_drone_refs(text)):
             pos = _lookup_drone_position(conn, uas_id, epoch)
             lat, lon = pos if pos else (None, None)
             source = "drone_events" if pos else None
             facts.append((n["path"], "drone", uas_id, dt, epoch, lat, lon, source, ts_str))
+            hubs_of.append([])
 
     refs_out = ((path, itype, ident, ts_str, lat, lon, source)
                 for path, itype, ident, _dt, _epoch, lat, lon, source, ts_str in facts)
@@ -1398,6 +1500,7 @@ def assign_geometry(conn) -> int:
 
         yield from _geometry_edge_rows(facts, radius_km, place_of)
         yield from _place_rows(facts, radius_km, stations, place_of)
+        yield from _hub_rows(facts, hubs_of)        # 2026-12-18: v2 index version beside v1 (GEOMETRY_V2_KIND)
 
     return _write_batches(conn,
         "INSERT OR IGNORE INTO semantic_note_derivations VALUES (?,?,?,?,?)", edge_rows())

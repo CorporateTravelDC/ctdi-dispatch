@@ -481,6 +481,8 @@ def test_derivation_concepts_are_declared_in_ontology(model):
 _LINKAGE = {
     "preceded_by": "chronological",
     "proximate_to": "geometric",
+    "member_of_hub": "geometric_v2",       # 2026-12-18: geometry v2, phase 1, its own index version
+    "follows_in_hub": "geometric_v2",
     "statistically_associated": "causal",
     "member_of_cluster": "cluster",
     "concept_associated": "conceptual",

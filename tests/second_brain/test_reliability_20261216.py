@@ -28,7 +28,8 @@ def _events_db():
         CREATE TABLE flight_ooooi_times (airline TEXT, flight_num TEXT, airline_out_time TEXT, airline_off_time TEXT,
                                          airline_on_time TEXT, airline_in_time TEXT, updated_at REAL);
         CREATE TABLE flight_events (airline TEXT, flight_num TEXT, departure_time REAL, arrival_time REAL,
-                                    updated_at REAL, position_lat REAL, position_lon REAL);
+                                    updated_at REAL, position_lat REAL, position_lon REAL,
+                                    origin TEXT, destination TEXT);
         CREATE TABLE fdps_diversion_continuations (callsign TEXT, diversion_detected_at TEXT);
         CREATE TABLE train_events (train_number TEXT, scheduled_time TEXT, estimated_time TEXT, fetched_at REAL);
     """)
@@ -69,7 +70,8 @@ def test_event_times_window_in_sql_gives_the_same_answer_as_the_full_read():
                      ("QQQ", str(100 + age_days), t, None, None, None,
                       None if upd is None else now - upd * day))
     for age_days in (1, 3, 45, 60):
-        conn.execute("INSERT INTO flight_events VALUES (?,?,?,?,?,?,?)",
+        conn.execute("INSERT INTO flight_events (airline, flight_num, departure_time, arrival_time, updated_at, "
+                     "position_lat, position_lon) VALUES (?,?,?,?,?,?,?)",
                      ("QQQ", str(200 + age_days), now - age_days * day, now - age_days * day + 3600,
                       now - age_days * day, None, None))
     for age_days in (1, 50):
@@ -89,8 +91,10 @@ def test_flight_lookup_is_bounded_to_the_gate_and_gives_the_same_answer():
     gate = sc._FLIGHT_INSTANCE_GATE_SECONDS
     rows = [(note - 3600, 1.0, 2.0), (note + 600, 3.0, 4.0), (note - 30 * 86400, 9.0, 9.0)]
     for upd, lat, lon in rows:
-        conn.execute("INSERT INTO flight_events VALUES (?,?,?,?,?,?,?)", ("QQQ", "1", None, None, upd, lat, lon))
-    conn.execute("INSERT INTO flight_events VALUES (?,?,?,?,?,?,?)", ("QQQ", "2", None, None, note + gate + 60, 5.0, 6.0))
+        conn.execute("INSERT INTO flight_events (airline, flight_num, departure_time, arrival_time, updated_at, "
+                     "position_lat, position_lon) VALUES (?,?,?,?,?,?,?)", ("QQQ", "1", None, None, upd, lat, lon))
+    conn.execute("INSERT INTO flight_events (airline, flight_num, departure_time, arrival_time, updated_at, "
+                     "position_lat, position_lon) VALUES (?,?,?,?,?,?,?)", ("QQQ", "2", None, None, note + gate + 60, 5.0, 6.0))
     assert sc._lookup_flight_position(conn, "QQQ", "1", note) == (3.0, 4.0)     # nearest inside the gate
     assert sc._lookup_flight_position(conn, "QQQ", "2", note) is None           # nearest is outside the gate
     assert sc._lookup_flight_position(conn, "QQQ", "3", note) is None

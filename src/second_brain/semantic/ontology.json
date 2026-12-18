@@ -1,6 +1,6 @@
 {
   "$schema_note": "Hand-authored, human-reviewed source of truth for the second-brain semantic layer. Plain JSON on purpose: PyYAML is installed on the host but is NOT a declared dependency of this repo and is not guaranteed inside the skill/web containers, and CLAUDE.md already establishes JSON-not-YAML as house style for declarative registries (watchlists). Rationale that would otherwise be a YAML comment is carried as real `definition` / `scope_note` / `rationale` FIELDS instead, so it survives into every export (SKOS definitions, the LLM context pack) rather than being lost at parse time.",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "namespace": "https://example.com/ns/second-brain/",
   "prefix": "sb",
   "governance": {
@@ -29,6 +29,11 @@
         "version": "1.2.0",
         "date": "2026-10-22",
         "change": "Added the linkage facet (preceded_by / proximate_to / statistically_associated / member_of_cluster, plus the new concept-level concept_associated / member_of_concept_cluster computed by compile.py::assign_concept_associations()/assign_concept_clusters(), operator approval 2026-10-22 under the freeze) and its six assignment rules, closing docs/GEOMETRIC_REASONING_DESIGN_2026-09-17.md Phase 0's \"geometric/cluster/causal schema added to the ontology\", which the 2026-09-20/22 build did not do (it also never declared the earlier chronological kind). Each concept records the edge kind compile.py writes; the three derivation concepts gain edge_table/edge_kind ('evidenced') the same way. Scope notes state that the 25 km / 30 min thresholds are transit-only. Additive only: no existing id, pref_label or facet changed."
+      },
+      {
+        "version": "1.3.0",
+        "date": "2026-12-18",
+        "change": "Added member_of_hub and follows_in_hub to the linkage facet: geometry v2, phase 1 (hubs, links and pairs within a hub), written by compile.py::assign_geometry() as its own index version (edge kind geometric_v2) beside the v1 rows. Additive only: no existing id, pref_label or facet changed."
       }
     ]
   },
@@ -1211,6 +1216,38 @@
         "edge_table": "semantic_note_derivations",
         "edge_kind": "geometric",
         "computed_by": "compile.py::assign_geometry()",
+        "tier": "plausible"
+      }
+    },
+    {
+      "id": "member_of_hub",
+      "facet": "linkage",
+      "pref_label": "Member Of Hub",
+      "definition": "A note's flight, train, vessel or drone reference sits in a shared context (a hub): an airport, a station, a carrier or a city pair. One link per reference per hub. Evidence records the reference, the hub, its role (origin, destination, anchor, operator, city_pair) and the note time.",
+      "scope_note": "Geometry v2, phase 1 (2026-12-18). Its own index version (edge_kind geometric_v2) beside the v1 proximate_to rows; nothing reads it until the operator switches. Transit only.",
+      "alt_labels": [
+        "member of hub"
+      ],
+      "observed_as": {
+        "edge_table": "semantic_note_derivations",
+        "edge_kind": "geometric_v2",
+        "computed_by": "compile.py::assign_geometry() via _hub_rows()",
+        "tier": "plausible"
+      }
+    },
+    {
+      "id": "follows_in_hub",
+      "facet": "linkage",
+      "pref_label": "Follows In Hub",
+      "definition": "Inside one hub, a later note's reference came within that hub type's delay limit of an earlier note's reference. Directed, earlier to later, at most k later members per reference per hub. Evidence records both references, the hub, the delay in minutes and the rank.",
+      "scope_note": "Geometry v2, phase 1 (2026-12-18). The delay limits per hub type are settings (SEMANTIC_HUB_DELAY_<TYPE>_MIN) set from the measured grid, not constants. Plausible tier: order inside a shared context, never causation. Transit only.",
+      "alt_labels": [
+        "follows in hub"
+      ],
+      "observed_as": {
+        "edge_table": "semantic_note_derivations",
+        "edge_kind": "geometric_v2",
+        "computed_by": "compile.py::assign_geometry() via _hub_rows()",
         "tier": "plausible"
       }
     },
