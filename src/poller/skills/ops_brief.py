@@ -102,6 +102,13 @@ MODEL             = OLLAMA_MODEL if LLAMA_BASE_URL else "deterministic"
 # systemd TimeoutStartSec on corporatetraveldc-ops-brief.container raised
 # 2600 -> 3600 in the same change (main 2000 + trend 510 + preflight gates
 # 240+180 + 2x load-phase 360 + fetches/overhead ~150 = ~3440 worst case).
+# 2026-12-18 (operator: root-cause the hours of deterministic fallback): the 900-token brief ran past this limit
+# whenever it was promoted to the hot lane. There it shares llama's two threads with a running long job, and
+# generation fell from about 1.35 tok/s (one slot) to about 0.55 tok/s (12-18 10:22-10:36Z): 900 tokens alone
+# then need about 27 min. Hot-lane runs fell back 19 times in 27 (12-13 to 12-18); long-lane runs 5 in 56.
+# The brief is now a summary (max_tokens 350, about 11 min at 0.55 tok/s) with the ATCSCC advisory replayed
+# as issued below it. The limit stays at 2000 s: on 12-18 10:06Z the promoted call also waited about 16 min
+# before llama started any task on the second slot (cause not yet measured), and 2000 s still covers both.
 OLLAMA_TIMEOUT       = 2000
 OLLAMA_TREND_TIMEOUT = 510
 
@@ -387,7 +394,9 @@ def _fetch_atcscc_opsplan_sections() -> tuple[str, dict] | None:
     raw = _fetch_opsplan_text(adv_date, advn)
     if not raw:
         return None
-    return advn, _split_opsplan_sections(raw)
+    sections = _split_opsplan_sections(raw)
+    sections["_raw"] = raw          # 2026-12-18: kept whole for _advisory_replay()
+    return advn, sections
 
 
 _WEBINAR_RE = re.compile(r"NEXT PLANNING WEBINAR:\s*(\d{3,4})Z?", re.IGNORECASE)
@@ -512,6 +521,18 @@ def _atcscc_forecast_section(prefetched: "tuple[str, dict] | None" = None) -> st
     except Exception as e:
         log.warning("ATCSCC forecast section failed: %s", e)
         return f"ATCSCC Operations Plan forecast unavailable ({e})."
+
+
+def _advisory_replay(prefetched: "tuple[str, dict] | None") -> str:
+    """2026-12-18 (operator): the ATCSCC Operations Plan replayed below the summary exactly as FAA issued it
+    (the <PRE> text, entities decoded, nothing cut or reworded), so the reader sees the source, not only a
+    model's or a parser's reading of it. Same block on the model, input-unchanged and fallback paths."""
+    if prefetched:
+        advn, sections = prefetched
+        raw = (sections or {}).get("_raw")
+        if raw and raw.strip():
+            return f"=== ATCSCC OPERATIONS PLAN, ADVZY {advn} (as issued) ===\n{raw.strip()}"
+    return "=== ATCSCC OPERATIONS PLAN ===\nNot yet posted or unavailable for today."
 
 
 def _nws_alerts_from_db() -> str | None:
@@ -897,7 +918,7 @@ def _call_ollama(prompt_content: str) -> tuple[str, str] | None:
         system=system,
         prompt=prompt_content,
         ollama_model=OLLAMA_MODEL,
-        max_tokens=900,  # 2026-08-17: was 500 -- see OLLAMA_TIMEOUT comment above
+        max_tokens=350,  # 2026-12-18: summary + advisory replay (was 900) -- see OLLAMA_TIMEOUT comment above
         temperature=0.2,
         timeout=OLLAMA_TIMEOUT,
         allow_anthropic=False,
@@ -985,6 +1006,7 @@ def build_brief_content(prefetched_atcscc: "tuple[str, dict] | None" = None,
             "nws": nws_text,
             "amtrak": mask_stamps(amtrak_text),
             "aam": aam_summary or "",
+            "format": "summary+advisory-2026-12-18",   # a narrative from the old long format is never reused
         })
     if aam_summary:
         parts.append(
@@ -1012,19 +1034,17 @@ def build_brief_content(prefetched_atcscc: "tuple[str, dict] | None" = None,
     # never being given an unambiguous signal that generation, not
     # repetition, was expected at this exact boundary. Explicit trailing
     # trigger fixes the actual failure mode.
+    # 2026-12-18 (operator): a short summary now; the ATCSCC advisory is replayed as issued below it.
     instruction = (
         "---\n"
-        "Using ONLY the data above, write the operational briefing now, "
-        "in your own words, per your system instructions. Do NOT copy, "
-        "quote, or restate any of the raw data blocks above verbatim -- "
-        "synthesize them into new narrative prose covering every section "
-        "that has data, including Amtrak, NWS alerts, Advanced Air "
-        "Mobility (if present), and Geometry (if present) -- work AAM and "
-        "Geometry in as part of the same narrative flow, not separate "
-        "bolted-on sections at the end. Geometry entries are real-time "
-        "spatial/temporal co-occurrence only, never a causal claim -- "
-        "phrase them that way (e.g. 'near' or 'overlapping in time', not "
-        "'caused' or 'linked to')."
+        "Using ONLY the data above, write the summary now, in your own "
+        "words, per your system instructions, under 200 words. Do NOT copy, "
+        "quote, or restate the raw data blocks above verbatim, and do not "
+        "restate the ATCSCC advisory: it is attached below your summary as "
+        "issued. Mention Advanced Air Mobility or Geometry only if they "
+        "matter now. Geometry entries are real-time spatial/temporal "
+        "co-occurrence only, never a causal claim -- phrase them that way "
+        "(e.g. 'near' or 'overlapping in time', not 'caused' or 'linked to')."
     )
 
     # 2026-09-02: final hard guard on the assembled data pull, then the
@@ -1059,13 +1079,15 @@ def _build_fallback_brief(content: str) -> tuple[str, str]:
     current = None
     for line in lines:
         u = line.upper()
-        if "FAA NAS PROGRAMS" in u:       current = "nas"
-        elif "ATCSCC OPERATIONS PLAN FORECAST" in u: current = "atcscc"
-        elif "METARS" in u:               current = "metar"
-        elif "NWS ALERTS" in u:           current = "nws"
-        elif "TFRS:" in u:                current = "tfr"
-        elif "AMTRAK" in u:               current = "amtrak"
-        elif line.startswith("==="):      current = None
+        # 2026-12-18: block labels match at the start of a line only. With "in", a body line such as
+        # "Amtrak feed unavailable (timeout)." was read as a label and dropped.
+        if u.startswith("FAA NAS PROGRAMS"):       current = "nas"
+        elif u.startswith("ATCSCC OPERATIONS PLAN FORECAST"): current = "atcscc"
+        elif u.startswith("METARS"):               current = "metar"
+        elif u.startswith("NWS ALERTS"):           current = "nws"
+        elif u.startswith("TFRS:"):                current = "tfr"
+        elif u.startswith("AMTRAK NEC"):           current = "amtrak"
+        elif u.startswith(("CPS:", "ROUTE NARRATIVE", "ADVANCED AIR MOBILITY", "===", "---")): current = None
         elif current == "nas"    and line.strip(): nas_lines.append(line.strip())
         elif current == "atcscc" and line.strip(): atcscc_lines.append(line.strip())
         elif current == "metar"  and line.strip().startswith(("METAR","SPECI")): metar_lines.append(line.strip())
@@ -1074,22 +1096,28 @@ def _build_fallback_brief(content: str) -> tuple[str, str]:
         elif current == "amtrak" and line.strip(): amtrak_lines.append(line.strip())
 
     dc_ne  = [l for l in metar_lines if any(x in l for x in ("KDCA","KIAD","KBWI","KJFK","KEWR","KLGA","KBOS","KPHL"))]
-    xcon   = [l for l in metar_lines if any(x in l for x in ("KLAX","KSFO","KSEA","KORD","KDFW","KATL","KDEN"))]
 
-    full  = f"[DATA BRIEF — DETERMINISTIC FALLBACK] {now_label}\n"
-    full += "Local model unavailable or did not answer in time. Raw data push — no narrative.\n\n"
-    full += "NAS PROGRAMS:\n" + ("\n".join(nas_lines[:12]) if nas_lines else "None active") + "\n\n"
-    full += "ATCSCC FORECAST (PLANNED):\n" + ("\n".join(atcscc_lines[:20]) if atcscc_lines else "Unavailable") + "\n\n"
-    full += "DC/NORTHEAST METARs:\n" + ("\n".join(dc_ne) if dc_ne else "Unavailable") + "\n\n"
-    full += "TRANSCON METARs:\n"  + ("\n".join(xcon)  if xcon  else "Unavailable") + "\n\n"
-    full += "TFRs:\n"  + ("\n".join(tfr_lines[:3])    if tfr_lines    else "No VIP TFRs") + "\n\n"
-    full += "NWS ALERTS:\n" + ("\n".join(nws_lines[:4]) if nws_lines else "None active") + "\n\n"
-    full += "AMTRAK NEC:\n" + ("\n".join(amtrak_lines[:6]) if amtrak_lines else "Feed unavailable")
+    # 2026-12-18 (operator): a short deterministic SUMMARY, not a raw dump. The ATCSCC advisory itself is
+    # replayed below it as issued (main() appends _advisory_replay() on every path), so it is not listed here.
+    vip_tfrs = [l for l in tfr_lines if "VIP" in l.upper() or "POTUS" in l.upper()]
+    # "+20min" is _amtrak_section()'s own form. Lines in any other form (the local-db summary, a feed
+    # notice) are shown as they are, never read as "no delays".
+    delay_form = [l for l in amtrak_lines if re.search(r"[+-]?\d+\s*min\b", l)]
+    amtrak_late = ([l for l in delay_form if re.search(r"\+\s*(1[6-9]|[2-9]\d|\d{3,})\s*min", l)]
+                   if delay_form else amtrak_lines[:3])
+    full  = f"[SUMMARY — DETERMINISTIC] {now_label}\n"
+    full += "The local model did not answer in time. Summary from the data, with the advisory below as issued.\n\n"
+    full += "NAS PROGRAMS: " + ("; ".join(nas_lines[:6]) if nas_lines else "none active") + "\n"
+    full += "DC METRO METARs:\n" + ("\n".join(dc_ne[:3]) if dc_ne else "Unavailable") + "\n"
+    full += "TFRs: " + ("; ".join(vip_tfrs[:3]) if vip_tfrs else "no VIP TFRs") + "\n"
+    full += "NWS ALERTS: " + ("; ".join(nws_lines[:3]) if nws_lines else "none active") + "\n"
+    full += "AMTRAK NEC: " + ("; ".join(amtrak_late[:4]) if amtrak_late else
+                              ("no delay over 15 min reported" if delay_form else "feed unavailable"))
 
     gdp    = next((l for l in nas_lines if "GDP" in l), None)
     delay  = next((l for l in nas_lines if "DEP" in l or "delay" in l.lower()), None)
     lead   = gdp or delay or "No active NAS programs"
-    concise = f"[FALLBACK] {now_label} — {lead[:180]}. Full data in dispatch-debriefs."
+    concise = f"[SUMMARY] {now_label} — {lead[:180]}. Advisory in dispatch-debriefs."
     return full, concise
 
 
@@ -1128,6 +1156,9 @@ def main(force: bool = False, run_trend: bool = False, deferred_rerun: bool = Fa
                         status = "deferred"
                         log_usage(SKILL_NAME, MODEL, 0, 0, status, "new")
                         return
+
+        if atcscc_prefetch is None:
+            atcscc_prefetch = _fetch_atcscc_opsplan_sections()     # 2026-12-18: the replay needs it on every run
 
         key_out: dict = {}
         content, raw_appendix = build_brief_content(prefetched_atcscc=atcscc_prefetch,
@@ -1182,6 +1213,9 @@ def main(force: bool = False, run_trend: bool = False, deferred_rerun: bool = Fa
         # raw_appendix is still returned by build_brief_content() above
         # (harmless, unused here) rather than changing that signature.
         _ = raw_appendix
+
+        # 2026-12-18 (operator): summary first, then the ATCSCC advisory replayed exactly as issued.
+        full_text = full_text.rstrip() + "\n\n" + _advisory_replay(atcscc_prefetch)
 
         # 2026-08-18: AAM is no longer appended here as a separate section --
         # it's now fed into build_brief_content()'s prompt above and woven

@@ -608,24 +608,21 @@ not -- trust that flag. NAS programs carry no cause unless stated -- never
 guess one. Amtrak delay minutes are real but causeless -- never attribute
 a cause. Amtrak stations are rail stations, never airports.
 
-Write the briefing in YOUR OWN words -- never copy or restate lines from
-the data pull -- as plain-text prose under these ALL-CAPS section labels,
-in this order:
+Write a SUMMARY in YOUR OWN words -- never copy lines from the data pull.
+The ATCSCC Operations Plan advisory is attached below your summary exactly
+as FAA issued it, so do not restate it. Plain-text prose under these
+ALL-CAPS labels, in this order:
 LEAD: the single most operationally significant item right now, one sentence.
-DC METRO: DCA/IAD/BWI conditions and any programs affecting them.
-NAS PROGRAMS: active GDPs/ground stops/delays at the listed hubs, worst first.
-ATCSCC FORECAST: planned/possible programs for later today, using FAA's own
-timing and probability words.
-TFRs: VIP/POTUS status and DC airspace relevance.
-NWS ALERTS: each active severe-weather alert type and its area, or one
-line stating none.
-AMTRAK NEC: each delay over 15 minutes by train number, or one line if clean.
+NOW: DC metro conditions, active NAS programs worst first, VIP/POTUS TFRs,
+severe NWS alerts and Amtrak delays over 15 minutes. Name only what is
+active, and say the rest is quiet in one short sentence.
+LATER: the main point of the ATCSCC plan for later today, one sentence,
+using FAA's own timing and probability words.
 BOTTOM LINE: 1-2 sentences, push-ready.
 
-Every block that appears in the data pull MUST be reflected in its
-section, even if only to say it is quiet. Keep the total under 500 words.""",
+Keep the total under 200 words.""",
         "num_ctx": 4096,
-        "num_predict": 900,
+        "num_predict": 350,
         "temperature": 0.2,
         "top_p": 0.9,
     },
