@@ -133,7 +133,7 @@ for SERVICE in "${SERVICES[@]}"; do
             FAILED+=("${SERVICE}")
         fi
     else
-        log "error" "systemctl --user restart ${SERVICE} failed (likely ExecStartPre health-wait timeout upstream)"
+        log "error" "systemctl --user restart ${SERVICE} failed (the unit allows 600 s to start: digest check plus model load; see journalctl --user -u ${SERVICE})"
         FAILED+=("${SERVICE}")
     fi
 done

@@ -230,8 +230,11 @@ class NpmLockDivergence(unittest.TestCase):
             (d / "package.json").write_text(json.dumps(pj))
             r = subprocess.run(["npm", "ci", "--offline", "--dry-run", "--ignore-scripts", "--no-audit", "--no-fund"],
                                cwd=d, capture_output=True, text=True, timeout=180)
-            if "ENOTCACHED" in r.stderr:
-                self.skipTest("npm offline cache lacks the deliberate mismatch dependency; rerun with a populated cache")
+            # 2026-12-18: under --offline, ETARGET ("No matching version found") also means the local cache is
+            # stale: its metadata predates a version the lock pins (react-router 7.18.7 is on the registry). It
+            # is a cache gap, like ENOTCACHED, not a verdict on the lock, so the check cannot run here.
+            if "ENOTCACHED" in r.stderr or "ETARGET" in r.stderr:
+                self.skipTest("npm offline cache lacks or predates a pinned dependency; rerun with a fresh cache")
             self.assertNotEqual(r.returncode, 0)
             self.assertIn("in sync", r.stderr + r.stdout)
 
@@ -383,6 +386,13 @@ class IntegrityCoverage(unittest.TestCase):
         sweep = (REPO / "scripts" / "scheduled-integrity-sweep.sh").read_text()
         self.assertIn("provenance.py\" verify --running", sweep)
         self.assertIn("build-policy.py\" --quiet", sweep)
+
+    def test_llama_start_limit_covers_the_digest_check(self):
+        # 2026-12-18: a cold digest check under load ran past the default 90 s start limit (12-17 01:10Z).
+        unit = (REPO / ".config/systemd/user/corporatetraveldc-llama.service").read_text()
+        limits = [l.split("=", 1)[1].strip() for l in unit.splitlines() if l.startswith("TimeoutStartSec=")]
+        self.assertEqual(len(limits), 1)
+        self.assertGreaterEqual(int(limits[0]), 300)
 
     def test_llama_artifacts_are_checked_before_start(self):
         unit = (REPO / ".config/systemd/user/corporatetraveldc-llama.service").read_text()

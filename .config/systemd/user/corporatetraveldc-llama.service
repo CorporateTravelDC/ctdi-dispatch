@@ -79,6 +79,11 @@ ExecStart=/usr/local/lib/ollama/llama-server \
     --no-webui
 Restart=always
 RestartSec=5
+# 2026-12-18: the ExecStartPre digest check reads the whole model, llama-server and its libraries. On 12-17 the
+# 01:07Z preventive restart failed at 01:10Z: with the page cache cold and the box loaded, the check plus the
+# model load ran past the default 90 s start limit. On 12-18 the same restart took 6 s. 10 min covers a cold
+# read under load, and a real fault still fails the start.
+TimeoutStartSec=600
 Slice=production.slice
 
 # THE CAP. Kernel-enforced: this cgroup can never consume more than two

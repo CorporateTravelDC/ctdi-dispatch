@@ -70,6 +70,11 @@ INDEXES=(
     # nearest to the note's time). With (airline, flight_num) alone, each lookup read the flight number's whole
     # history; the phase reached 24-35 min of the compile's 60. This makes each lookup one short range read.
     "idx_flight_events_num_updated|flight_events|public.flight_events (airline, flight_num, updated_at)"
+    # 2026-12-18: common/flight_expiry.py sweep() reads only `status = 'active'` rows in updated_at order. On the
+    # full updated_at index a run most likely walks past every already-expired row (the relay's EXPLAIN records the
+    # plan before and after). The sweep hit the 60 s statement_timeout on every run in the 12-17/12-18 logs, so the
+    # backlog cursor never moved. This partial index holds only the active rows, so both passes read a short range.
+    "idx_flight_events_active_updated|flight_events|public.flight_events (updated_at) WHERE status = 'active'"
 )
 REINDEX_TARGET="idx_flight_events_updated_at"
 
