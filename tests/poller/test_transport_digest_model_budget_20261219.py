@@ -31,19 +31,19 @@ def test_model_input_is_short_and_cut_at_a_line():
 
 
 def test_the_model_limit_covers_the_measured_rates_with_headroom():
-    prompt_tokens = tpd.PERSONA_TOKENS + tpd.MODEL_INPUT_MAX_CHARS / 4
-    need = prompt_tokens / tpd.PROMPT_TOKENS_PER_S + tpd.MODEL_MAX_TOKENS / tpd.GEN_TOKENS_PER_S
+    assert tpd.PROMPT_TOKENS >= 1627                               # the measured 12-19 call
+    need = tpd.PROMPT_TOKENS / tpd.PROMPT_TOKENS_PER_S + tpd.MODEL_MAX_TOKENS / tpd.GEN_TOKENS_PER_S
     assert tpd.MODEL_TIMEOUT_S >= need * 1.25
     src = (ROOT / "src/poller/skills/transport_pattern_digest.py").read_text()
     assert "timeout=MODEL_TIMEOUT_S" in src and "timeout=600" not in src
     assert "max_tokens=MODEL_MAX_TOKENS" in src and "prompt=prompt" in src
 
 
-def test_the_unit_limit_covers_lock_wait_mining_gates_and_the_model_call():
+def test_the_unit_limit_covers_mining_and_the_model_call():
     limit = int(re.search(r"^TimeoutStartSec=(\d+)$", QUADLET, re.M).group(1))
-    wait = int(re.search(r"flock\b[^\n]*?-w\s+(\d+)", QUADLET).group(1))
-    assert limit >= wait + 1000 + 420 + tpd.MODEL_TIMEOUT_S
+    assert limit >= 1419 + tpd.MODEL_TIMEOUT_S + tpd.WRITE_MARGIN_S   # mining measured at 1,419 s on 12-19
     assert tpd.UNIT_TIMEOUT_S == limit                # the skill's view of the limit matches the quadlet
+    assert "flock" not in re.search(r"^Exec=(.*)$", QUADLET, re.M).group(1)   # no lock for the whole run
 
 
 def _run_main(monkeypatch, elapsed):
@@ -52,6 +52,9 @@ def _run_main(monkeypatch, elapsed):
     monkeypatch.setattr(tpd, "gate", lambda text, source=None: text)
     monkeypatch.setattr(tpd, "unit_elapsed_s", lambda: elapsed)
     monkeypatch.setattr(tpd, "llm_generate", lambda **kw: calls.append(kw) or "fixture narrative")
+    lane = {"held": 0, "released": 0}
+    monkeypatch.setattr(tpd, "wait_for_long_lane", lambda budget: (lane.__setitem__("held", lane["held"] + 1) or 99, 0.0))
+    monkeypatch.setattr(tpd, "release_long_lane", lambda fd: lane.__setitem__("released", lane["released"] + 1))
     monkeypatch.setattr(tpd, "_all_angles_appendix", lambda: "")
     monkeypatch.setattr(tpd.webdav_client, "put", lambda path, note: None)
     monkeypatch.setattr(tpd, "index_note", lambda *a, **k: None)
@@ -86,3 +89,30 @@ def test_the_model_is_skipped_when_the_unit_is_nearly_out_of_time(monkeypatch):
 def test_unknown_elapsed_time_does_not_block_the_model(monkeypatch):
     calls, statuses = _run_main(monkeypatch, elapsed=None)
     assert len(calls) == 1 and statuses == ["ok"]
+
+
+def test_the_lane_is_waited_for_and_released_only_around_the_model_call(monkeypatch, tmp_path):
+    lock = tmp_path / "long-runner-unit.lock"
+    fd, waited = tpd.wait_for_long_lane(5, path=str(lock))
+    assert fd is not None and waited < 1
+    other, waited2 = tpd.wait_for_long_lane(0.2, path=str(lock), poll_s=0.05)   # a second holder must wait, then give up
+    assert other is None
+    tpd.release_long_lane(fd)
+    again, _ = tpd.wait_for_long_lane(1, path=str(lock))                       # released: free again
+    assert again is not None
+    tpd.release_long_lane(again)
+
+
+def test_a_busy_lane_skips_the_model_and_still_writes_the_note(monkeypatch):
+    calls, statuses = _run_main(monkeypatch, elapsed=600.0)
+    monkeypatch.setattr(tpd, "wait_for_long_lane", lambda budget: (None, budget))
+    calls2, statuses2 = _run_main_again(monkeypatch)
+    assert calls2 == [] and statuses2 == ["fallback"]
+
+
+def _run_main_again(monkeypatch):
+    calls, statuses = [], []
+    monkeypatch.setattr(tpd, "llm_generate", lambda **kw: calls.append(kw) or "fixture narrative")
+    monkeypatch.setattr(tpd, "send_run_status", lambda name, status, detail=None: statuses.append(status))
+    tpd.main()
+    return calls, statuses

@@ -58,7 +58,12 @@ EnvironmentFile=/etc/corporatetraveldc/svc/poller.env
 # failure, so those were hidden as skips. Now the 97b9075 form every other
 # lock-taking unit uses: flock's give-up exits 75 (EX_TEMPFAIL), mapped to a
 # clean skip by SuccessExitStatus=75 below; exit 1 is a unit failure again.
-Exec=/usr/bin/flock --verbose -w 1200 -E 75 /var/lib/corporatetraveldc/llama-pool/long-runner-unit.lock scripts/verified-exec.sh python3 src/poller/skills/transport_pattern_digest.py
+# 2026-12-19: the long-runner lock (/var/lib/corporatetraveldc/llama-pool/long-runner-unit.lock) is taken in-skill,
+# around the model call only (transport_pattern_digest.py wait_for_long_lane, at most LANE_WAIT_S = 1200 s, and never
+# past the point where the call could still finish). The flock wrapper held the lane for the whole run, including about
+# 24 minutes of database mining, which pushed the operational briefs into the hot lane beside this digest's own call.
+# The maintenance dispatcher still runs one enrolled job at a time (it checks active units, not this lock).
+Exec=scripts/verified-exec.sh python3 src/poller/skills/transport_pattern_digest.py
 
 [Service]
 # 2026-09-21 maintenance window (operator directive): long report-tier
@@ -107,6 +112,8 @@ Type=oneshot
 # + ~80 cushion = 3300s. 2026-12-19: the digest call is now 900 s (measured 12-18/12-19 rates, see
 # transport_pattern_digest.py MODEL_TIMEOUT_S): 1200 + 1000 + 420 + 900 + 80 = 3600s. The skill reads this limit
 # as TPD_UNIT_TIMEOUT_S (default 3600) and skips the model call when too little of it is left.
+# 2026-12-19: mining measured at 1,419 s, the model call up to 1,200 s, a 180 s write margin; the lane wait takes
+# what is left, so the unit never times out inside the call.
 TimeoutStartSec=3600
 # (parity audit 2026-10-15) Exit 75 (EX_TEMPFAIL) = flock gave up waiting for
 # the long-runner lock (see Exec=). A clean, logged skip -- not a failure.

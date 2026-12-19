@@ -32,6 +32,9 @@ LOCK = "/var/lib/corporatetraveldc/llama-pool/long-runner-unit.lock"
 # 2026-10-20 (operator): the briefs that may be promoted to the hot lane on contention.
 # Reports, daily watches and digests stay long-lane only.
 OPERATIONAL_BRIEFS = {"corporatetraveldc-ops-brief", "corporatetraveldc-ep-advance"}
+# 2026-12-19: units that take the lock inside the skill, around the model call only (not for the whole run), with the
+# skill file that does it. The same bounded wait applies, checked in the skill.
+IN_SKILL_LOCK = {"corporatetraveldc-transport-pattern-digest": "src/poller/skills/transport_pattern_digest.py"}
 
 
 def _lock_taking_quadlets() -> list[Path]:
@@ -66,6 +69,17 @@ class LongRunnerLockContract(unittest.TestCase):
                     budget = int(float(re.search(r"--budget\s+(\d+(?:\.\d+)?)", exec_line).group(1)))
                     self.assertGreater(int(_field(text, "TimeoutStartSec")), budget)
                     self.assertIn("75", (_field(text, "SuccessExitStatus") or "").split())
+                    continue
+                if p.stem in IN_SKILL_LOCK:
+                    # 2026-12-19: the lock is taken in-skill around the model call. The integrity check runs first,
+                    # the wait is bounded in the skill, and the unit limit exceeds that wait.
+                    self.assertTrue(exec_line.startswith("scripts/verified-exec.sh python3 "))
+                    self.assertNotIn("flock", exec_line)
+                    src = (REPO / IN_SKILL_LOCK[p.stem]).read_text()
+                    self.assertIn(LOCK, src)
+                    self.assertIn("fcntl.LOCK_EX | fcntl.LOCK_NB", src)
+                    wait = int(re.search(r"^LANE_WAIT_S = (\d+)", src, re.M).group(1))
+                    self.assertGreater(int(_field(text, "TimeoutStartSec")), wait)
                     continue
                 m = re.search(r"flock\b[^;']*?-w\s+(\d+)", exec_line)
                 self.assertIsNotNone(m, f"bare flock (no -w) in Exec=: {exec_line[:120]}")
@@ -106,6 +120,10 @@ class TransportPatternDigestBudget(unittest.TestCase):
     ~1000s + 420s gates + 600s digest call) could not fit."""
 
     def test_timeout_covers_wait_plus_measured_run(self):
+        # 2026-12-19: the lane wait is now in-skill and takes only what is left after mining (measured 1,419 s), so the
+        # unit limit must cover mining, the model call and the write margin; the wait shrinks to fit.
         text = (QUADLET_DIR / "corporatetraveldc-transport-pattern-digest.container").read_text()
-        wait = int(re.search(r"flock\b[^;']*?-w\s+(\d+)", _field(text, "Exec")).group(1))
-        self.assertGreaterEqual(int(_field(text, "TimeoutStartSec")), wait + 1000 + 420 + 600)
+        src = (REPO / "src/poller/skills/transport_pattern_digest.py").read_text()
+        model = int(re.search(r"^MODEL_TIMEOUT_S = (\d+)", src, re.M).group(1))
+        margin = int(re.search(r"^WRITE_MARGIN_S = (\d+)", src, re.M).group(1))
+        self.assertGreaterEqual(int(_field(text, "TimeoutStartSec")), 1419 + model + margin)

@@ -37,6 +37,7 @@ Schedule: every 12h (corporatetraveldc-transport-pattern-digest.timer).
 Model: same tiered pattern as second_brain_daily.py -- Ollama first (cheap,
 local), deterministic fallback if unavailable. SR-1 compliant (log_usage).
 """
+import fcntl
 import logging
 import os
 import time
@@ -76,10 +77,19 @@ results as findings. Be factual, not promotional."""
 # the measured rates. The note still carries the full mining output, as before.
 MODEL_INPUT_MAX_CHARS = 1600          # about 400 tokens
 MODEL_MAX_TOKENS = 200
-PERSONA_TOKENS = 680                  # the transport-digest persona (2,713 characters)
+PROMPT_TOKENS = 1650                  # measured: the 12-19 18:47Z call held 1,627 tokens (persona plus input)
 PROMPT_TOKENS_PER_S = 2.4             # measured medians, 12-18/12-19
 GEN_TOKENS_PER_S = 0.87
-MODEL_TIMEOUT_S = 900                 # (680 + 400) / 2.4 + 200 / 0.87 = 680 s, x 1.3 -> 900 s
+MODEL_TIMEOUT_S = 1200                # 1650 / 2.4 + 200 / 0.87 = 918 s, x 1.3 -> 1200 s
+# 2026-12-19: the long lane is held around the model call only. Until now the quadlet's flock held it for the whole run,
+# including about 24 minutes of database mining with no model use, so the operational briefs could not get the lane,
+# were promoted to the hot lane, and then shared the model's two threads with this digest's own call (measured on the
+# 12-19 18:47Z run: the ops brief promoted at 19:06Z, the digest's call started at 19:15Z and was cancelled at its limit).
+# The digest now mines without the lock, then waits for the lane (at most LANE_WAIT_S, and never past the point where
+# the call could no longer finish), generates, and lets the lane go.
+LONG_LOCK_PATH = "/var/lib/corporatetraveldc/llama-pool/long-runner-unit.lock"
+LANE_WAIT_S = 1200
+LANE_POLL_S = 2.0
 # The unit's own limit (TimeoutStartSec in the quadlet). When the run has used so much of it that the model call could
 # not finish before systemd kills the container, the digest skips the model and writes its deterministic note.
 UNIT_TIMEOUT_S = int(os.getenv("TPD_UNIT_TIMEOUT_S", "3600"))
@@ -108,6 +118,28 @@ def unit_elapsed_s() -> float | None:
         return max(0.0, uptime - start_ticks / os.sysconf("SC_CLK_TCK"))
     except (OSError, ValueError, IndexError):
         return None
+
+
+def wait_for_long_lane(budget_s: float, path: str = LONG_LOCK_PATH, poll_s: float = LANE_POLL_S,
+                       now=time.monotonic, sleep=time.sleep) -> tuple[int | None, float]:
+    """Take the box-wide long-runner lock within budget_s. Returns (held fd or None, seconds waited)."""
+    fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o644)
+    t0 = now()
+    while True:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return fd, now() - t0
+        except BlockingIOError:
+            if now() - t0 >= budget_s:
+                os.close(fd)
+                return None, now() - t0
+            sleep(poll_s)
+
+
+def release_long_lane(fd: int | None) -> None:
+    if fd is not None:
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        os.close(fd)
 
 
 def build_digest_content() -> tuple[str, dict]:
@@ -297,35 +329,44 @@ def main() -> None:
         elapsed = unit_elapsed_s()
         left = None if elapsed is None else UNIT_TIMEOUT_S - elapsed
         t_model = time.monotonic()
-        if left is not None and left < MODEL_TIMEOUT_S + WRITE_MARGIN_S:
+        need = MODEL_TIMEOUT_S + WRITE_MARGIN_S
+        lane_budget = LANE_WAIT_S if left is None else min(LANE_WAIT_S, left - need)
+        ollama_result = None
+        if lane_budget <= 0:
             log.warning("%s: model skipped: %.0f s of the unit's %d s left, the call needs up to %d s",
-                        SKILL_NAME, left, UNIT_TIMEOUT_S, MODEL_TIMEOUT_S + WRITE_MARGIN_S)
-            ollama_result = None
+                        SKILL_NAME, left, UNIT_TIMEOUT_S, need)
         else:
-            ollama_result = llm_generate(
-                system=None, prompt=prompt,  # dedicated Modelfile carries this now
-                ollama_model=OLLAMA_MODEL, max_tokens=MODEL_MAX_TOKENS, temperature=0.3,
-                # Measured 2026-08-15 under forced TIER2+ contention (Phase-3
-                # methodology: guard timer paused, synthetic burn, la 49 at
-                # sample): 888-tok prompt / 90.7s eval + gen at 0.94 tok/s
-                # -> 370.7s at the 350-tok cap; delta over the 53.0s
-                # spiked persona-only ref = 408.4s; spike met/exceeded the locked 53s bound, no scaling;
-                # (53 + 408.4) x 1.25 = 577s -> 600. 2026-12-19: superseded by the
-                # measured 12-18/12-19 rates, see MODEL_TIMEOUT_S above.
-                timeout=MODEL_TIMEOUT_S,
-                # 2026-08-06: found live during a full-container-sweep -- this
-                # skill crashed at 12:31-12:36 ET today from the exact same bug
-                # already fixed elsewhere (aam_weekly_watch.py etc): a mid-flight
-                # Ollama pause triggered a retry with a fresh 300s timeout, and
-                # 300+300=600s hits this container's own TimeoutStartSec=600
-                # with zero headroom. allow_anthropic=False keeps this Ollama-
-                # only, sending one failed attempt straight to the deterministic
-                # fallback below instead of risking the kill. (max_retries=0 was
-                # part of this same fix; removed from generate() 2026-08-30 --
-                # silently unused by the current llama-server-routing
-                # implementation.)
-                allow_anthropic=False,
-            )
+            lane_fd, waited = wait_for_long_lane(lane_budget)
+            log.info("%s: phase lane wait took %.0f s (%s)", SKILL_NAME, waited,
+                     "lane held" if lane_fd is not None else "lane busy, model skipped")
+            if lane_fd is not None:
+                try:
+                    ollama_result = llm_generate(
+                        system=None, prompt=prompt,  # dedicated Modelfile carries this now
+                        ollama_model=OLLAMA_MODEL, max_tokens=MODEL_MAX_TOKENS, temperature=0.3,
+                        # Measured 2026-08-15 under forced TIER2+ contention (Phase-3
+                        # methodology: guard timer paused, synthetic burn, la 49 at
+                        # sample): 888-tok prompt / 90.7s eval + gen at 0.94 tok/s
+                        # -> 370.7s at the 350-tok cap; delta over the 53.0s
+                        # spiked persona-only ref = 408.4s; spike met/exceeded the locked 53s bound, no scaling;
+                        # (53 + 408.4) x 1.25 = 577s -> 600. 2026-12-19: superseded by the
+                        # measured 12-18/12-19 rates, see MODEL_TIMEOUT_S above.
+                        timeout=MODEL_TIMEOUT_S,
+                        # 2026-08-06: found live during a full-container-sweep -- this
+                        # skill crashed at 12:31-12:36 ET today from the exact same bug
+                        # already fixed elsewhere (aam_weekly_watch.py etc): a mid-flight
+                        # Ollama pause triggered a retry with a fresh 300s timeout, and
+                        # 300+300=600s hits this container's own TimeoutStartSec=600
+                        # with zero headroom. allow_anthropic=False keeps this Ollama-
+                        # only, sending one failed attempt straight to the deterministic
+                        # fallback below instead of risking the kill. (max_retries=0 was
+                        # part of this same fix; removed from generate() 2026-08-30 --
+                        # silently unused by the current llama-server-routing
+                        # implementation.)
+                        allow_anthropic=False,
+                    )
+                finally:
+                    release_long_lane(lane_fd)
         log.info("%s: phase model took %.0f s (%s; prompt %d characters)", SKILL_NAME, time.monotonic() - t_model,
                  "an answer" if ollama_result else "no answer", len(prompt))
         if ollama_result:
