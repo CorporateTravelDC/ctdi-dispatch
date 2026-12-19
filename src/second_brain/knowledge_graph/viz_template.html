@@ -323,6 +323,8 @@ function neighborSet(id) {
 // stroke each, plus 6,800 circles), even when nothing moved. Now a frame is drawn only while the layout moves, or
 // after a pan, zoom, hover, click, search, resize or colour change.
 let rafId = 0;
+// 2026-12-19: level-of-detail settings (screen pixels and zoom), measured on a phone-sized simulation of the live graph.
+const MIN_NODE_PX = 1.2, MIN_ANCHOR_PX = 2.2, RING_MIN_PX = 3, SEMANTIC_MIN_K = 0.45;
 function requestDraw() { if (!rafId) rafId = requestAnimationFrame(frame); }
 function frame() {
   rafId = 0;
@@ -355,6 +357,9 @@ function draw() {
     if (!s || !t || !shownEdge(e, s, t) || offSameSide(s, t)) continue;
     const organic = e.origin === "organic";
     const semantic = e.origin === "semantic";
+    // 2026-12-19 (level of detail): the 18,000 concept-tag links fill a zoomed-out overview with green. They are drawn
+    // once the view is zoomed in past SEMANTIC_MIN_K, and at any zoom for the selected node.
+    if (semantic && view.k < SEMANTIC_MIN_K && !(focus && (s.id === selected.id || t.id === selected.id))) continue;
     const a = focus
       ? ((s.id === selected.id || t.id === selected.id) ? 0.85 : 0.05)
       : (organic ? 0.85 : semantic ? 0.55 : 0.3);
@@ -377,14 +382,17 @@ function draw() {
   // nodes
   for (const n of nodes) {
     if (!shown(n) || !inView(n)) continue;
-    const r = radius(n);
+    // 2026-12-19 (level of detail): a node never draws smaller than MIN_NODE_PX on screen (notes) or MIN_ANCHOR_PX
+    // (hubs and concepts). The 2 px surface ring is drawn only when the node is at least RING_MIN_PX on screen: on a
+    // fitted phone view (zoom about 0.07) a node is a quarter of a pixel, so the ring covered it and painted the
+    // groups white.
+    const r = Math.max(radius(n), (n.type === "note" ? MIN_NODE_PX : MIN_ANCHOR_PX) / view.k);
     const dim = (focus && !focus.has(n.id)) ||
                 (searchHits && !searchHits.has(n.id));
     ctx.globalAlpha = dim ? 0.12 : 1;
     ctx.fillStyle = C[n.type] || C.muted;
     ctx.beginPath(); ctx.arc(n.x, n.y, r, 0, 7); ctx.fill();
-    // 2px surface ring separates overlapping marks
-    ctx.lineWidth = 2 / view.k; ctx.strokeStyle = C.surface; ctx.stroke();
+    if (r * view.k >= RING_MIN_PX) { ctx.lineWidth = 2 / view.k; ctx.strokeStyle = C.surface; ctx.stroke(); }
     if (n === selected || n === hovered) {
       ctx.lineWidth = 2.5 / view.k; ctx.strokeStyle = C.ring; ctx.stroke();
     }
@@ -568,7 +576,7 @@ function buildLegend() {
   const ecount = new Map();
   for (const e of edges) ecount.set(e.origin || "other", (ecount.get(e.origin || "other") || 0) + 1);
   const nodeName = { note: "notes", hub: "entity hubs", concept: "concepts" };
-  const edgeName = { organic: "solid: organic", retrofit: "dashed: retrofit", semantic: "dotted: semantic" };
+  const edgeName = { organic: "solid: organic", retrofit: "dashed: retrofit", semantic: "dotted: semantic (shown when zoomed in)" };
   const legend = document.getElementById("legend");
   legend.textContent = "";
   const add = (key, label, colour) => {
