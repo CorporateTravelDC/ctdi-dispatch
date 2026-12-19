@@ -38,6 +38,8 @@ Model: same tiered pattern as second_brain_daily.py -- Ollama first (cheap,
 local), deterministic fallback if unavailable. SR-1 compliant (log_usage).
 """
 import logging
+import os
+import time
 from datetime import datetime, timezone
 
 from common import db
@@ -64,6 +66,48 @@ flight/train number, a real schedule-time drift, a vessel cluster
 suggesting a regular water-taxi/cruise run) versus data that's simply too
 thin yet to conclude anything from -- do not oversell empty or sparse
 results as findings. Be factual, not promotional."""
+
+
+# 2026-12-19: the model never finished in 31 runs from 11-26. The 600 s limit was set on 08-15 from a prompt read at
+# about 10 tokens/s. Measured on the box from 12-18 18:27Z to 12-19 11:31Z (32 requests of 200+ tokens): the prompt
+# reads at a median of 2.4 tokens/s and generation runs at a median of 0.87 tokens/s. The whole mining output went to
+# the model, so the prompt read alone ran past 600 s. Now the model gets a short input (the counts and the first lines
+# of each section, at most MODEL_INPUT_MAX_CHARS), the answer is capped at MODEL_MAX_TOKENS, and the limit comes from
+# the measured rates. The note still carries the full mining output, as before.
+MODEL_INPUT_MAX_CHARS = 1600          # about 400 tokens
+MODEL_MAX_TOKENS = 200
+PERSONA_TOKENS = 680                  # the transport-digest persona (2,713 characters)
+PROMPT_TOKENS_PER_S = 2.4             # measured medians, 12-18/12-19
+GEN_TOKENS_PER_S = 0.87
+MODEL_TIMEOUT_S = 900                 # (680 + 400) / 2.4 + 200 / 0.87 = 680 s, x 1.3 -> 900 s
+# The unit's own limit (TimeoutStartSec in the quadlet). When the run has used so much of it that the model call could
+# not finish before systemd kills the container, the digest skips the model and writes its deterministic note.
+UNIT_TIMEOUT_S = int(os.getenv("TPD_UNIT_TIMEOUT_S", "3600"))
+WRITE_MARGIN_S = 180
+
+
+def model_input(raw_content: str, stats: dict) -> str:
+    """A short input for the model: the counts, then the first lines of each section, cut at a line boundary."""
+    head = "Counts: " + ", ".join(f"{k}={v}" for k, v in stats.items())
+    out, size = [head, ""], len(head) + 1
+    for line in raw_content.splitlines():
+        if size + len(line) + 1 > MODEL_INPUT_MAX_CHARS:
+            break
+        out.append(line)
+        size += len(line) + 1
+    return "\n".join(out)
+
+
+def unit_elapsed_s() -> float | None:
+    """Seconds since this container's first process started (about when systemd started the unit), or None."""
+    try:
+        with open("/proc/1/stat") as f:
+            start_ticks = int(f.read().rsplit(")", 1)[1].split()[19])
+        with open("/proc/uptime") as f:
+            uptime = float(f.read().split()[0])
+        return max(0.0, uptime - start_ticks / os.sysconf("SC_CLK_TCK"))
+    except (OSError, ValueError, IndexError):
+        return None
 
 
 def build_digest_content() -> tuple[str, dict]:
@@ -241,34 +285,49 @@ def main() -> None:
     rel_path = None
 
     try:
+        t_mine = time.monotonic()
         raw_content, stats = build_digest_content()
+        log.info("%s: phase mining took %.0f s (%d characters)", SKILL_NAME, time.monotonic() - t_mine,
+                 len(raw_content))
 
         # CUI/PII scrub gate -- non-negotiable, see second_brain.scrub_gate
         raw_content = gate(raw_content, source=SKILL_NAME)
+        prompt = gate(model_input(raw_content, stats), source=SKILL_NAME)
 
-        ollama_result = llm_generate(
-            system=None, prompt=raw_content,  # dedicated Modelfile carries this now
-            ollama_model=OLLAMA_MODEL, max_tokens=350, temperature=0.3,
-            # Measured 2026-08-15 under forced TIER2+ contention (Phase-3
-            # methodology: guard timer paused, synthetic burn, la 49 at
-            # sample): 888-tok prompt / 90.7s eval + gen at 0.94 tok/s
-            # -> 370.7s at the 350-tok cap; delta over the 53.0s
-            # spiked persona-only ref = 408.4s; spike met/exceeded the locked 53s bound, no scaling;
-            # (53 + 408.4) x 1.25 = 577s -> 600.
-            timeout=600,
-            # 2026-08-06: found live during a full-container-sweep -- this
-            # skill crashed at 12:31-12:36 ET today from the exact same bug
-            # already fixed elsewhere (aam_weekly_watch.py etc): a mid-flight
-            # Ollama pause triggered a retry with a fresh 300s timeout, and
-            # 300+300=600s hits this container's own TimeoutStartSec=600
-            # with zero headroom. allow_anthropic=False keeps this Ollama-
-            # only, sending one failed attempt straight to the deterministic
-            # fallback below instead of risking the kill. (max_retries=0 was
-            # part of this same fix; removed from generate() 2026-08-30 --
-            # silently unused by the current llama-server-routing
-            # implementation.)
-            allow_anthropic=False,
-        )
+        elapsed = unit_elapsed_s()
+        left = None if elapsed is None else UNIT_TIMEOUT_S - elapsed
+        t_model = time.monotonic()
+        if left is not None and left < MODEL_TIMEOUT_S + WRITE_MARGIN_S:
+            log.warning("%s: model skipped: %.0f s of the unit's %d s left, the call needs up to %d s",
+                        SKILL_NAME, left, UNIT_TIMEOUT_S, MODEL_TIMEOUT_S + WRITE_MARGIN_S)
+            ollama_result = None
+        else:
+            ollama_result = llm_generate(
+                system=None, prompt=prompt,  # dedicated Modelfile carries this now
+                ollama_model=OLLAMA_MODEL, max_tokens=MODEL_MAX_TOKENS, temperature=0.3,
+                # Measured 2026-08-15 under forced TIER2+ contention (Phase-3
+                # methodology: guard timer paused, synthetic burn, la 49 at
+                # sample): 888-tok prompt / 90.7s eval + gen at 0.94 tok/s
+                # -> 370.7s at the 350-tok cap; delta over the 53.0s
+                # spiked persona-only ref = 408.4s; spike met/exceeded the locked 53s bound, no scaling;
+                # (53 + 408.4) x 1.25 = 577s -> 600. 2026-12-19: superseded by the
+                # measured 12-18/12-19 rates, see MODEL_TIMEOUT_S above.
+                timeout=MODEL_TIMEOUT_S,
+                # 2026-08-06: found live during a full-container-sweep -- this
+                # skill crashed at 12:31-12:36 ET today from the exact same bug
+                # already fixed elsewhere (aam_weekly_watch.py etc): a mid-flight
+                # Ollama pause triggered a retry with a fresh 300s timeout, and
+                # 300+300=600s hits this container's own TimeoutStartSec=600
+                # with zero headroom. allow_anthropic=False keeps this Ollama-
+                # only, sending one failed attempt straight to the deterministic
+                # fallback below instead of risking the kill. (max_retries=0 was
+                # part of this same fix; removed from generate() 2026-08-30 --
+                # silently unused by the current llama-server-routing
+                # implementation.)
+                allow_anthropic=False,
+            )
+        log.info("%s: phase model took %.0f s (%s; prompt %d characters)", SKILL_NAME, time.monotonic() - t_model,
+                 "an answer" if ollama_result else "no answer", len(prompt))
         if ollama_result:
             ollama_result = gate(ollama_result, source=f"{SKILL_NAME}-llm")
             narrative = ollama_result + "\n\n---\n\n**Raw mining output:**\n\n" + raw_content

@@ -104,8 +104,10 @@ Type=oneshot
 # fixed figure (8 min on 10-06 01:28Z, 15 min on 10-06 15:42Z under load
 # ~11). The 15:42Z run was killed at 28m14s mid-LLM-call. Budget now:
 # 1200 lock wait + 1000 mining + 420 preflight gates + 600 digest call
-# + ~80 cushion = 3300s.
-TimeoutStartSec=3300
+# + ~80 cushion = 3300s. 2026-12-19: the digest call is now 900 s (measured 12-18/12-19 rates, see
+# transport_pattern_digest.py MODEL_TIMEOUT_S): 1200 + 1000 + 420 + 900 + 80 = 3600s. The skill reads this limit
+# as TPD_UNIT_TIMEOUT_S (default 3600) and skips the model call when too little of it is left.
+TimeoutStartSec=3600
 # (parity audit 2026-10-15) Exit 75 (EX_TEMPFAIL) = flock gave up waiting for
 # the long-runner lock (see Exec=). A clean, logged skip -- not a failure.
 SuccessExitStatus=75
