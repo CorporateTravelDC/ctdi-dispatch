@@ -158,24 +158,37 @@ for (const e of edges) {
 }
 for (const n of nodes) n.degree = adj.get(n.id).length;
 
-// layout state -- seed deterministically on a circle by type band
+// layout state -- seed deterministically, hubs at the centre, then concepts, then notes
+// 2026-12-19: the old seed packed every node into a ring under 800 px across. At 6,778 nodes that put all of them in
+// the same four 500 px grid cells, so each tick still checked all 22.97 million pairs (the 12-16 grid did not help
+// until the layout spread), for about 966 ticks, on the main thread. Browsers on phones and laptops locked up.
+// The seed now covers about the area the layout settles to (one spring length squared per node), on a sunflower
+// spiral, so each node starts with tens of neighbours inside 500 px, not thousands.
 const N = nodes.length;
-nodes.forEach((n, i) => {
-  const ring = n.type === "hub" ? 160 : n.type === "concept" ? 250 : 340;
-  const a = (i / N) * Math.PI * 2 * 7.13;
-  n.x = Math.cos(a) * (ring + (i % 60));
-  n.y = Math.sin(a) * (ring + (i % 47));
+const springK = 0.02, springLen = 70;
+const SEED_R = Math.max(400, Math.sqrt(N / Math.PI) * springLen);
+const rank = { hub: 0, concept: 1 };
+const order = nodes.map((n, i) => i).sort((a, b) =>
+  ((rank[nodes[a].type] ?? 2) - (rank[nodes[b].type] ?? 2)) || (a - b));
+order.forEach((idx, k) => {
+  const n = nodes[idx];
+  const r = SEED_R * Math.sqrt((k + 0.5) / N), a = k * 2.399963;   // golden angle
+  n.x = Math.cos(a) * r; n.y = Math.sin(a) * r;
   n.vx = 0; n.vy = 0; n.fixed = false;
 });
 function radius(n) {
   return Math.max(3.5, Math.min(19, 3 + Math.sqrt(n.degree) * 1.35));
 }
 
-// ── force simulation (plain O(n^2); ~300 nodes) ─────────────────────────────
+// ── force simulation (grid repulsion, time-budgeted) ────────────────────────
+// 2026-12-19: the layout gets a total time budget (SIM_BUDGET_MS of main-thread time; a drag adds a little more).
+// When it is spent, the layout stops where it is. A slow device ends with a looser layout, never a frozen browser.
 let alpha = 1;
-const springK = 0.02, springLen = 70;
+const SIM_BUDGET_MS = 4000, DRAG_BUDGET_MS = 1500;
+let simSpent = 0, simBudget = SIM_BUDGET_MS;
 function tick() {
-  if (alpha < 0.003 || document.hidden) return;   // 2026-12-16: no layout work in a hidden tab
+  if (alpha < 0.003 || document.hidden || simSpent >= simBudget) return false;  // 12-16: no work in a hidden tab
+  const t0 = performance.now();
   // 2026-12-16: repulsion only reaches 500 px (d2 > 250000 is skipped), so each node is checked only against nodes in
   // its own 500 px grid cell and the 8 around it -- the same pairs and the same forces as the old all-pairs loop,
   // which did about 22 million checks per frame at 6,700 nodes and locked up phones and tablets.
@@ -221,6 +234,8 @@ function tick() {
     n.vx *= 0.6; n.vy *= 0.6;
   }
   alpha *= 0.994;
+  simSpent += performance.now() - t0;
+  return true;
 }
 
 // ── rendering ───────────────────────────────────────────────────────────────
@@ -242,17 +257,19 @@ function refreshColors() {
 }
 refreshColors();
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
-  refreshColors(); buildLegend();
+  refreshColors(); buildLegend(); requestDraw();
 });
 
+// 2026-12-19: at most 2 device pixels per CSS pixel. A 3x phone screen paints 2.25 times the pixels for no visible gain.
+const DPR = Math.min(window.devicePixelRatio || 1, 2);
 function resize() {
   const r = cv.parentElement.getBoundingClientRect();
-  cv.width = r.width * devicePixelRatio;
-  cv.height = r.height * devicePixelRatio;
+  cv.width = r.width * DPR;
+  cv.height = r.height * DPR;
   cv.style.width = r.width + "px"; cv.style.height = r.height + "px";
   if (view.x === 0 && view.y === 0) { view.x = r.width / 2; view.y = r.height / 2; }
 }
-addEventListener("resize", resize); resize();
+addEventListener("resize", () => { resize(); requestDraw(); }); resize();
 
 function neighborSet(id) {
   const s = new Set([id]);
@@ -260,33 +277,51 @@ function neighborSet(id) {
   return s;
 }
 
+// 2026-12-19: draw on demand. The old loop redrew every frame for ever (about 19,000 edges with a dash change and a
+// stroke each, plus 6,800 circles), even when nothing moved. Now a frame is drawn only while the layout moves, or
+// after a pan, zoom, hover, click, search, resize or colour change.
+let rafId = 0;
+function requestDraw() { if (!rafId) rafId = requestAnimationFrame(frame); }
+function frame() {
+  rafId = 0;
+  const moving = tick();
+  draw();
+  if (moving) requestDraw();
+}
+document.addEventListener("visibilitychange", () => { if (!document.hidden) requestDraw(); });
+
 function draw() {
-  tick();
-  ctx.setTransform(devicePixelRatio, 0, 0, devicePixelRatio, 0, 0);
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
   ctx.clearRect(0, 0, cv.width, cv.height);
   ctx.translate(view.x, view.y);
   ctx.scale(view.k, view.k);
 
   const focus = selected ? neighborSet(selected.id) : null;
 
-  // edges
+  // edges, batched: one path and one stroke for each style group (origin, alpha and a width step), not one per edge.
+  const groups = new Map();
   for (const e of edges) {
     const s = byId.get(e.source), t = byId.get(e.target);
     if (!s || !t) continue;
-    const inFocus = !focus || (focus.has(s.id) && focus.has(t.id) &&
-                    (s.id === selected.id || t.id === selected.id ||
-                     (focus.has(s.id) && focus.has(t.id))));
     const organic = e.origin === "organic";
     const semantic = e.origin === "semantic";
-    ctx.globalAlpha = focus
+    const a = focus
       ? ((s.id === selected.id || t.id === selected.id) ? 0.85 : 0.05)
       : (organic ? 0.85 : semantic ? 0.55 : 0.3);
-    ctx.strokeStyle = organic ? C.hub : semantic ? C.semanticEdge : C.edge;
-    ctx.setLineDash(organic ? [] : semantic ? [1.5 / view.k, 2.5 / view.k] : [4 / view.k, 3 / view.k]);
-    ctx.lineWidth = Math.min(3.2, (organic ? 1.0 : 0.5) + e.weight * 0.28) / view.k;
-    ctx.beginPath(); ctx.moveTo(s.x, s.y); ctx.lineTo(t.x, t.y); ctx.stroke();
-    ctx.setLineDash([]);
+    const w = Math.round(Math.min(3.2, (organic ? 1.0 : 0.5) + e.weight * 0.28) * 4) / 4;
+    const key = (organic ? "o" : semantic ? "s" : "r") + "|" + a + "|" + w;
+    let g = groups.get(key);
+    if (!g) groups.set(key, g = { organic, semantic, a, w, path: new Path2D() });
+    g.path.moveTo(s.x, s.y); g.path.lineTo(t.x, t.y);
   }
+  for (const g of groups.values()) {
+    ctx.globalAlpha = g.a;
+    ctx.strokeStyle = g.organic ? C.hub : g.semantic ? C.semanticEdge : C.edge;
+    ctx.setLineDash(g.organic ? [] : g.semantic ? [1.5 / view.k, 2.5 / view.k] : [4 / view.k, 3 / view.k]);
+    ctx.lineWidth = g.w / view.k;
+    ctx.stroke(g.path);
+  }
+  ctx.setLineDash([]);
   ctx.globalAlpha = 1;
 
   // nodes
@@ -319,7 +354,6 @@ function draw() {
       ctx.fillText(trunc(n.label, 34), n.x + radius(n) + 3 / view.k, n.y + 3 / view.k);
     }
   }
-  requestAnimationFrame(draw);
 }
 function trunc(s, n) { return s.length > n ? s.slice(0, n - 1) + "…" : s; }
 
@@ -341,7 +375,7 @@ let drag = null, panning = null;
 cv.addEventListener("pointerdown", ev => {
   cv.setPointerCapture(ev.pointerId);
   const n = pick(ev.offsetX, ev.offsetY);
-  if (n) { drag = n; n.fixed = true; alpha = Math.max(alpha, 0.25); }
+  if (n) { drag = n; n.fixed = true; alpha = Math.max(alpha, 0.25); simBudget = simSpent + DRAG_BUDGET_MS; }
   else panning = { x: ev.offsetX, y: ev.offsetY, vx: view.x, vy: view.y };
   cv.classList.add("dragging");
 });
@@ -349,14 +383,15 @@ cv.addEventListener("pointermove", ev => {
   if (drag) {
     const w = toWorld(ev.offsetX, ev.offsetY);
     drag.x = w.x; drag.y = w.y; alpha = Math.max(alpha, 0.12);
-    tip.style.display = "none"; return;
+    tip.style.display = "none"; requestDraw(); return;
   }
   if (panning) {
     view.x = panning.vx + (ev.offsetX - panning.x);
     view.y = panning.vy + (ev.offsetY - panning.y);
-    tip.style.display = "none"; return;
+    tip.style.display = "none"; requestDraw(); return;
   }
   const n = pick(ev.offsetX, ev.offsetY);
+  if (n !== hovered) requestDraw();
   hovered = n;
   if (n) {
     tip.style.display = "block";
@@ -386,6 +421,7 @@ cv.addEventListener("wheel", ev => {
   view.x = ev.offsetX - (ev.offsetX - view.x) * (k2 / view.k);
   view.y = ev.offsetY - (ev.offsetY - view.y) * (k2 / view.k);
   view.k = k2;
+  requestDraw();
 }, { passive: false });
 
 // ── sidebar ─────────────────────────────────────────────────────────────────
@@ -396,6 +432,7 @@ function esc(s) {
 }
 function select(n) {
   selected = n;
+  requestDraw();
   if (!n) {
     panel.innerHTML = `<h2>Nothing selected</h2>
       <p class="hint">Click a node to see its type, source file, and every
@@ -461,6 +498,7 @@ function select(n) {
 // ── search ──────────────────────────────────────────────────────────────────
 document.getElementById("search").addEventListener("input", ev => {
   const q = ev.target.value.trim().toLowerCase();
+  requestDraw();
   if (!q) { searchHits = null; return; }
   searchHits = new Set(nodes.filter(n =>
     n.label.toLowerCase().includes(q) ||
@@ -493,5 +531,5 @@ document.getElementById("metabar").textContent =
   `${meta.semantic_concept_edges || 0} concept edges (broader/related/` +
   `in-domain/tagged) overlaid from second_brain.semantic`;
 
-requestAnimationFrame(draw);
+requestDraw();
 </script>
