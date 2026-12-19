@@ -80,6 +80,7 @@ import requests
 
 from second_brain import webdav_client
 from second_brain.index_db import get_conn
+from second_brain.knowledge_graph import layout
 from second_brain.knowledge_graph.lexicon import SUBTYPE_OF
 
 log = logging.getLogger(__name__)
@@ -469,6 +470,12 @@ def build(paths: list[str], contents: dict[str, str], *,
         deg[e["target"]] += 1
     isolated = sum(1 for nid in nodes if deg[nid] == 0)
 
+    # 2026-12-19 (graph v3 stage 1): the layout is computed here, once, so the browser only draws
+    node_list = list(nodes.values())
+    t_layout = time.perf_counter()
+    layout_meta = layout.compute_layout(node_list, edges)
+    layout_meta["seconds"] = round(time.perf_counter() - t_layout, 3)
+
     return {
         "meta": {
             "generated_at": datetime.now(timezone.utc).isoformat(),
@@ -524,8 +531,9 @@ def build(paths: list[str], contents: dict[str, str], *,
             "notes_with_links": notes_with_links,
             "isolated_notes": isolated,
             "excluded": list(SKIP_PREFIXES),
+            "layout": layout_meta,
         },
-        "nodes": list(nodes.values()),
+        "nodes": node_list,
         "edges": edges,
     }
 
@@ -683,6 +691,10 @@ def main() -> int:
           f"(links: {m['organic_links']} organic, "
           f"{m['retrofit_links']} retrofit, {m['unresolved_links']} "
           f"unresolved; {m['isolated_notes']} isolated notes)")
+    lay = m.get("layout") or {}
+    print(f"graph layout: computed on the box in {lay.get('seconds')} s; {lay.get('groups')} groups around "
+          f"{lay.get('anchors')} anchors, {lay.get('unanchored')} unanchored nodes in {lay.get('layer_clusters')} "
+          f"layer clusters")
 
     if not args.json_only:
         html_path = os.path.join(args.out, "vault-graph.html")
