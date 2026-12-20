@@ -2874,6 +2874,11 @@ _TIER1_PATHS_TRUSTED_ORIGIN_ONLY: frozenset[str] = frozenset({
     # reachability. An admin token has to be supplied explicitly for
     # those, same as any other admin action.
     "api/v1/osint/scopes",
+    # 2026-12-20 (operator: "the Events tile has broken again"): the item feed itself. dispatch-web tier-gated
+    # GET /api/v1/osint/feed on 2026-08-24 (T1, the same level as osint/scopes), but it was never added here, so
+    # every Events tile call got 403 "requires tier tier1" (14 of 14 in the 12-17 to 12-20 runner log) and the tile
+    # showed an empty feed. Same trusted-origin-only rule as its sibling: the items are more sensitive, not less.
+    "api/v1/osint/feed",
 })
 
 # UPDATED 2026-07-21 per operator direction: dropped the paired-auth

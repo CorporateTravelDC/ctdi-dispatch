@@ -150,15 +150,20 @@ const MIN_SCORE = 4 // MEDIUM+ -- matches ep_advance_brief.py / second_brain_dai
 
 export default function EventIntelView() {
   const [items, setItems] = useState(null)
+  // 2026-12-20: a refused or failed call is shown, not hidden. From 2026-08-24 every call got 403 and the old catch
+  // turned it into an empty feed, so the tile looked "broken" with no reason given.
+  const [error, setError] = useState(null)
 
   const load = useCallback(async () => {
     try {
       const r = await fetch(`/api/dispatch/api/v1/osint/feed?min_score=${MIN_SCORE}&limit=150`)
-      if (!r.ok) throw new Error(r.status)
+      if (!r.ok) throw new Error(`HTTP ${r.status}`)
       const d = await r.json()
       setItems(Array.isArray(d.items) ? d.items : [])
-    } catch {
-      setItems([])
+      setError(null)
+    } catch (e) {
+      setItems(prev => prev ?? [])
+      setError(e && e.message ? e.message : 'unreachable')
     }
   }, [])
 
@@ -188,6 +193,11 @@ export default function EventIntelView() {
           Polls every {POLL_MS / 1000}s
         </span>
       </div>
+      {error && (
+        <p className="sig-subtitle" role="alert">
+          The event feed did not load ({error}). The last good items stay below; the next try is in {POLL_MS / 1000}s.
+        </p>
+      )}
       <p className="sig-subtitle">
         Scored RSS/keyword monitoring — EP/security, upcoming DC-area events
         (conferences, summits), market/brand intelligence, and general OSINT.
