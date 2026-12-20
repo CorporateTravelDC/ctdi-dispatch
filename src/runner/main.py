@@ -3487,6 +3487,7 @@ import json as _json
 import uuid as _uuid
 
 from shared.rss_catalog import USER_FEEDS_PATH as _USER_FEEDS_PATH
+from shared.rss_catalog import redact_feed_url
 from shared.rss_catalog import load_user_feeds as _load_user_feeds
 from shared.rss_catalog import save_user_feeds as _save_user_feeds
 from shared.rss_catalog import load_user_categories as _load_user_categories
@@ -3559,9 +3560,9 @@ async def _fetch_one_rss(client: "httpx.AsyncClient", feed: dict, cache_prefix: 
             _rss_cache[cache_key] = (now, parsed)
             return parsed
         else:
-            log.warning("rss: %s returned %d", feed["url"], r.status_code)
+            log.warning("rss: %s returned %d", redact_feed_url(feed["url"]), r.status_code)
     except Exception as e:
-        log.warning("rss: fetch %s failed: %s", feed["url"], e)
+        log.warning("rss: fetch %s failed: %s", redact_feed_url(feed["url"]), type(e).__name__)
     return []
 
 
@@ -3728,7 +3729,7 @@ async def rss_custom(url: str, name: str = "Custom"):
     except HTTPException:
         raise
     except Exception as e:
-        log.warning("rss/custom: fetch %s failed: %s", url, e)
+        log.warning("rss/custom: fetch %s failed: %s", redact_feed_url(url), type(e).__name__)
         raise HTTPException(status_code=502, detail=f"Could not fetch feed: {e}")
 
 
@@ -3761,7 +3762,7 @@ async def rss_resolve_source(request: Request, body: dict):
 
     result = await _resolve_source(url)
     log.info("rss/resolve-source: %s -> resolved=%s type=%s by %s",
-             url, result.get("resolved"), result.get("detected_type"),
+             redact_feed_url(url), redact_feed_url(result.get("resolved") or ""), result.get("detected_type"),
              identity.get("user_label"))
     return result
 
@@ -3847,7 +3848,7 @@ async def user_feeds_add(request: Request, body: dict):
             raise HTTPException(status_code=409, detail="A feed with that URL is already saved.")
         entry = {
             "id":       str(_uuid.uuid4()),
-            "name":     name or url,
+            "name":     name or redact_feed_url(url),
             "url":      url,
             "category": category,
             "scope":    scope,
@@ -3859,7 +3860,7 @@ async def user_feeds_add(request: Request, body: dict):
         _save_user_feeds(feeds)
 
     log.info("user_rss_feeds: added %s → %s (%s, scope=%s) by %s",
-              name, url, category, scope, identity.get("user_label"))
+              name, redact_feed_url(url), category, scope, identity.get("user_label"))
     return {"feed": entry, "item_count": len(items)}
 
 

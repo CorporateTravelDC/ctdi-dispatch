@@ -31,6 +31,7 @@ import httpx
 from second_brain import webdav_client
 from second_brain.index_db import get_conn, index_note
 from second_brain.scrub_gate import ScrubGateBlocked, gate
+from shared.rss_catalog import redact_feed_url
 
 log = logging.getLogger(__name__)
 
@@ -54,12 +55,13 @@ def _fetch(url: str) -> httpx.Response:
         loc = resp.headers.get("location", "")
         nxt = httpx.URL(current).join(loc)
         if nxt.scheme != "https" and not (nxt.scheme == "http" == httpx.URL(current).scheme):
-            raise httpx.HTTPError(f"redirect to {nxt.scheme}:// refused ({current} -> {nxt})")
+            raise httpx.HTTPError(f"redirect to {nxt.scheme}:// refused ({redact_feed_url(current)} -> {redact_feed_url(str(nxt))})")
         if httpx.URL(current).scheme == "https" and nxt.scheme != "https":
-            raise httpx.HTTPError(f"redirect downgrade refused ({current} -> {nxt})")
-        log.info("%s: %s redirects (%d) to %s", SKILL_NAME, current, resp.status_code, nxt)
+            raise httpx.HTTPError(f"redirect downgrade refused ({redact_feed_url(current)} -> {redact_feed_url(str(nxt))})")
+        log.info("%s: %s redirects (%d) to %s", SKILL_NAME, redact_feed_url(current), resp.status_code,
+                 redact_feed_url(str(nxt)))
         current = str(nxt)
-    raise httpx.HTTPError(f"more than {_MAX_REDIRECTS} redirects from {url}")
+    raise httpx.HTTPError(f"more than {_MAX_REDIRECTS} redirects from {redact_feed_url(url)}")
 
 
 def _feed_urls() -> list[str]:
@@ -106,13 +108,13 @@ def main() -> None:
                 resp.raise_for_status()
                 items = _parse_rss_items(resp.content)
             except Exception as e:
-                log.warning("%s: failed to fetch/parse %s: %s", SKILL_NAME, url, e)
+                log.warning("%s: failed to fetch/parse %s: %s", SKILL_NAME, redact_feed_url(url), type(e).__name__)
                 continue
 
             for it in items[:_MAX_ITEMS_PER_FEED]:
                 try:
                     body = gate(
-                        f"{it['title']}\n\n{it['description']}\n\n{it['link']}",
+                        f"{it['title']}\n\n{it['description']}\n\n{redact_feed_url(it['link'])}",
                         source=SKILL_NAME,
                     )
                 except ScrubGateBlocked as e:

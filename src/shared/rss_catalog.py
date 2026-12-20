@@ -17,8 +17,32 @@ step needed ever again.
 import json
 import logging
 import re
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 log = logging.getLogger(__name__)
+
+# 2026-12-20 (operator: add a private Substack podcast feed). A private feed URL carries the subscriber's own key in
+# its path ("/private/<key>/...") and some feeds carry one as a query parameter. That key works like a password, so
+# no log line and no vault note may hold it. Every place that prints or stores a feed or item URL goes through
+# redact_feed_url(). The stored feed list (user_rss_feeds.json, runtime state, never in the repo) keeps the real URL,
+# because the fetcher needs it.
+_SECRET_QUERY_KEYS = {"token", "key", "secret", "auth", "sig", "signature", "access_token", "apikey", "api_key"}
+
+
+def redact_feed_url(url: str) -> str:
+    """The URL with any '/private/<key>' path segment and any secret-looking query value replaced by a marker."""
+    try:
+        parts = urlsplit(url or "")
+    except ValueError:
+        return "<unparseable url>"
+    path = re.sub(r"(/private/)[^/]+", r"\1<private-key>", parts.path)
+    query = urlencode([(k, "<masked>" if k.lower() in _SECRET_QUERY_KEYS else v)
+                       for k, v in parse_qsl(parts.query, keep_blank_values=True)])
+    return urlunsplit((parts.scheme, parts.netloc, path, query, parts.fragment))
+
+
+def is_private_feed(url: str) -> bool:
+    return redact_feed_url(url) != (url or "")
 
 _RSS_CATALOG: dict[str, list[dict]] = {
     "corporate_intel": [
