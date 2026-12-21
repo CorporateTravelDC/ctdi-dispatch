@@ -38,11 +38,24 @@ does a full DROP/CREATE of every semantic_* table (see compile.py's own
 docstring for why that's deliberate, not a missed optimization). There is
 nothing to skip; every run either succeeds or reports why it didn't.
 
+2026-12-21 (one governed scheme, pipeline stages 2-6): after a good compile the
+run also (1) writes the exports to the shared volume (second_brain.semantic.
+export.write_all: the merged SKOS Turtle, the JSON, the context pack, core.ttl
+and shapes.ttl -- the live copies had been frozen at v1.2.0 since 2026-10-22,
+because nothing scheduled the export), and (2) runs the council pilot
+(second_brain.semantic.pilot, read-only against the vault index). Each step has
+its own flag and its own try: a failure is logged at ERROR with the exception
+type and counted in the result, and it never turns a good compile into a
+failed unit. Flags: SEMANTIC_EXPORT_DAILY (default 1), SEMANTIC_PILOT
+(default 1), SEMANTIC_PILOT_COUNCILS (comma list of council ids; empty = every
+council folder under Series/contributions/).
+
 SR-1: log_usage() in a finally block, model="none" (no LLM call made).
 SR-2: not applicable -- no content-bearing input to hash; behavior is
 "recompute the whole layer from current state", same as entity_tracking_digest.
 """
 import logging
+import os
 
 from common.sr1_log import log_usage
 
@@ -58,6 +71,7 @@ def run() -> dict:
         from second_brain.semantic.compile import compile_layer
 
         result = compile_layer()
+        result.update(after_compile())
         log.info(
             "semantic_compile_daily: v%s, %d concept assignments, "
             "%d derivation edges, %d unmapped tags",
@@ -71,6 +85,44 @@ def run() -> dict:
         return {"status": "error", "reason": str(e)}
     finally:
         log_usage(SKILL_NAME, "none", 0, 0, status=status, gate_result="new")
+
+
+def _flag(name: str, default: str = "1") -> bool:
+    return os.environ.get(name, default).strip().lower() not in ("0", "false", "no", "off", "")
+
+
+def after_compile() -> dict:
+    """The export and the council pilot, each behind its flag, each failure contained and counted."""
+    out: dict = {"after_compile_errors": 0}
+    if _flag("SEMANTIC_EXPORT_DAILY"):
+        try:
+            from second_brain.semantic import export as _export
+            try:
+                from second_brain.semantic.compile import evaluate_metrics
+                facts = {m["id"]: m.get("value") for m in evaluate_metrics()}
+            except Exception:  # noqa: BLE001 -- the pack renders without corpus facts
+                facts = None
+            paths = _export.write_all(corpus_facts=facts)
+            out["export"] = {"scheme": paths.get("scheme_stats"), "context_pack_chars": paths.get("context_pack_chars")}
+            log.info("semantic_compile_daily: export written (%s concepts)",
+                     (paths.get("scheme_stats") or {}).get("concepts"))
+        except Exception as e:  # noqa: BLE001
+            out["after_compile_errors"] += 1
+            out["export"] = {"error": type(e).__name__}
+            log.error("semantic_compile_daily: export failed: %s", type(e).__name__)
+    if _flag("SEMANTIC_PILOT"):
+        try:
+            from second_brain.semantic.pilot import run_pilot
+            wanted = {c.strip() for c in os.environ.get("SEMANTIC_PILOT_COUNCILS", "").split(",") if c.strip()}
+            summary = run_pilot(wanted or None)
+            out["pilot"] = {k: summary.get(k) for k in ("contributions", "findings", "checks", "sources",
+                                                        "derivations", "triples", "shape_violations")}
+            log.info("semantic_compile_daily: council pilot: %s", out["pilot"])
+        except Exception as e:  # noqa: BLE001
+            out["after_compile_errors"] += 1
+            out["pilot"] = {"error": type(e).__name__}
+            log.error("semantic_compile_daily: council pilot failed: %s", type(e).__name__)
+    return out
 
 
 def main() -> int:

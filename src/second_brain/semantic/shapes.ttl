@@ -1,0 +1,100 @@
+@prefix sb:   <https://example.com/ns/second-brain/> .
+@prefix sh:   <http://www.w3.org/ns/shacl#> .
+@prefix dct:  <http://purl.org/dc/terms/> .
+@prefix prov: <http://www.w3.org/ns/prov#> .
+@prefix bibo: <http://purl.org/ontology/bibo/> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix xsd:  <http://www.w3.org/2001/XMLSchema#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix rdf:  <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+
+# src/second_brain/semantic/shapes.ttl -- SHACL shapes for the metadata schema (pipeline stage 2, 2026-12-21).
+# This file is the specification. The runtime check is second_brain.semantic.metadata.validate_front_matter(),
+# a hand-written twin; tests/second_brain/test_ontology_metadata_20261221.py requires that the two agree on every
+# property path and count. Front-matter field names are in rdfs:comment of each property shape.
+
+sb:ContributionShape a sh:NodeShape ;
+    sh:targetClass sb:Contribution ;
+    rdfs:label "Contribution shape"@en ;
+    rdfs:comment "One file in the shared workspace, written by the create-only contribute route."@en ;
+    sh:property [
+        sh:path dct:creator ; sh:minCount 1 ; sh:maxCount 1 ; sh:nodeKind sh:IRI ;
+        rdfs:comment "account" ; sh:message "A contribution has exactly one creator account."@en
+    ] ;
+    sh:property [
+        sh:path prov:wasAttributedTo ; sh:minCount 1 ; sh:maxCount 1 ; sh:class prov:Agent ;
+        rdfs:comment "account" ; sh:message "A contribution is attributed to exactly one agent."@en
+    ] ;
+    sh:property [
+        sh:path dct:isPartOf ; sh:minCount 1 ; sh:maxCount 1 ; sh:nodeKind sh:IRI ;
+        rdfs:comment "task" ; sh:message "A contribution belongs to exactly one task."@en
+    ] ;
+    sh:property [
+        sh:path sb:partOfCouncil ; sh:maxCount 1 ; sh:class sb:Council ;
+        rdfs:comment "task" ; sh:message "A council contribution belongs to one council only."@en
+    ] ;
+    sh:property [
+        sh:path dct:title ; sh:minCount 1 ; sh:maxCount 1 ; sh:datatype rdf:langString ; sh:maxLength 200 ;
+        rdfs:comment "title" ; sh:message "A contribution has one title of at most 200 characters."@en
+    ] ;
+    sh:property [
+        sh:path dct:identifier ; sh:minCount 1 ; sh:maxCount 1 ; sh:pattern "^sha256:[0-9a-f]{64}$" ;
+        rdfs:comment "content_sha256" ; sh:message "A contribution has one content hash, sha256 in hex."@en
+    ] ;
+    sh:property [
+        sh:path dct:created ; sh:minCount 1 ; sh:maxCount 1 ; sh:datatype xsd:dateTime ;
+        rdfs:comment "submitted_at" ; sh:message "A contribution has one creation time in UTC."@en
+    ] ;
+    sh:property [
+        sh:path prov:generatedAtTime ; sh:minCount 1 ; sh:maxCount 1 ; sh:datatype xsd:dateTime ;
+        rdfs:comment "submitted_at" ; sh:message "A contribution has one generation time in UTC."@en
+    ] ;
+    sh:property [
+        sh:path bibo:status ; sh:minCount 1 ; sh:maxCount 1 ; sh:hasValue <http://purl.org/ontology/bibo/status/draft> ;
+        rdfs:comment "status" ; sh:message "A contribution is always a draft. Agents never publish."@en
+    ] ;
+    sh:property [
+        sh:path dct:source ; rdfs:comment "source"
+    ] ;
+    sh:property [
+        sh:path dct:subject ; sh:class skos:Concept ; rdfs:comment "subject" ;
+        sh:message "A subject is a concept of the one governed scheme."@en
+    ] ;
+    sh:property [
+        sh:path sb:supersedes ; rdfs:comment "supersedes"
+    ] ;
+    sh:property [
+        sh:path dct:isReplacedBy ; rdfs:comment "is_replaced_by"
+    ] ;
+    sh:property [
+        sh:path prov:wasDerivedFrom ; rdfs:comment "derived_from"
+    ] .
+
+sb:NoteShape a sh:NodeShape ;
+    sh:targetClass prov:Entity ;
+    rdfs:label "Note shape"@en ;
+    rdfs:comment "Any vault note. Every field is optional. The shape limits counts and datatypes only."@en ;
+    sh:property [
+        sh:path dct:title ; sh:maxCount 1 ; rdfs:comment "title" ;
+        sh:message "A note has at most one title."@en
+    ] ;
+    sh:property [
+        sh:path dct:created ; sh:maxCount 1 ; sh:or ( [ sh:datatype xsd:dateTime ] [ sh:datatype xsd:date ] ) ;
+        rdfs:comment "created" ; sh:message "A note has at most one creation date or time."@en
+    ] ;
+    sh:property [
+        sh:path dct:source ; rdfs:comment "source"
+    ] ;
+    sh:property [
+        sh:path dct:subject ; sh:class skos:Concept ; sh:severity sh:Warning ; rdfs:comment "subject" ;
+        sh:message "A subject that is not a concept of the scheme is a governance finding, not an error."@en
+    ] ;
+    sh:property [
+        sh:path sb:supersedes ; rdfs:comment "supersedes"
+    ] ;
+    sh:property [
+        sh:path dct:isReplacedBy ; rdfs:comment "is_replaced_by"
+    ] ;
+    sh:property [
+        sh:path prov:wasDerivedFrom ; rdfs:comment "derived_from"
+    ] .

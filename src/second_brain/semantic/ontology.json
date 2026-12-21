@@ -1,6 +1,6 @@
 {
   "$schema_note": "Hand-authored, human-reviewed source of truth for the second-brain semantic layer. Plain JSON on purpose: PyYAML is installed on the host but is NOT a declared dependency of this repo and is not guaranteed inside the skill/web containers, and CLAUDE.md already establishes JSON-not-YAML as house style for declarative registries (watchlists). Rationale that would otherwise be a YAML comment is carried as real `definition` / `scope_note` / `rationale` FIELDS instead, so it survives into every export (SKOS definitions, the LLM context pack) rather than being lost at parse time.",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "namespace": "https://example.com/ns/second-brain/",
   "prefix": "sb",
   "governance": {
@@ -34,6 +34,11 @@
         "version": "1.3.0",
         "date": "2026-12-18",
         "change": "Added member_of_hub and follows_in_hub to the linkage facet: geometry v2, phase 1 (hubs, links and pairs within a hub), written by compile.py::assign_geometry() as its own index version (edge kind geometric_v2) beside the v1 rows. Additive only: no existing id, pref_label or facet changed."
+      },
+      {
+        "version": "1.4.0",
+        "date": "2026-12-21",
+        "change": "One governed scheme (operator decision 2026-12-21: the second brain is part of the platform, so the glossary and this layer are one vocabulary). Additive only: no concept id, pref_label, facet or assignment rule changed, and the compile (assign(), the semantic_* tables) still reads only this file. Added: `one_scheme` (the platform and acronyms schemes come from src/common/glossary_scheme.json, which scripts/render-glossary.py writes from docs/glossary.yaml; the mapping links are authored in src/common/scheme_crosswalk.json; second_brain.semantic.scheme.MergedScheme is the loader), `check_status` (the SKOS scheme for the council re-check marks STILL TRUE, CHANGED, COULD NOT RE-CHECK), `pipeline` (where each Talisman Ontology Pipeline stage stands, stated plainly), and three consumer targets (owl_core, shapes, council_pilot). The OWL core (core.ttl) and the SHACL shapes (shapes.ttl) sit beside this file. Honest label: this file is a governed SKOS thesaurus with provenance facets (stage 4). The ontology is core.ttl, a small OWL core, not this file."
       }
     ]
   },
@@ -1723,7 +1728,119 @@
         "id": "context_pack",
         "for": "LLMs: Claude sessions and local Ollama models",
         "surface": "Token-budgeted markdown. The 3.8B local models have scarce context and single-model residency on one Pi 5, so the pack is explicitly size-capped and degrades by dropping detail, never by truncating mid-concept."
+      },
+      {
+        "id": "owl_core",
+        "for": "reasoners, ontology editors, the council pilot",
+        "surface": "core.ttl -- the OWL core: Council, Contribution, Finding, Source, Check, Relay, Decision, Publication, and their properties. Every custom element carries a label, a comment and a justification."
+      },
+      {
+        "id": "shapes",
+        "for": "front-matter validation at contribute time and in the pilot",
+        "surface": "shapes.ttl -- SHACL shapes for a contribution and a note (Dublin Core Terms and PROV-O). The runtime check is metadata.validate_front_matter(), a hand-written twin of the same shapes, non-blocking until CONTRIBUTION_SHAPES_BLOCKING=1."
+      },
+      {
+        "id": "council_pilot",
+        "for": "the Ask bar and agents: what changed between two runs of a council",
+        "surface": "pilot/councils.ttl on the shared data volume -- councils, contributions, findings and their sb:Check marks, read-only from the vault index (second_brain.semantic.pilot)."
       }
     ]
+  },
+  "one_scheme": {
+    "statement": "One vocabulary for the platform and the second brain, in this namespace. Each term is authored once. The merge is done by the loader, never by copying terms between files.",
+    "schemes": {
+      "facets": "the seven facets above, one skos:ConceptScheme each (sb:scheme-<facet>)",
+      "platform": "sb:scheme-platform, the glossary platform terms, concept ids platform-<slug>",
+      "acronyms": "sb:scheme-acronyms, the glossary acronyms, concept ids acronym-<slug>"
+    },
+    "glossary_source": "docs/glossary.yaml -> scripts/render-glossary.py -> src/common/glossary_scheme.json (generated, tracked, checked by render-glossary.py --check)",
+    "crosswalk": "src/common/scheme_crosswalk.json (authored)",
+    "loader": "second_brain.semantic.scheme.load_scheme()",
+    "duplicates_rule": "Every label that a glossary concept shares with a concept in this file has one crosswalk link. An exactMatch inside one scheme folds the concept into its target as altLabels."
+  },
+  "check_status": {
+    "scheme": "sb:scheme-check-status",
+    "definition": "The mark that a council re-check gives a finding, with the date checked and the source (council provenance rule: a change is not a refutation, copies count once).",
+    "concepts": [
+      {
+        "id": "check_still_true",
+        "pref_label": "STILL TRUE",
+        "alt_labels": [
+          "still true",
+          "NO CHANGE IS NEEDED",
+          "NO CHANGE"
+        ],
+        "definition": "The finding was checked again against its source and it still holds."
+      },
+      {
+        "id": "check_changed",
+        "pref_label": "CHANGED",
+        "alt_labels": [
+          "changed"
+        ],
+        "definition": "The finding was checked again and the source now says something different. A change is not a refutation of the earlier finding."
+      },
+      {
+        "id": "check_partly_changed",
+        "pref_label": "PARTLY CHANGED",
+        "broader": "check_changed",
+        "alt_labels": [
+          "PARTLY TRUE",
+          "partly changed"
+        ],
+        "definition": "Part of the finding still holds and part changed, or one cell carries two different marks."
+      },
+      {
+        "id": "check_could_not_recheck",
+        "pref_label": "COULD NOT RE-CHECK",
+        "alt_labels": [
+          "COULD NOT RE-CHECK LIVE",
+          "could not re-check"
+        ],
+        "definition": "The source could not be read again in this run. The finding is neither confirmed nor refuted."
+      }
+    ]
+  },
+  "pipeline": {
+    "reference": "Jessica Talisman, Ontology Pipeline (excerpt \"Ontology\"), stages in order, iterative, never set and forget.",
+    "stages": [
+      {
+        "stage": 1,
+        "name": "controlled vocabulary",
+        "state": "built",
+        "where": "docs/glossary.yaml + this file, merged by second_brain.semantic.scheme"
+      },
+      {
+        "stage": 2,
+        "name": "metadata schema",
+        "state": "built",
+        "where": "second_brain.semantic.metadata (Dublin Core Terms + PROV-O mapping), shapes.ttl (SHACL)"
+      },
+      {
+        "stage": 3,
+        "name": "taxonomy",
+        "state": "built",
+        "where": "skos:broader / skos:narrower / skos:hasTopConcept in the export; glossary scopes as skos:Collection"
+      },
+      {
+        "stage": 4,
+        "name": "thesaurus",
+        "state": "built",
+        "where": "altLabels, scope notes, definitions, the crosswalk mapping links"
+      },
+      {
+        "stage": 5,
+        "name": "ontology",
+        "state": "core only",
+        "where": "core.ttl (OWL core), used by the council pilot"
+      },
+      {
+        "stage": 6,
+        "name": "knowledge graph",
+        "state": "partly typed",
+        "where": "knowledge_graph/build_graph.py typed edges beside the untyped weights; pilot/councils.ttl"
+      }
+    ],
+    "review_cadence": "Quarterly review of this file, the crosswalk, core.ttl and shapes.ttl, plus a review whenever the glossary gains a term that a facet already names (the scheme test fails until it is linked)."
   }
 }

@@ -3125,6 +3125,20 @@ async def workspace_contribute_route(body: ContributionIn, request: Request) -> 
     path = _gov.contribution_path(signer, body.task, body.title or body.task)
     doc = _gov.render_contribution(signer, body.task, body.title, body.content,
                                    request.headers.get("X-Board-Signature", ""))
+    # 2026-12-21 (metadata schema, pipeline stage 2): the front matter is checked against the contribution shape
+    # (second_brain/semantic/shapes.ttl; runtime twin metadata.validate_front_matter). NON-BLOCKING by default: a
+    # violation is logged and counted and the write goes on. CONTRIBUTION_SHAPES_BLOCKING=1 refuses it (422).
+    # A failure of the check itself never blocks a write.
+    try:
+        from second_brain.semantic import metadata as _meta
+        _violations = _meta.check_contribution_doc(doc, content=body.content)
+    except Exception as _e:  # noqa: BLE001
+        import logging as _logging
+        _logging.getLogger(__name__).warning("metadata shapes: check skipped (%s)", type(_e).__name__)
+        _violations = []
+    if _violations and os.getenv("CONTRIBUTION_SHAPES_BLOCKING", "0").strip() == "1":
+        raise HTTPException(status_code=422, detail="front matter does not fit the contribution shape: "
+                            + "; ".join(v.message for v in _violations))
     from second_brain import webdav_client
     try:
         webdav_client.put_create_only(f"{webdav_client.BUSINESS_ROOT}/{path}", doc)

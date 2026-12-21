@@ -533,7 +533,7 @@ function select(n) {
     const otherId = e.source === n.id ? e.target : e.source;
     const other = byId.get(otherId);
     if (!other) continue;
-    const g = e.origin === "organic" ? "organic links" : "retrofitted links";
+    const g = e.origin === "organic" ? "organic links" : e.origin === "typed" ? "typed links" : "retrofitted links";
     if (!groups.has(g)) groups.set(g, []);
     groups.get(g).push({ other, w: e.weight });
   }
@@ -576,7 +576,7 @@ function buildLegend() {
   const ecount = new Map();
   for (const e of edges) ecount.set(e.origin || "other", (ecount.get(e.origin || "other") || 0) + 1);
   const nodeName = { note: "notes", hub: "entity hubs", concept: "concepts" };
-  const edgeName = { organic: "solid: organic", retrofit: "dashed: retrofit", semantic: "dotted: semantic (shown when zoomed in)" };
+  const edgeName = { organic: "solid: organic", retrofit: "dashed: retrofit", semantic: "dotted: semantic (shown when zoomed in)", typed: "typed: derived from, supersedes (off at start)" };
   const legend = document.getElementById("legend");
   legend.textContent = "";
   const add = (key, label, colour) => {

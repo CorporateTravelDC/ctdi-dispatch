@@ -12,6 +12,10 @@ goes through, including humans and agents at a shell.
     python3 -m second_brain.semantic --export
     python3 -m second_brain.semantic --context-pack
     python3 -m second_brain.semantic --ask "which domains cover ground transport?"
+    python3 -m second_brain.semantic --scheme            # the one governed scheme (2026-12-21)
+    python3 -m second_brain.semantic --terms "what does Jarvis hold on SWIM?"
+    python3 -m second_brain.semantic --pilot [--councils ID,ID]
+    python3 -m second_brain.semantic --council-changes ID
 
 Every subcommand supports --json so an agent can consume the output as data
 instead of scraping formatted text. Human-readable is the default because the
@@ -334,6 +338,66 @@ def cmd_ask(args) -> int:
     return 0
 
 
+def cmd_scheme(args) -> int:
+    from second_brain.semantic.scheme import load_scheme
+    sc = load_scheme()
+    st = sc.stats()
+    st["uncovered_overlaps"] = len(sc.uncovered_overlaps())
+    if args.json:
+        _emit(st, True)
+        return 0 if not st["uncovered_overlaps"] else 1
+    print(f"one governed scheme v{st['version']}: {st['concepts']} concepts in {st['schemes']} schemes")
+    for k, v in st["concepts_by_scheme"].items():
+        print(f"      {k:12} {v}")
+    print(f"  glossary terms covered {st['glossary_terms']}, folded {st['folded']}, "
+          f"mapping links {st['links']} {st['links_by_type']}")
+    print(f"  shared labels with no link: {st['uncovered_overlaps']}")
+    return 0 if not st["uncovered_overlaps"] else 1
+
+
+def cmd_terms(args) -> int:
+    from common.term_resolver import resolve_terms
+    from second_brain.semantic.scheme import load_scheme
+    hits = resolve_terms(args.terms, load_scheme().term_index(), limit=args.limit)
+    rows = [{"text": h.text, "id": h.term.id, "scheme": h.term.scheme, "pref_label": h.term.pref_label,
+             "definition": h.term.definition} for h in hits]
+    if args.json:
+        _emit(rows, True)
+    else:
+        for r in rows:
+            print(f"{r['text']!r} -> {r['pref_label']}  [{r['scheme']}]  id={r['id']}")
+    return 0 if rows else 1
+
+
+def cmd_pilot(args) -> int:
+    from second_brain.semantic.pilot import run_pilot
+    wanted = {c.strip() for c in (args.councils or "").split(",") if c.strip()}
+    s = run_pilot(wanted or None, out_dir=args.out)
+    if args.json:
+        _emit(s, True)
+    else:
+        print(f"council pilot: {s['contributions']} contributions, {s['findings']} findings, {s['checks']} checks, "
+              f"{s['sources']} sources, {s['derivations']} derivations, {s['triples']} triples, "
+              f"{s['shape_violations']} shape violation(s)")
+        for cid, c in sorted(s["councils"].items()):
+            print(f"  council {cid}: {c}")
+        print(f"  wrote {s['paths']['turtle']}")
+    return 0 if s["triples"] else 1
+
+
+def cmd_council_changes(args) -> int:
+    from common import council_changes as cc
+    p = cc.load_pilot(os.path.join(args.out, "councils.ttl") if args.out else None)
+    rep = p.compare(args.council_changes)
+    lines = cc.report_lines(rep)
+    if args.json:
+        _emit({"council": rep["council"], "runs": rep["runs"], "matched": rep["matched"],
+               "changes": rep["changes"], "only_a": rep["only_a"], "only_b": rep["only_b"], "lines": lines}, True)
+    else:
+        print("\n".join(lines))
+    return 0 if rep["b"] is not None else 1
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(
         prog="python3 -m second_brain.semantic", description=__doc__,
@@ -365,6 +429,14 @@ def main() -> int:
     g.add_argument("--history", metavar="CONCEPT_ID",
                    help="chronology (timestamp order only, NOT a causal claim): every note ever filed under CONCEPT_ID, in order, with a sequence number and immediate predecessor")
 
+    g.add_argument("--scheme", action="store_true",
+                   help="the one governed scheme: glossary + facets, mapping links, shared labels with no link")
+    g.add_argument("--terms", metavar="TEXT", help="resolve the words of TEXT to preferred concepts")
+    g.add_argument("--pilot", action="store_true",
+                   help="council pilot: councils, contributions, findings and checks to pilot/councils.ttl")
+    g.add_argument("--council-changes", metavar="COUNCIL_ID",
+                   help="what changed between the last two runs of a council (from the pilot triples)")
+    ap.add_argument("--councils", help="--pilot: comma list of council ids (default: every council)")
     ap.add_argument("--max-depth", type=int, default=5,
                     help="--trace/--depends-on: max traversal depth (default 5)")
     ap.add_argument("--limit", type=int, default=8, help="--search result count")
@@ -379,6 +451,14 @@ def main() -> int:
 
     args = ap.parse_args()
 
+    if args.scheme:
+        return cmd_scheme(args)
+    if args.terms:
+        return cmd_terms(args)
+    if args.pilot:
+        return cmd_pilot(args)
+    if args.council_changes:
+        return cmd_council_changes(args)
     if args.resolve:
         return cmd_resolve(args)
     if args.expand:

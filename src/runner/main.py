@@ -2614,6 +2614,43 @@ def _sse(obj: dict) -> str:
     return f"data: {json.dumps(obj)}\n\n"
 
 
+# 2026-12-21 (one governed scheme, pipeline stage 6: "the ontology reasons, the model words it"). Two additions, both
+# from plain data and both behind ASK_ONTOLOGY (default 1; 0 turns both off):
+#   * glossary lines: the words of the question resolved to preferred concepts (common.term_resolver over the signed
+#     src/common/glossary_scheme.json and the crosswalk), so "Jarvis" reaches the model as the second brain. They go
+#     into the model context only, at most ASK_TERM_LINES lines.
+#   * council changes: "what changed in council X" is answered from the council pilot triples on the shared volume
+#     (common.council_changes), as fact lines, before the model speaks.
+# Any failure (file missing, parse error) gives no lines; Ask answers as before.
+ASK_ONTOLOGY = os.getenv("ASK_ONTOLOGY", "1").strip() == "1"
+ASK_TERM_LINES = int(os.getenv("ASK_TERM_LINES", "3") or 3)
+
+
+def _ask_ontology(message: str) -> tuple[list[str], list[str]]:
+    """(council fact lines, glossary context lines) for one Ask message."""
+    council: list[str] = []
+    terms: list[str] = []
+    if not ASK_ONTOLOGY:
+        return council, terms
+    try:
+        from common import council_changes
+        if council_changes.wants_council_changes(message):
+            try:
+                pilot = council_changes.load_pilot()
+            except Exception as e:  # noqa: BLE001
+                log.debug("ask: council pilot unavailable: %s", type(e).__name__)
+                pilot = None
+            council = council_changes.ask_lines(message, pilot)
+    except Exception as e:  # noqa: BLE001
+        log.debug("ask: council changes skipped: %s", type(e).__name__)
+    try:
+        from common import term_resolver
+        terms = term_resolver.term_lines(message, term_resolver.glossary_index(), limit=ASK_TERM_LINES)
+    except Exception as e:  # noqa: BLE001
+        log.debug("ask: glossary terms skipped: %s", type(e).__name__)
+    return council, terms
+
+
 @app.get("/api/ask/capabilities")
 async def ask_capabilities(request: Request):
     """What the Ask bar can do for this caller (P1): the topics, flight lookups, the models
@@ -2687,7 +2724,8 @@ async def ask_dispatch(req: AskRequest, request: Request):
         ctx = await ctx_t
         flight_lines, known = (await fl_t) if fl_t else ([], {})
         local = _local_answer_topics(rt.topics, ctx)
-        facts = flight_lines + ([local] if local else [])
+        council_lines, term_lines = await asyncio.to_thread(_ask_ontology, raw_message)
+        facts = flight_lines + ([local] if local else []) + council_lines
         # 2026-12-03 (Ask P3): the flight's lines are grouped so the drawer can show its card instead; the
         # card carries the same data as those lines (common.ask_intents.flight_card) and comes first
         if known.get("card"):
@@ -2696,7 +2734,9 @@ async def ask_dispatch(req: AskRequest, request: Request):
             yield _sse({"type": "fact", "text": line, "group": "flight"})
         if local:
             yield _sse({"type": "fact", "text": local})
-        ctx_str = "\n".join(flight_lines + ([_context_to_str(ctx)] if ctx else []))
+        for line in council_lines:
+            yield _sse({"type": "fact", "text": line, "group": "council"})
+        ctx_str = "\n".join(flight_lines + council_lines + term_lines + ([_context_to_str(ctx)] if ctx else []))
         # 2026-10-18: UTC, labelled (host and containers are UTC; never a bare time).
         now     = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M:%SZ")
 

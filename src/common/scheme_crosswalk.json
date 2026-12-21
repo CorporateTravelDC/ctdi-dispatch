@@ -1,0 +1,223 @@
+{
+ "about": "Authored mapping links between the glossary schemes (platform, acronyms) and the second-brain facets of the one governed scheme (operator 2026-12-21). Edit by hand, review like code. second_brain.semantic.scheme validates it, and tests/second_brain/test_ontology_scheme_20261221.py requires a link for every shared label.",
+ "version": "1.0.0",
+ "references": "platform:<glossary term>, acronyms:<glossary term>, sb:<second-brain concept id>",
+ "rules": [
+  "exactMatch: the two concepts are the same. 'to' is the preferred concept, and term resolution follows the link to it. Inside one scheme an exactMatch folds 'from' into 'to' as altLabels, so the merged scheme has no duplicate concept.",
+  "closeMatch, broadMatch, narrowMatch, relatedMatch: SKOS mapping links across schemes. Resolution never follows them.",
+  "related: skos:related inside one scheme. Resolution never follows it.",
+  "Every label that a glossary concept shares with a second-brain concept must have one link here. A shared label with no link is a duplicate, and the scheme test fails."
+ ],
+ "matches": [
+  {
+   "from": "sb:entity_acars",
+   "match": "exactMatch",
+   "to": "acronyms:ACARS",
+   "note": "The vault entity and the glossary acronym name the same thing. The glossary concept is preferred because it holds the signed definition and source."
+  },
+  {
+   "from": "sb:entity_ads_b",
+   "match": "exactMatch",
+   "to": "acronyms:ADS-B",
+   "note": "The vault entity and the glossary acronym name the same thing. The glossary concept is preferred because it holds the signed definition and source."
+  },
+  {
+   "from": "sb:entity_bwi",
+   "match": "exactMatch",
+   "to": "acronyms:BWI",
+   "note": "The vault entity and the glossary acronym name the same thing. The glossary concept is preferred because it holds the signed definition and source."
+  },
+  {
+   "from": "sb:entity_cps",
+   "match": "exactMatch",
+   "to": "acronyms:CPS",
+   "note": "The vault entity and the glossary acronym name the same thing. The glossary concept is preferred because it holds the signed definition and source."
+  },
+  {
+   "from": "sb:entity_dca",
+   "match": "exactMatch",
+   "to": "acronyms:DCA",
+   "note": "The vault entity and the glossary acronym name the same thing. The glossary concept is preferred because it holds the signed definition and source."
+  },
+  {
+   "from": "sb:entity_faa",
+   "match": "exactMatch",
+   "to": "acronyms:FAA",
+   "note": "The vault entity and the glossary acronym name the same thing. The glossary concept is preferred because it holds the signed definition and source."
+  },
+  {
+   "from": "sb:entity_fdps",
+   "match": "exactMatch",
+   "to": "acronyms:FDPS",
+   "note": "The vault entity and the glossary acronym name the same thing. The glossary concept is preferred because it holds the signed definition and source."
+  },
+  {
+   "from": "sb:entity_fids",
+   "match": "exactMatch",
+   "to": "acronyms:FIDS",
+   "note": "The vault entity and the glossary acronym name the same thing. The glossary concept is preferred because it holds the signed definition and source."
+  },
+  {
+   "from": "sb:entity_aim_fns",
+   "match": "exactMatch",
+   "to": "acronyms:FNS",
+   "note": "The vault entity and the glossary acronym name the same thing. The glossary concept is preferred because it holds the signed definition and source."
+  },
+  {
+   "from": "sb:entity_iad",
+   "match": "exactMatch",
+   "to": "acronyms:IAD",
+   "note": "The vault entity and the glossary acronym name the same thing. The glossary concept is preferred because it holds the signed definition and source."
+  },
+  {
+   "from": "sb:entity_itws",
+   "match": "exactMatch",
+   "to": "acronyms:ITWS",
+   "note": "The vault entity and the glossary acronym name the same thing. The glossary concept is preferred because it holds the signed definition and source."
+  },
+  {
+   "from": "sb:entity_mcp",
+   "match": "exactMatch",
+   "to": "acronyms:MCP",
+   "note": "The vault entity and the glossary acronym name the same thing. The glossary concept is preferred because it holds the signed definition and source."
+  },
+  {
+   "from": "sb:entity_metar",
+   "match": "exactMatch",
+   "to": "acronyms:METAR",
+   "note": "The vault entity and the glossary acronym name the same thing. The glossary concept is preferred because it holds the signed definition and source."
+  },
+  {
+   "from": "sb:entity_notam",
+   "match": "exactMatch",
+   "to": "acronyms:NOTAM",
+   "note": "The vault entity and the glossary acronym name the same thing. The glossary concept is preferred because it holds the signed definition and source."
+  },
+  {
+   "from": "sb:entity_nws",
+   "match": "exactMatch",
+   "to": "acronyms:NWS",
+   "note": "The vault entity and the glossary acronym name the same thing. The glossary concept is preferred because it holds the signed definition and source."
+  },
+  {
+   "from": "sb:entity_potomac_tracon",
+   "match": "exactMatch",
+   "to": "acronyms:PCT",
+   "note": "The vault entity and the glossary acronym name the same thing. The glossary concept is preferred because it holds the signed definition and source."
+  },
+  {
+   "from": "sb:entity_rtl_sdr",
+   "match": "exactMatch",
+   "to": "acronyms:RTL-SDR",
+   "note": "The vault entity and the glossary acronym name the same thing. The glossary concept is preferred because it holds the signed definition and source."
+  },
+  {
+   "from": "sb:entity_stdds",
+   "match": "exactMatch",
+   "to": "acronyms:STDDS",
+   "note": "The vault entity and the glossary acronym name the same thing. The glossary concept is preferred because it holds the signed definition and source."
+  },
+  {
+   "from": "sb:entity_swim",
+   "match": "exactMatch",
+   "to": "acronyms:SWIM",
+   "note": "The vault entity and the glossary acronym name the same thing. The glossary concept is preferred because it holds the signed definition and source."
+  },
+  {
+   "from": "sb:entity_tbfm",
+   "match": "exactMatch",
+   "to": "acronyms:TBFM",
+   "note": "The vault entity and the glossary acronym name the same thing. The glossary concept is preferred because it holds the signed definition and source."
+  },
+  {
+   "from": "sb:entity_tfms",
+   "match": "exactMatch",
+   "to": "acronyms:TFMS",
+   "note": "The vault entity and the glossary acronym name the same thing. The glossary concept is preferred because it holds the signed definition and source."
+  },
+  {
+   "from": "sb:entity_tfr",
+   "match": "exactMatch",
+   "to": "acronyms:TFR",
+   "note": "The vault entity and the glossary acronym name the same thing. The glossary concept is preferred because it holds the signed definition and source."
+  },
+  {
+   "from": "sb:entity_second_brain",
+   "match": "exactMatch",
+   "to": "platform:second brain",
+   "note": "The vault entity and the glossary term name the same system. The glossary concept is preferred."
+  },
+  {
+   "from": "platform:Jarvis",
+   "match": "exactMatch",
+   "to": "platform:second brain",
+   "note": "The glossary says Jarvis is the operator's name for the second brain. Same scheme, so the merged scheme folds Jarvis and its aliases into second brain as altLabels."
+  },
+  {
+   "from": "platform:vault",
+   "match": "related",
+   "to": "platform:second brain",
+   "note": "The vault is the note store behind the second brain. It is a part, not the same concept."
+  },
+  {
+   "from": "acronyms:ASDE-X",
+   "match": "closeMatch",
+   "to": "sb:entity_stdds",
+   "note": "The entity lexicon files ASDE-X under STDDS, because its tracks arrive through STDDS. The glossary keeps ASDE-X as its own system."
+  },
+  {
+   "from": "acronyms:NWWS",
+   "match": "closeMatch",
+   "to": "sb:entity_nws",
+   "note": "The entity lexicon files NWWS under NWS. The glossary keeps the wire service and the weather service apart."
+  },
+  {
+   "from": "acronyms:CUI",
+   "match": "broadMatch",
+   "to": "sb:compliance_governance",
+   "note": "CUI is one subject inside the compliance and governance domain."
+  },
+  {
+   "from": "acronyms:PII",
+   "match": "broadMatch",
+   "to": "sb:compliance_governance",
+   "note": "PII is one subject inside the compliance and governance domain."
+  },
+  {
+   "from": "acronyms:MMSI",
+   "match": "broadMatch",
+   "to": "sb:marine_transport",
+   "note": "MMSI is a vessel identity, one subject inside the marine transport domain."
+  },
+  {
+   "from": "acronyms:NEC",
+   "match": "broadMatch",
+   "to": "sb:rail_transport",
+   "note": "The Northeast Corridor is one subject inside the rail transport domain."
+  },
+  {
+   "from": "acronyms:RSS",
+   "match": "relatedMatch",
+   "to": "sb:raw_feed_item",
+   "note": "RSS is the feed format. A raw feed item is a note genre that RSS intake writes."
+  },
+  {
+   "from": "acronyms:RSS",
+   "match": "relatedMatch",
+   "to": "sb:verbatim_capture",
+   "note": "RSS intake writes verbatim captures. The tag 'rss' is evidence for this provenance concept."
+  },
+  {
+   "from": "acronyms:RSS",
+   "match": "relatedMatch",
+   "to": "sb:scrub_gated",
+   "note": "RSS intake is scrub-gated. The tag 'rss' is evidence for this provenance concept."
+  },
+  {
+   "from": "platform:superseded",
+   "match": "relatedMatch",
+   "to": "sb:archived",
+   "note": "The glossary term is an assignment value status. The lifecycle concept is an archived note. They share the word only."
+  }
+ ]
+}

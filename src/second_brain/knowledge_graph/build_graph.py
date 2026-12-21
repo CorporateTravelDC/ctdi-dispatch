@@ -397,8 +397,108 @@ def _load_semantic(existing_note_ids: set[str], *, required: bool = False,
 
 # ── Graph assembly: nodes = notes, edges = real wikilinks ─────────────────────
 
+# 2026-12-21 (one governed scheme, pipeline stage 6): every edge also names its predicate as a CURIE from the
+# scheme or a reused standard, beside the untyped "type" and "weight" the viewer and the layout use. New typed edges
+# (origin "typed") come from the derivation rows of the semantic compile, the council pilot and front-matter
+# supersedes lines. They are added AFTER the layout, so node positions do not change, and their layer starts off in
+# the viewer (meta.layout.layers_off), so the page looks the same until a reader turns the layer on.
+PREDICATE_PREFIXES = {
+    "sb": "https://example.com/ns/second-brain/",
+    "dct": "http://purl.org/dc/terms/",
+    "prov": "http://www.w3.org/ns/prov#",
+    "skos": "http://www.w3.org/2004/02/skos/core#",
+}
+EDGE_PREDICATES = {
+    "wikilink": "dct:references",
+    "broader_than": "skos:broader",
+    "related_to": "skos:related",
+    "in_domain": "sb:inDomain",
+    "concept_tag": "dct:subject",
+}
+HUB_PREDICATE = "sb:member_of_hub"      # a wikilink whose target is an entity hub note
+DERIVATION_PREDICATES = {"derives_from": "prov:wasDerivedFrom", "leans_on": "sb:leans_on",
+                         "reutilizes": "sb:reutilizes"}
+TYPED_LAYER = "edge:typed"
+PILOT_TTL = os.environ.get("SEMANTIC_PILOT_TTL", "/var/lib/corporatetraveldc/semantic/pilot/councils.ttl")
+
+
+def edge_predicate(edge: dict, nodes: dict[str, dict]) -> str:
+    if edge.get("type") == "wikilink" and (nodes.get(edge.get("target")) or {}).get("type") == "hub":
+        return HUB_PREDICATE
+    return EDGE_PREDICATES.get(edge.get("type"), "")
+
+
+def _load_typed_inputs() -> tuple[list[tuple[str, str, str]], list[tuple[str, str]]]:
+    """(derivation rows (path, relation, target), pilot derivation pairs (path, path)). Best effort: the
+    graph never fails for want of these; an absent table or file gives no typed edges of that kind."""
+    rows: list[tuple[str, str, str]] = []
+    pairs: list[tuple[str, str]] = []
+    try:
+        with get_conn() as conn:
+            conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+            for r in conn.execute(
+                    "SELECT path, relation, target FROM semantic_note_derivations "
+                    "WHERE kind = 'evidenced' AND relation IN ('derives_from', 'leans_on', 'reutilizes')").fetchall():
+                rows.append((r["path"], r["relation"], r["target"]))
+    except Exception as e:  # noqa: BLE001 -- best effort, logged by type only
+        log.warning("knowledge-graph: no derivation rows for typed edges (%s)", type(e).__name__)
+    try:
+        from common import turtle_lite as tl
+        with open(PILOT_TTL, encoding="utf-8") as f:
+            triples, _ = tl.parse(f.read())
+        cite = {s: o.value for s, p, o in triples
+                if p == "http://purl.org/dc/terms/bibliographicCitation" and isinstance(o, tl.Literal)}
+        for s, p, o in triples:
+            if p == "http://www.w3.org/ns/prov#wasDerivedFrom" and s in cite and o in cite:
+                pairs.append((cite[s], cite[o]))
+    except FileNotFoundError:
+        pass
+    except Exception as e:  # noqa: BLE001
+        log.warning("knowledge-graph: council pilot not read for typed edges (%s)", type(e).__name__)
+    return rows, pairs
+
+
+def typed_edges(nodes: dict[str, dict], resolve: dict[str, str], contents: dict[str, str],
+                derivation_rows, pilot_pairs) -> list[dict]:
+    """Note-to-note typed edges. Pure: every input is given. Each edge names its predicate and its rule."""
+    prefix = f"{webdav_client.BUSINESS_ROOT}/"
+
+    def note_of(path: str) -> str | None:
+        rel = path[len(prefix):] if path.startswith(prefix) else path
+        nid = f"note:{rel}"
+        return nid if nid in nodes else None
+
+    acc: dict[tuple, dict] = {}
+
+    def add(src: str | None, tgt: str | None, predicate: str, rule: str) -> None:
+        if not src or not tgt or src == tgt:
+            return
+        key = (src, tgt, predicate)
+        if key in acc:
+            acc[key]["weight"] += 1
+        else:
+            acc[key] = {"source": src, "target": tgt, "type": "typed", "origin": "typed",
+                        "predicate": predicate, "rule": rule, "weight": 1}
+
+    for path, relation, target in derivation_rows:
+        pred = DERIVATION_PREDICATES.get(relation)
+        if pred:
+            add(note_of(path), resolve.get(_norm_target(target)), pred, "provenance_section")
+    for src_path, tgt_path in pilot_pairs:
+        add(note_of(src_path), note_of(tgt_path), "prov:wasDerivedFrom", "council_pilot_named_input")
+    for nid, node in nodes.items():
+        if node.get("type") not in ("note", "hub"):
+            continue
+        text = contents.get(nid[len("note:"):], "")
+        for key in ("supersedes", "replaces"):
+            val = _frontmatter_field(text, key) if text.startswith("---") else None
+            if val:
+                add(nid, resolve.get(_norm_target(val.strip().strip('"[]'))), "sb:supersedes", "front_matter_" + key)
+    return sorted(acc.values(), key=lambda e: (e["predicate"], e["source"], e["target"]))
+
+
 def build(paths: list[str], contents: dict[str, str], *,
-          require_semantic: bool = False) -> dict:
+          require_semantic: bool = False, typed_inputs=None) -> dict:
     curated = [p for p in paths if p.endswith(MD_EXT)
                and not p.startswith(SKIP_PREFIXES)]
 
@@ -471,10 +571,27 @@ def build(paths: list[str], contents: dict[str, str], *,
     isolated = sum(1 for nid in nodes if deg[nid] == 0)
 
     # 2026-12-19 (graph v3 stage 1): the layout is computed here, once, so the browser only draws
+    for e in edges:
+        pred = edge_predicate(e, nodes)
+        if pred:
+            e["predicate"] = pred
+
     node_list = list(nodes.values())
     t_layout = time.perf_counter()
-    layout_meta = layout.compute_layout(node_list, edges)
+    layout_meta = layout.compute_layout(node_list, edges, layers_off=(TYPED_LAYER,))
     layout_meta["seconds"] = round(time.perf_counter() - t_layout, 3)
+
+    # The typed inputs read the database and the volume, so only the scheduled build (require_semantic) loads them;
+    # a test or an ad hoc build passes typed_inputs or gets none.
+    if typed_inputs is None:
+        typed_inputs = _load_typed_inputs() if require_semantic else ([], [])
+    rows, pairs = typed_inputs
+    typed = typed_edges(nodes, resolve, contents, rows, pairs)
+    edges.extend(typed)
+    by_pred: dict[str, int] = defaultdict(int)
+    for e in edges:
+        if e.get("predicate"):
+            by_pred[e["predicate"]] += 1
 
     return {
         "meta": {
@@ -532,6 +649,9 @@ def build(paths: list[str], contents: dict[str, str], *,
             "isolated_notes": isolated,
             "excluded": list(SKIP_PREFIXES),
             "layout": layout_meta,
+            "typed_edges": len(typed),
+            "predicates": dict(sorted(by_pred.items())),
+            "predicate_prefixes": PREDICATE_PREFIXES,
         },
         "nodes": node_list,
         "edges": edges,

@@ -12,6 +12,14 @@ environment in the text):
                                  persona's system prompt. It is a tracked file,
                                  so it is covered by the signed manifest and
                                  personas verify it before use.
+  src/common/glossary_scheme.json  (2026-12-21) the acronyms and platform terms
+                                 as data: the "platform" and "acronyms" concept
+                                 schemes of the one governed scheme
+                                 (second_brain.semantic.scheme). It sits in
+                                 src/common/ because the runner and poller
+                                 images copy src/ but never docs/. Only this
+                                 file is new: GLOSSARY.md, the rules block and
+                                 the pamphlet text do not change.
   --pamphlet                     the appendix render-onboarding.sh puts into
                                  every account's pamphlet ({{GLOSSARY}})
   --profile NAME                 the slice a deployment profile receives; the
@@ -19,7 +27,7 @@ environment in the text):
                                  decide its scopes (glossary.yaml profile_scopes)
 
 Usage:
-  render-glossary.py --write                 regenerate the two tracked outputs
+  render-glossary.py --write                 regenerate the three tracked outputs
   render-glossary.py --check                 exit 1 if the YAML is invalid, a
                                              generated file is stale, or a docs
                                              term is neither defined nor ignored
@@ -55,6 +63,9 @@ REPO = Path(__file__).resolve().parents[1]
 SOURCE = "docs/glossary.yaml"
 GLOSSARY_MD = "docs/GLOSSARY.md"
 RULES_TXT = "src/common/glossary_rules.txt"
+SCHEME_JSON = "src/common/glossary_scheme.json"
+SCHEME_SECTIONS = ("acronyms", "platform")
+SCHEME_FIELDS = ("term", "expansion", "definition", "scope", "aliases", "source")
 PROFILE_DIRS = ("docs/deployment-profiles/profiles", "docs/deployment-profiles/private")
 SECTIONS = (("acronyms", "Acronyms"), ("platform", "Platform terms"), ("rules", "Logic rules"))
 RULES_MAX_LINES = 40
@@ -314,6 +325,30 @@ def render_pamphlet(data: dict, scopes: set[str] | None = None) -> str:
     return "\n".join(out) + "\n"
 
 
+def render_scheme_json(data: dict) -> str:
+    """2026-12-21 (operator: one governed scheme for the glossary and the second brain): the acronyms and the
+    platform terms as plain data, in the order GLOSSARY.md uses. The second-brain scheme loader and the Ask term
+    resolver read this file, never the YAML. It holds only the fields GLOSSARY.md already shows, so it adds no
+    new text to the public tree. No clock, no host: the same YAML gives the same bytes."""
+    out: dict = {"generated_by": "scripts/render-glossary.py", "source": SOURCE}
+    for section in SCHEME_SECTIONS:
+        rows = []
+        for e in sorted(entries(data, section), key=_sort_key):
+            row = {}
+            for k in SCHEME_FIELDS:
+                v = e.get(k)
+                if k == "aliases":
+                    v = [str(a) for a in (v or [])]
+                elif k == "source":
+                    v = dict(sorted(v.items())) if isinstance(v, dict) else None
+                elif isinstance(v, str):
+                    v = " ".join(v.split())
+                row[k] = v
+            rows.append(row)
+        out[section] = rows
+    return json.dumps(out, indent=1, ensure_ascii=False, sort_keys=False) + "\n"
+
+
 # ---------------------------------------------------------------- profiles
 def discover_profiles(repo: Path = REPO) -> dict[str, Path]:
     found: dict[str, Path] = {}
@@ -389,7 +424,7 @@ def uncovered(data: dict, repo: Path = REPO) -> list[tuple[str, int]]:
 
 # ---------------------------------------------------------------- CLI
 def outputs(data: dict) -> dict[str, str]:
-    return {GLOSSARY_MD: render_markdown(data), RULES_TXT: render_rules(data)}
+    return {GLOSSARY_MD: render_markdown(data), RULES_TXT: render_rules(data), SCHEME_JSON: render_scheme_json(data)}
 
 
 def main(argv: list[str] | None = None) -> int:

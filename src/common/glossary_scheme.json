@@ -1,0 +1,2954 @@
+{
+ "generated_by": "scripts/render-glossary.py",
+ "source": "docs/glossary.yaml",
+ "acronyms": [
+  {
+   "term": "ACARS",
+   "expansion": "Aircraft Communications Addressing and Reporting System",
+   "definition": "A text datalink between aircraft and airline operations. The platform receives it locally and from aggregators. It is a hint for gate and phase, never an OOOI authority on its own.",
+   "scope": "aviation",
+   "aliases": [],
+   "source": {
+    "cite": "FAA JO 7340.2 Contractions, ACARS: aircraft communication addressing and reporting system (ICAO contraction); message label conventions are ARINC 618/620, not public",
+    "url": "https://www.faa.gov/air_traffic/publications/atpubs/cnt_html/chap2_section_1.html"
+   }
+  },
+  {
+   "term": "ACH",
+   "expansion": "Automated Clearing House",
+   "definition": "The US batch network for payments from bank to bank, for example payroll and supplier payments. In the CFO profile, a change of bank details needs a signed approval.",
+   "scope": "finance",
+   "aliases": [],
+   "source": {
+    "cite": "Federal Reserve Board, About the FedACH Services",
+    "url": "https://www.federalreserve.gov/paymentsystems/fedach_about.htm"
+   }
+  },
+  {
+   "term": "ACL",
+   "expansion": "Access Control List",
+   "definition": "A list that shows who may read or write a resource.",
+   "scope": "platform",
+   "aliases": [],
+   "source": {
+    "cite": "NIST CSRC Glossary, access control list (FAA JO 7340.2 uses ACL for altimeter check location)",
+    "url": "https://csrc.nist.gov/glossary/term/access_control_list"
+   }
+  },
+  {
+   "term": "ADDS",
+   "expansion": "Aviation Digital Data Service",
+   "definition": "The data service of the Aviation Weather Center. The platform gets METARs and other aviation weather through it.",
+   "scope": "weather",
+   "aliases": [],
+   "source": {
+    "cite": "NWS Aviation Weather Center help, What happened to ADDS? (retired; succeeded by the AWC Data API)",
+    "url": "https://aviationweather.gov/help/"
+   }
+  },
+  {
+   "term": "ADS-B",
+   "expansion": "Automatic Dependent Surveillance-Broadcast",
+   "definition": "Position broadcasts from aircraft. The local antenna and aggregators receive them. They give position only and never assert ON or IN.",
+   "scope": "aviation",
+   "aliases": [],
+   "source": {
+    "cite": "FAA Pilot/Controller Glossary, AUTOMATIC DEPENDENT SURVEILLANCE-BROADCAST (ADS-B)",
+    "url": "https://www.faa.gov/air_traffic/publications/atpubs/pcg_html/glossary-a.html#AUTOMATIC_DEPENDENT_SURVEILLANCE"
+   }
+  },
+  {
+   "term": "ADS-C",
+   "expansion": "Automatic Dependent Surveillance-Contract",
+   "definition": "Position reports that aircraft send by satellite datalink over oceans and remote areas, beyond the range of ground receivers.",
+   "scope": "aviation",
+   "aliases": [],
+   "source": {
+    "cite": "FAA Pilot/Controller Glossary, AUTOMATIC DEPENDENT SURVEILLANCE-CONTRACT (ADS-C)",
+    "url": "https://www.faa.gov/air_traffic/publications/atpubs/pcg_html/glossary-a.html"
+   }
+  },
+  {
+   "term": "ADX",
+   "expansion": "Aeronautical Data Exchange",
+   "definition": "The FAA portal through which data providers, for example the LADD program, grant memberships to their data.",
+   "scope": "aviation",
+   "aliases": [],
+   "source": {
+    "cite": "FAA Aeronautical Data Exchange",
+    "url": "https://adx.faa.gov"
+   }
+  },
+  {
+   "term": "AeroAPI",
+   "expansion": "FlightAware AeroAPI",
+   "definition": "A paid commercial API for flight data. It is the last-resort fallback for gate assignments, with a cap for each leg and for each day.",
+   "scope": "aviation",
+   "aliases": [],
+   "source": {
+    "cite": "FlightAware, AeroAPI product page (the vendor's own definition)",
+    "url": "https://www.flightaware.com/commercial/aeroapi/"
+   }
+  },
+  {
+   "term": "AFP",
+   "expansion": "Airspace Flow Program",
+   "definition": "A TFMS traffic program that meters flights through a constrained block of airspace.",
+   "scope": "aviation",
+   "aliases": [],
+   "source": {
+    "cite": "FAA Pilot/Controller Glossary, AIRSPACE FLOW PROGRAM (AFP)",
+    "url": "https://www.faa.gov/air_traffic/publications/atpubs/pcg_html/glossary-a.html#AIRSPACE_FLOW_PROGRAM_AFP"
+   }
+  },
+  {
+   "term": "AIM",
+   "expansion": "Aeronautical Information Management",
+   "definition": "The FAA service that publishes NOTAMs and aeronautical data. AIM is also short for the Aeronautical Information Manual.",
+   "scope": "aviation",
+   "aliases": [],
+   "source": {
+    "cite": "FAA Pilot/Controller Glossary, AERONAUTICAL INFORMATION MANUAL (AIM); the FAA office name Aeronautical Information Management has no P/CG entry",
+    "url": "https://www.faa.gov/air_traffic/publications/atpubs/pcg_html/glossary-a.html#AERONAUTICAL_INFORMATION_MANUAL_AIM"
+   }
+  },
+  {
+   "term": "AIS",
+   "expansion": "Automatic Identification System (maritime); Aeronautical Information Services (aviation)",
+   "definition": "At sea, AIS is the position and identity broadcasts of vessels. In aviation documents, AIS is the service that publishes aeronautical information.",
+   "scope": "maritime",
+   "aliases": [],
+   "source": {
+    "cite": "USCG Navigation Center, Automatic Identification System overview (maritime sense); aviation sense: FAA P/CG AERONAUTICAL INFORMATION SERVICES (AIS)",
+    "url": "https://www.navcen.uscg.gov/automatic-identification-system-overview"
+   }
+  },
+  {
+   "term": "ANP",
+   "expansion": "Agent Network Protocol",
+   "definition": "An open protocol suite for agent discovery and for messages between organisations. It was researched to link deployments, and it is not deployed.",
+   "scope": "agents",
+   "aliases": [],
+   "source": {
+    "cite": "Agent Network Protocol, the project's specification site",
+    "url": "https://agent-network-protocol.com/"
+   }
+  },
+  {
+   "term": "AP",
+   "expansion": "Accounts Payable",
+   "definition": "What the organisation owes its suppliers. These are bills that it received and that wait for approval and payment.",
+   "scope": "finance",
+   "aliases": [],
+   "source": null
+  },
+  {
+   "term": "APDS",
+   "expansion": "Airport Data Service",
+   "definition": "The STDDS service that carries runway visual range and other airport data.",
+   "scope": "aviation",
+   "aliases": [],
+   "source": {
+    "cite": "FAA SWIM data portal, STDDS Airport Data service (APDS)",
+    "url": "https://aa.data.faa.gov/data/service.jsf?uuid=8b1c1a98-1199-4eff-92f0-d4f7beba06b0"
+   }
+  },
+  {
+   "term": "APREQ",
+   "expansion": "Approval Request",
+   "definition": "A restriction that makes a departure get a release time from the facility that receives the flight (call for release).",
+   "scope": "aviation",
+   "aliases": [],
+   "source": {
+    "cite": "FAA JO 7340.2 Contractions, APREQ: approval request; the P/CG procedure term is CALL FOR RELEASE",
+    "url": "https://www.faa.gov/air_traffic/publications/atpubs/cnt_html/chap2_section_1.html"
+   }
+  },
+  {
+   "term": "APTC",
+   "expansion": "Airport Configuration",
+   "definition": "The TFMS message that gives the active runway configuration and rates of an airport.",
+   "scope": "aviation",
+   "aliases": [],
+   "source": null
+  },
+  {
+   "term": "AR",
+   "expansion": "Accounts Receivable",
+   "definition": "What customers owe the organisation for work that it already invoiced.",
+   "scope": "finance",
+   "aliases": [],
+   "source": {
+    "cite": "IRS Publication 538, Accounting Periods and Methods (accrual method; accounts receivable)",
+    "url": "https://www.irs.gov/publications/p538"
+   }
+  },
+  {
+   "term": "ARM",
+   "expansion": "Advanced RISC Machine",
+   "definition": "The processor family of the edge unit. The platform builds its images for the 64-bit form of ARM.",
+   "scope": "platform",
+   "aliases": [],
+   "source": null
+  },
+  {
+   "term": "ARTCC",
+   "expansion": "Air Route Traffic Control Center",
+   "definition": "An en-route control center. Each ARTCC has a three-letter code that starts with Z.",
+   "scope": "aviation",
+   "aliases": [],
+   "source": {
+    "cite": "FAA Pilot/Controller Glossary, AIR ROUTE TRAFFIC CONTROL CENTER (ARTCC)",
+    "url": "https://www.faa.gov/air_traffic/publications/atpubs/pcg_html/glossary-a.html#AIR_ROUTE_TRAFFIC_CONTROL_CENTER_ARTCC"
+   }
+  },
+  {
+   "term": "ASDE-X",
+   "expansion": "Airport Surface Detection Equipment Model X",
+   "definition": "Surface surveillance at large airports. Its tracks come to the platform through STDDS.",
+   "scope": "aviation",
+   "aliases": [],
+   "source": {
+    "cite": "FAA Pilot/Controller Glossary, AIRPORT SURFACE DETECTION EQUIPMENT (ASDE), ASDE-X",
+    "url": "https://www.faa.gov/air_traffic/publications/atpubs/pcg_html/glossary-a.html#AIRPORT_SURFACE_DETECTION_EQUIPMENT_ASDE"
+   }
+  },
+  {
+   "term": "ATC",
+   "expansion": "Air Traffic Control",
+   "definition": "The FAA service that separates and sequences aircraft. An ATC callsign is the identifier under which a flight is filed and controlled. It can be different from the public flight number.",
+   "scope": "aviation",
+   "aliases": [],
+   "source": {
+    "cite": "FAA Pilot/Controller Glossary, AIR TRAFFIC CONTROL",
+    "url": "https://www.faa.gov/air_traffic/publications/atpubs/pcg_html/glossary-a.html"
+   }
+  },
+  {
+   "term": "ATCSCC",
+   "expansion": "Air Traffic Control System Command Center",
+   "definition": "The FAA national command center that issues advisories and traffic programs.",
+   "scope": "aviation",
+   "aliases": [],
+   "source": {
+    "cite": "FAA Pilot/Controller Glossary, AIR TRAFFIC CONTROL SYSTEM COMMAND CENTER (ATCSCC)",
+    "url": "https://www.faa.gov/air_traffic/publications/atpubs/pcg_html/glossary-a.html#AIR_TRAFFIC_CONTROL_SYSTEM_COMMAND_CENTER_ATCSCC"
+   }
+  },
+  {
+   "term": "ATD-2",
+   "expansion": "Airspace Technology Demonstration 2",
+   "definition": "The NASA demonstration of airport surface operations. It prototyped the TFDM Terminal Publication message schema.",
+   "scope": "aviation",
+   "aliases": [],
+   "source": null
+  },
+  {
+   "term": "ATFM",
+   "expansion": "Air Traffic Flow Management",
+   "definition": "The European and ICAO name for traffic flow measures.",
+   "scope": "aviation",
+   "aliases": [],
+   "source": {
+    "cite": "FAA JO 7340.2 Contractions, ATFM: air traffic flow management (ICAO contraction; ICAO Doc 4444 defines it, not freely published)",
+    "url": "https://www.faa.gov/air_traffic/publications/atpubs/cnt_html/chap2_section_1.html"
+   }
+  },
+  {
+   "term": "AWC",
+   "expansion": "Aviation Weather Center",
+   "definition": "The NWS center that publishes METARs, TAFs and SIGMETs.",
+   "scope": "weather",
+   "aliases": [],
+   "source": {
+    "cite": "NWS Aviation Weather Center, help page",
+    "url": "https://aviationweather.gov/help/"
+   }
+  },
+  {
+   "term": "B2B",
+   "expansion": "Business-to-Business (EUROCONTROL Network Manager web services)",
+   "definition": "The EUROCONTROL interface for flight plans, flow measures and NOTAMs.",
+   "scope": "aviation",
+   "aliases": [],
+   "source": {
+    "cite": "EUROCONTROL, Network Manager business-to-business web services (NM B2B)",
+    "url": "https://www.eurocontrol.int/service/network-manager-business-business-b2b-web-services"
+   }
+  },
+  {
+   "term": "BOM",
+   "expansion": "Bureau of Meteorology",
+   "definition": "The national weather service of Australia.",
+   "scope": "weather",
+   "aliases": [],
+   "source": {
+    "cite": "Bureau of Meteorology, About the Bureau",
+    "url": "https://www.bom.gov.au/inside/index.shtml"
+   }
+  },
+  {
+   "term": "BWI",
+   "expansion": "Baltimore/Washington International Thurgood Marshall Airport",
+   "definition": "One of the three hub airports in the DC area that the platform watches.",
+   "scope": "aviation",
+   "aliases": [
+    "KBWI"
+   ],
+   "source": null
+  },
+  {
+   "term": "CAA",
+   "expansion": "Civil Aviation Authority",
+   "definition": "The UK aviation regulator. Its aircraft register was researched but not integrated.",
+   "scope": "aviation",
+   "aliases": [],
+   "source": {
+    "cite": "UK Civil Aviation Authority, official site",
+    "url": "https://www.caa.co.uk/"
+   }
+  },
+  {
+   "term": "CAAC",
+   "expansion": "Civil Aviation Administration of China",
+   "definition": "The aviation regulator of China. Real-time access to it is restricted.",
+   "scope": "aviation",
+   "aliases": [],
+   "source": {
+    "cite": "Civil Aviation Administration of China, official English site",
+    "url": "https://www.caac.gov.cn/en/"
+   }
+  },
+  {
+   "term": "CalDAV",
+   "expansion": "Calendaring Extensions to WebDAV",
+   "definition": "The standard protocol to read and write calendars on a server. Nextcloud Calendar uses it.",
+   "scope": "scheduling",
+   "aliases": [],
+   "source": {
+    "cite": "IETF RFC 4791, Calendaring Extensions to WebDAV (CalDAV)",
+    "url": "https://www.rfc-editor.org/rfc/rfc4791"
+   }
+  },
+  {
+   "term": "CardDAV",
+   "expansion": "vCard Extensions to WebDAV",
+   "definition": "The standard protocol for address books on a server. Nextcloud Contacts uses it.",
+   "scope": "scheduling",
+   "aliases": [],
+   "source": {
+    "cite": "IETF RFC 6352, CardDAV: vCard Extensions to WebDAV",
+    "url": "https://www.rfc-editor.org/rfc/rfc6352"
+   }
+  },
+  {
+   "term": "CEPT",
+   "expansion": "European Conference of Postal and Telecommunications Administrations",
+   "definition": "The body whose recommendation T/R 61-01 lets a licensed amateur operate temporarily in another country that participates. The international radio gate checks it.",
+   "scope": "platform",
+   "aliases": [],
+   "source": null
+  },
+  {
+   "term": "CFO",
+   "expansion": "Chief Financial Officer",
+   "definition": "The executive who owns the budgets, cash, controls and financial reporting of an organisation. It is also one deployment profile.",
+   "scope": "finance",
+   "aliases": [],
+   "source": null
+  },
+  {
+   "term": "CFR",
+   "expansion": "Code of Federal Regulations",
+   "definition": "US federal regulations. TFRs cite their legal bases as sections of Title 14.",
+   "scope": "aviation",
+   "aliases": [],
+   "source": {
+    "cite": "eCFR, Title 14 Aeronautics and Space (the P/CG uses CFR for CALL FOR RELEASE)",
+    "url": "https://www.ecfr.gov/current/title-14"
+   }
+  },
+  {
+   "term": "CGNAT",
+   "expansion": "Carrier-Grade Network Address Translation",
+   "definition": "A method where an internet provider shares addresses between its customers. It blocks inbound connections to the box.",
+   "scope": "platform",
+   "aliases": [],
+   "source": {
+    "cite": "IETF RFC 6888, Common Requirements for Carrier-Grade NATs",
+    "url": "https://www.rfc-editor.org/rfc/rfc6888"
+   }
+  },
+  {
+   "term": "CIFP",
+   "expansion": "Coded Instrument Flight Procedures",
+   "definition": "The FAA dataset of procedures and runway geometry. The platform uses it to estimate runway arrival times.",
+   "scope": "aviation",
+   "aliases": [],
+   "source": {
+    "cite": "FAA Aeronautical Information Services, Coded Instrument Flight Procedures (FAA JO 7340.2 uses CIFP for cancel IFR flight plan)",
+    "url": "https://www.faa.gov/air_traffic/flight_info/aeronav/digital_products/cifp/"
+   }
+  },
+  {
+   "term": "CMA",
+   "expansion": "China Meteorological Administration",
+   "definition": "The national weather service of China.",
+   "scope": "weather",
+   "aliases": [],
+   "source": {
+    "cite": "China Meteorological Administration, official English site",
+    "url": "https://www.cma.gov.cn/en/"
+   }
+  },
+  {
+   "term": "COGS",
+   "expansion": "Cost of Goods Sold",
+   "definition": "The direct cost of what the organisation sold. For this platform, it is the data and service costs for each trip, for example paid calls for flight data.",
+   "scope": "finance",
+   "aliases": [],
+   "source": {
+    "cite": "IRS Publication 334, Tax Guide for Small Business, Cost of Goods Sold",
+    "url": "https://www.irs.gov/publications/p334"
+   }
+  },
+  {
+   "term": "CoS",
+   "expansion": "Chief of Staff",
+   "definition": "The executive who runs the operating rhythm of the principal: initiatives, decisions, briefs and follow-through. It is a profile of its own, separate from the EA.",
+   "scope": "governance",
+   "aliases": [],
+   "source": null
+  },
+  {
+   "term": "COSO",
+   "expansion": "Committee of Sponsoring Organizations of the Treadway Commission",
+   "definition": "The body whose Internal Control, Integrated Framework is the usual reference to design and assess internal controls.",
+   "scope": "governance",
+   "aliases": [],
+   "source": {
+    "cite": "COSO, Guidance on Internal Control (Internal Control, Integrated Framework)",
+    "url": "https://www.coso.org/guidance-on-ic"
+   }
+  },
+  {
+   "term": "CPDLC",
+   "expansion": "Controller-Pilot Data Link Communications",
+   "definition": "Clearances that are sent as text by datalink. Departure clearances appear in TDLS.",
+   "scope": "aviation",
+   "aliases": [],
+   "source": {
+    "cite": "FAA Pilot/Controller Glossary, CONTROLLER PILOT DATA LINK COMMUNICATIONS (CPDLC)",
+    "url": "https://www.faa.gov/air_traffic/publications/atpubs/pcg_html/glossary-c.html#CONTROLLER_PILOT_DATA_LINK_COMMUNICATIONS_CPDLC"
+   }
+  },
+  {
+   "term": "CPS",
+   "expansion": "Critical Predictability State",
+   "definition": "The deterministic go/no-go score of the platform for ground operations. It has three bands: GREEN, YELLOW and RED.",
+   "scope": "platform",
+   "aliases": [
+    "GREEN",
+    "YELLOW",
+    "RED"
+   ],
+   "source": {
+    "cite": "Platform term: the CPS recompute skill",
+    "path": "src/poller/skills/cps_recompute.py"
+   }
+  },
+  {
+   "term": "CRM",
+   "expansion": "Customer Relationship Management",
+   "definition": "A system of record for clients and contacts. No CRM is connected live.",
+   "scope": "platform",
+   "aliases": [],
+   "source": null
+  },
+  {
+   "term": "CSRF",
+   "expansion": "Cross-Site Request Forgery",
+   "definition": "A web attack that uses a browser that is logged in. Routes that change state have a defence against it.",
+   "scope": "platform",
+   "aliases": [],
+   "source": {
+    "cite": "NIST CSRC Glossary, Cross-site Request Forgery (CSRF)",
+    "url": "https://csrc.nist.gov/glossary/term/cross_site_request_forgery"
+   }
+  },
+  {
+   "term": "CTDI",
+   "expansion": "Corporate Travel Dispatch Intelligence",
+   "definition": "The name of this platform.",
+   "scope": "platform",
+   "aliases": [],
+   "source": {
+    "cite": "Platform name: repository README",
+    "path": "README.md"
+   }
+  },
+  {
+   "term": "CUI",
+   "expansion": "Controlled Unclassified Information",
+   "definition": "A federal marking for sensitive unclassified data. The LADD lists are CUI and never leave the box.",
+   "scope": "platform",
+   "aliases": [],
+   "source": {
+    "cite": "32 CFR 2002.4(h), definition of Controlled Unclassified Information (NARA CUI program)",
+    "url": "https://www.ecfr.gov/current/title-32/section-2002.4"
+   }
+  },
+  {
+   "term": "DAC",
+   "expansion": "Discretionary Access Control",
+   "definition": "Unix owner/group/mode permissions. On this box, DAC is the boundary between accounts, beside the SELinux labels.",
+   "scope": "platform",
+   "aliases": [],
+   "source": null
+  },
+  {
+   "term": "DCA",
+   "expansion": "Ronald Reagan Washington National Airport",
+   "definition": "The DC hub airport closest to the city. Its boards come from MWAA.",
+   "scope": "aviation",
+   "aliases": [
+    "KDCA"
+   ],
+   "source": {
+    "cite": "Metropolitan Washington Airports Authority, Ronald Reagan Washington National Airport official site",
+    "url": "https://www.flyreagan.com/"
+   }
+  },
+  {
+   "term": "DERP",
+   "expansion": "Designated Encrypted Relay for Packets",
+   "definition": "The Tailscale relay servers over TCP 443. Tailscale uses them when two devices cannot connect directly. The OOB shaping puts relay traffic in Best Effort (`vpn.relay_tcp_port`).",
+   "scope": "platform",
+   "aliases": [],
+   "source": null
+  },
+  {
+   "term": "DHCP",
+   "expansion": "Dynamic Host Configuration Protocol",
+   "definition": "The protocol that a network uses to give addresses to devices.",
+   "scope": "platform",
+   "aliases": [],
+   "source": {
+    "cite": "IETF RFC 2131, Dynamic Host Configuration Protocol",
+    "url": "https://www.rfc-editor.org/rfc/rfc2131"
+   }
+  },
+  {
+   "term": "DWD",
+   "expansion": "Deutscher Wetterdienst",
+   "definition": "The national weather service of Germany.",
+   "scope": "weather",
+   "aliases": [],
+   "source": {
+    "cite": "Deutscher Wetterdienst, official site",
+    "url": "https://www.dwd.de/EN/Home/home_node.html"
+   }
+  },
+  {
+   "term": "EA",
+   "expansion": "Executive Assistant",
+   "definition": "The person who runs the calendar, travel, correspondence and documents of a principal. It is also one deployment profile.",
+   "scope": "scheduling",
+   "aliases": [],
+   "source": null
+  },
+  {
+   "term": "EDCT",
+   "expansion": "Expect Departure Clearance Time",
+   "definition": "The takeoff time that a ground delay program assigns to a flight that it holds.",
+   "scope": "aviation",
+   "aliases": [],
+   "source": {
+    "cite": "FAA Pilot/Controller Glossary, EXPECT DEPARTURE CLEARANCE TIME (EDCT) (FAA JO 7340.2 expands it as estimated departure clearance time)",
+    "url": "https://www.faa.gov/air_traffic/publications/atpubs/pcg_html/glossary-e.html#EXPECT_DEPARTURE_CLEARANCE_TIME_EDCT"
+   }
+  },
+  {
+   "term": "EEPROM",
+   "expansion": "Electrically Erasable Programmable Read-Only Memory",
+   "definition": "The small firmware store that holds the boot settings of the edge unit.",
+   "scope": "platform",
+   "aliases": [],
+   "source": {
+    "cite": "NIST CSRC Glossary, Electrically Erasable Programmable Read-Only Memory",
+    "url": "https://csrc.nist.gov/glossary/term/eeprom"
+   }
+  },
+  {
+   "term": "EOBT",
+   "expansion": "Estimated Off-Block Time",
+   "definition": "The planned time for an aircraft to push back from its gate.",
+   "scope": "aviation",
+   "aliases": [],
+   "source": {
+    "cite": "FAA JO 7340.2 Contractions, EOBT: estimated off-block time (ICAO contraction)",
+    "url": "https://www.faa.gov/air_traffic/publications/atpubs/cnt_html/chap2_section_1.html"
+   }
+  },
+  {
+   "term": "ERP",
+   "expansion": "Enterprise Resource Planning",
+   "definition": "An integrated system for the finance, purchasing and operations records of an organisation. It is a source for the CFO profile.",
+   "scope": "finance",
+   "aliases": [],
+   "source": {
+    "cite": "NIST CSRC Glossary, enterprise resource planning",
+    "url": "https://csrc.nist.gov/glossary/term/enterprise_resource_planning"
+   }
+  },
+  {
+   "term": "ET",
+   "expansion": "US Eastern Time (EST in winter, EDT in summer)",
+   "definition": "The platform shows ET only beside UTC, never alone. The host and the containers run on UTC.",
+   "scope": "platform",
+   "aliases": [
+    "EDT",
+    "EST"
+   ],
+   "source": {
+    "cite": "49 CFR 71.4, Eastern zone (US standard time zone boundaries)",
+    "url": "https://www.ecfr.gov/current/title-49/section-71.4"
+   }
+  },
+  {
+   "term": "ETA",
+   "expansion": "Estimated Time of Arrival",
+   "definition": "On a watch, the ETA comes from SWIM only. The order is TBFM first, then TFMS, then FDPS.",
+   "scope": "aviation",
+   "aliases": [],
+   "source": {
+    "cite": "FAA Pilot/Controller Glossary, ESTIMATED TIME OF ARRIVAL (gate for scheduled operators; TBFM ETAs are to the runway threshold or a meter point instead)",
+    "url": "https://www.faa.gov/air_traffic/publications/atpubs/pcg_html/glossary-e.html#ESTIMATED_TIME_OF_ARRIVAL"
+   }
+  },
+  {
+   "term": "FAA",
+   "expansion": "Federal Aviation Administration",
+   "definition": "The US aviation regulator and air navigation provider. It is the source of SWIM, NOTAMs, TFRs and LADD.",
+   "scope": "aviation",
+   "aliases": [],
+   "source": {
+    "cite": "Federal Aviation Administration, About FAA",
+    "url": "https://www.faa.gov/about"
+   }
+  },
+  {
+   "term": "FADT",
+   "expansion": "TFMS slot message (name kept from the old fuel advisory departure procedure)",
+   "definition": "The TFMS message that carries the EDCT of each held flight under a ground delay program.",
+   "scope": "aviation",
+   "aliases": [],
+   "source": null
+  },
+  {
+   "term": "FBO",
+   "expansion": "Fixed-Base Operator",
+   "definition": "The private-aviation terminal and service provider at an airport. Aircraft that arrive at an FBO usually fly under their own registration. The platform withholds such aircraft by default.",
+   "scope": "aviation",
+   "aliases": [],
+   "source": {
+    "cite": "FAA Pilot/Controller Glossary has no entry; FAA Advisory Circular 150/5190-7, Minimum Standards for Commercial Aeronautical Activities, uses fixed-base operator (FBO)",
+    "url": "https://www.faa.gov/airports/resources/advisory_circulars"
+   }
+  },
+  {
+   "term": "FCC",
+   "expansion": "Federal Communications Commission",
+   "definition": "The US regulator of radio licences. Its Universal Licensing System data is the authority for the operator's amateur licence in a radio transmit approval.",
+   "scope": "platform",
+   "aliases": [],
+   "source": {
+    "cite": "FCC ULS public access downloads",
+    "url": "https://data.fcc.gov/download/pub/uls/complete/l_amat.zip"
+   }
+  },
+  {
+   "term": "FDC",
+   "expansion": "Flight Data Center",
+   "definition": "FDC NOTAMs carry regulatory items, for example TFRs and procedure changes.",
+   "scope": "aviation",
+   "aliases": [],
+   "source": {
+    "cite": "FAA Pilot/Controller Glossary, NOTICE TO AIRMEN (NOTAM): FDC NOTAM",
+    "url": "https://www.faa.gov/air_traffic/publications/atpubs/pcg_html/glossary-n.html#NOTICE_TO_AIRMEN_NOTAM"
+   }
+  },
+  {
+   "term": "FDPS",
+   "expansion": "Flight Data Publication Service",
+   "definition": "The SWIM feed of en-route flight plans and tracks (SFDPS is its full name). It is a tail authority.",
+   "scope": "aviation",
+   "aliases": [
+    "SFDPS"
+   ],
+   "source": {
+    "cite": "FAA SWIM, SWIM Flight Data Publication Service (SFDPS) (FAA JO 7340.2's FDPS is the ICAO flight data processing system)",
+    "url": "https://www.faa.gov/air_traffic/technology/swim/sfdps"
+   }
+  },
+  {
+   "term": "FIDO",
+   "expansion": "Fast IDentity Online",
+   "definition": "Standards for hardware security keys (FIDO2 is the current one) for logins and SSH keys.",
+   "scope": "platform",
+   "aliases": [
+    "FIDO2"
+   ],
+   "source": {
+    "cite": "FIDO Alliance, specifications (FAA JO 7340.2 uses FIDO for Flight Inspection District Office)",
+    "url": "https://fidoalliance.org/specifications/"
+   }
+  },
+  {
+   "term": "FIDS",
+   "expansion": "Flight Information Display System",
+   "definition": "The public departure and arrival boards of an airport. Here they give gate, terminal and baggage only, never times, status or tail.",
+   "scope": "aviation",
+   "aliases": [],
+   "source": null
+  },
+  {
+   "term": "FIXM",
+   "expansion": "Flight Information Exchange Model",
+   "definition": "The XML standard in which FDPS flight data arrives.",
+   "scope": "aviation",
+   "aliases": [],
+   "source": {
+    "cite": "FIXM, Flight Information Exchange Model home",
+    "url": "https://www.fixm.aero/"
+   }
+  },
+  {
+   "term": "FNS",
+   "expansion": "Federal NOTAM System",
+   "definition": "The FAA feed for NOTAM distribution. The platform receives it over SWIM as AIM FNS.",
+   "scope": "aviation",
+   "aliases": [
+    "AIM-FNS"
+   ],
+   "source": {
+    "cite": "FAA SWIM data portal, Notice to Airmen (NOTAMs) Java Service: Federal NOTAM System",
+    "url": "https://aa.data.faa.gov/data/service.jsf?uuid=08c4033e-5faf-421f-b235-71f28ca5d8d9"
+   }
+  },
+  {
+   "term": "FQDN",
+   "expansion": "Fully Qualified Domain Name",
+   "definition": "A complete host name that includes its domain.",
+   "scope": "platform",
+   "aliases": [],
+   "source": {
+    "cite": "IETF RFC 9499, DNS Terminology (fully qualified domain name)",
+    "url": "https://www.rfc-editor.org/rfc/rfc9499"
+   }
+  },
+  {
+   "term": "FR24",
+   "expansion": "Flightradar24",
+   "definition": "A commercial ADS-B aggregator that the local receiver feeds.",
+   "scope": "aviation",
+   "aliases": [],
+   "source": {
+    "cite": "Flightradar24, About (the operator's own description)",
+    "url": "https://www.flightradar24.com/about"
+   }
+  },
+  {
+   "term": "FRZ",
+   "expansion": "Flight Restricted Zone",
+   "definition": "The inner, most restricted ring of airspace around Washington DC.",
+   "scope": "aviation",
+   "aliases": [],
+   "source": {
+    "cite": "14 CFR 93.335, Washington, DC Metropolitan Area Flight Restricted Zone (DC FRZ)",
+    "url": "https://www.ecfr.gov/current/title-14/section-93.335"
+   }
+  },
+  {
+   "term": "FTL",
+   "expansion": "Faster Than Light (Pi-hole's DNS engine)",
+   "definition": "The DNS server inside Pi-hole. It forwards to the local recursive resolver.",
+   "scope": "platform",
+   "aliases": [],
+   "source": {
+    "cite": "Pi-hole documentation, FTLDNS",
+    "url": "https://docs.pi-hole.net/ftldns/"
+   }
+  },
+  {
+   "term": "GAAP",
+   "expansion": "Generally Accepted Accounting Principles",
+   "definition": "The US accounting rules for the preparation of financial statements.",
+   "scope": "finance",
+   "aliases": [],
+   "source": {
+    "cite": "SEC Investor.gov glossary, Generally Accepted Accounting Principles (GAAP)",
+    "url": "https://www.investor.gov/introduction-investing/investing-basics/glossary/generally-accepted-accounting-principles-gaap"
+   }
+  },
+  {
+   "term": "GADV",
+   "expansion": "General Advisory",
+   "definition": "A free-text TFMS advisory from the command center.",
+   "scope": "aviation",
+   "aliases": [],
+   "source": null
+  },
+  {
+   "term": "GDP",
+   "expansion": "Ground Delay Program",
+   "definition": "A traffic program that holds flights at their origins and assigns EDCTs.",
+   "scope": "aviation",
+   "aliases": [],
+   "source": {
+    "cite": "FAA Pilot/Controller Glossary, GROUND DELAY PROGRAM (GDP)",
+    "url": "https://www.faa.gov/air_traffic/publications/atpubs/pcg_html/glossary-g.html#GROUND_DELAY_PROGRAM_GDP"
+   }
+  },
+  {
+   "term": "GGUF",
+   "expansion": "GPT-Generated Unified Format",
+   "definition": "The file format of the weights of the local language model.",
+   "scope": "platform",
+   "aliases": [],
+   "source": null
+  },
+  {
+   "term": "GIN",
+   "expansion": "Generalized Inverted Index",
+   "definition": "A PostgreSQL index type for full-text search of the vault.",
+   "scope": "platform",
+   "aliases": [],
+   "source": {
+    "cite": "PostgreSQL 16 documentation, GIN Indexes",
+    "url": "https://www.postgresql.org/docs/16/gin.html"
+   }
+  },
+  {
+   "term": "GL",
+   "expansion": "General Ledger",
+   "definition": "The complete record of the accounts of an organisation. Every transaction posts to it.",
+   "scope": "finance",
+   "aliases": [],
+   "source": null
+  },
+  {
+   "term": "GPG",
+   "expansion": "GNU Privacy Guard",
+   "definition": "The signature tool. The operator's key signs commits and the repository manifest.",
+   "scope": "platform",
+   "aliases": [],
+   "source": {
+    "cite": "GnuPG project home",
+    "url": "https://www.gnupg.org/"
+   }
+  },
+  {
+   "term": "GPS",
+   "expansion": "Global Positioning System",
+   "definition": "A satellite system for position and time. It sets the locations of receivers.",
+   "scope": "platform",
+   "aliases": [],
+   "source": {
+    "cite": "FAA Pilot/Controller Glossary, GLOBAL POSITIONING SYSTEM (GPS)",
+    "url": "https://www.faa.gov/air_traffic/publications/atpubs/pcg_html/glossary-g.html#GLOBAL_POSITIONING_SYSTEM_GPS"
+   }
+  },
+  {
+   "term": "GS",
+   "expansion": "Ground Stop",
+   "definition": "A traffic program that stops departures to an airport until it is lifted.",
+   "scope": "aviation",
+   "aliases": [],
+   "source": {
+    "cite": "FAA Pilot/Controller Glossary, GROUND STOP (GS)",
+    "url": "https://www.faa.gov/air_traffic/publications/atpubs/pcg_html/glossary-g.html#GROUND_STOP_GS"
+   }
+  },
+  {
+   "term": "GUFI",
+   "expansion": "Globally Unique Flight Identifier",
+   "definition": "The SWIM key for one flight instance across feeds.",
+   "scope": "aviation",
+   "aliases": [],
+   "source": {
+    "cite": "FAA SWIM, SFDPS (GUFI generation); defined in FIXM and ICAO FF-ICE",
+    "url": "https://www.faa.gov/air_traffic/technology/swim/sfdps"
+   }
+  },
+  {
+   "term": "HEMS",
+   "expansion": "Helicopter Emergency Medical Services",
+   "definition": "Medical helicopter operations.",
+   "scope": "aviation",
+   "aliases": [],
+   "source": null
+  },
+  {
+   "term": "HFDL",
+   "expansion": "High Frequency Data Link",
+   "definition": "ACARS over HF radio. Oceanic and remote aircraft use it.",
+   "scope": "aviation",
+   "aliases": [],
+   "source": null
+  },
+  {
+   "term": "HMAC",
+   "expansion": "keyed-hash message authentication code",
+   "definition": "A keyed hash. The demo scrub uses it to derive synthetic registrations and per-leg time offsets, so nobody can compute either of them without the key.",
+   "scope": "platform",
+   "aliases": [],
+   "source": {
+    "cite": "NIST FIPS 198-1, The Keyed-Hash Message Authentication Code",
+    "url": "https://csrc.nist.gov/pubs/fips/198-1/final"
+   }
+  },
+  {
+   "term": "HOT update",
+   "expansion": "Heap-Only Tuple update",
+   "definition": "A PostgreSQL row update that does not write to indexes when no indexed column changes.",
+   "scope": "platform",
+   "aliases": [],
+   "source": {
+    "cite": "PostgreSQL 16 documentation, Heap-Only Tuples (HOT)",
+    "url": "https://www.postgresql.org/docs/16/storage-hot.html"
+   }
+  },
+  {
+   "term": "IAD",
+   "expansion": "Washington Dulles International Airport",
+   "definition": "The main international airport of the DC area. Its boards come from MWAA.",
+   "scope": "aviation",
+   "aliases": [
+    "KIAD"
+   ],
+   "source": {
+    "cite": "Metropolitan Washington Airports Authority, Washington Dulles International Airport official site",
+    "url": "https://www.flydulles.com/"
+   }
+  },
+  {
+   "term": "IATA",
+   "expansion": "International Air Transport Association",
+   "definition": "The airline body that sets the two-letter airline codes and the three-letter airport codes.",
+   "scope": "aviation",
+   "aliases": [],
+   "source": {
+    "cite": "IATA, About us",
+    "url": "https://www.iata.org/en/about/"
+   }
+  },
+  {
+   "term": "iCalendar",
+   "expansion": "Internet Calendaring and Scheduling Core Object Specification",
+   "definition": "The file format for calendar events and invitations. CalDAV carries it.",
+   "scope": "scheduling",
+   "aliases": [
+    "ICS"
+   ],
+   "source": {
+    "cite": "IETF RFC 5545, Internet Calendaring and Scheduling Core Object Specification (iCalendar)",
+    "url": "https://www.rfc-editor.org/rfc/rfc5545"
+   }
+  },
+  {
+   "term": "ICAO",
+   "expansion": "International Civil Aviation Organization",
+   "definition": "The UN aviation body that sets the three-letter airline codes, the four-letter airport codes and the 24-bit aircraft addresses.",
+   "scope": "aviation",
+   "aliases": [],
+   "source": {
+    "cite": "ICAO, About ICAO (also FAA P/CG INTERNATIONAL CIVIL AVIATION ORGANIZATION)",
+    "url": "https://www.icao.int/about-icao"
+   }
+  },
+  {
+   "term": "ICFR",
+   "expansion": "Internal Control over Financial Reporting",
+   "definition": "The controls that give reasonable assurance that financial reports are reliable.",
+   "scope": "finance",
+   "aliases": [],
+   "source": {
+    "cite": "eCFR 17 CFR 240.13a-15(f), definition of internal control over financial reporting",
+    "url": "https://www.ecfr.gov/current/title-17/section-240.13a-15"
+   }
+  },
+  {
+   "term": "ICMP",
+   "expansion": "Internet Control Message Protocol",
+   "definition": "Network control messages, for example ping.",
+   "scope": "platform",
+   "aliases": [],
+   "source": {
+    "cite": "IETF RFC 792, Internet Control Message Protocol",
+    "url": "https://www.rfc-editor.org/rfc/rfc792"
+   }
+  },
+  {
+   "term": "IN",
+   "expansion": "In the gate",
+   "definition": "OOOI phase 4: arrival at the gate. Only a SWIM source asserts this phase.",
+   "scope": "aviation",
+   "aliases": [],
+   "source": {
+    "cite": "14 CFR 234.4, actual arrival time (gate) in on-time reporting",
+    "url": "https://www.ecfr.gov/current/title-14/section-234.4"
+   }
+  },
+  {
+   "term": "ITU",
+   "expansion": "International Telecommunication Union",
+   "definition": "The UN agency whose Radio Regulations set the worldwide rules for radio. These rules include the series of amateur call signs and the distress principle.",
+   "scope": "platform",
+   "aliases": [],
+   "source": null
+  },
+  {
+   "term": "ITWS",
+   "expansion": "Integrated Terminal Weather System",
+   "definition": "The terminal weather products of the FAA that the platform receives over SWIM.",
+   "scope": "weather",
+   "aliases": [],
+   "source": {
+    "cite": "FAA, Integrated Terminal Weather System (ITWS)",
+    "url": "https://www.faa.gov/air_traffic/technology/itws"
+   }
+  },
+  {
+   "term": "JASDAT",
+   "expansion": "Japan AIS Data Tool",
+   "definition": "The NOTAM and aeronautical data service of Japan. It is integrated, but it waits for credentials.",
+   "scope": "aviation",
+   "aliases": [],
+   "source": null
+  },
+  {
+   "term": "JCAB",
+   "expansion": "Japan Civil Aviation Bureau",
+   "definition": "The civil aviation regulator of Japan, part of MLIT. It runs JASDAT, the aeronautical data service.",
+   "scope": "aviation",
+   "aliases": [],
+   "source": {
+    "cite": "Data sources guide: JASDAT",
+    "path": "docs/DATA_SOURCES.md"
+   }
+  },
+  {
+   "term": "JMA",
+   "expansion": "Japan Meteorological Agency",
+   "definition": "The national weather service of Japan.",
+   "scope": "weather",
+   "aliases": [],
+   "source": {
+    "cite": "Japan Meteorological Agency, official English site",
+    "url": "https://www.jma.go.jp/jma/indexe.html"
+   }
+  },
+  {
+   "term": "KMA",
+   "expansion": "Korea Meteorological Administration",
+   "definition": "The national weather service of South Korea.",
+   "scope": "weather",
+   "aliases": [],
+   "source": {
+    "cite": "Korea Meteorological Administration, official English site",
+    "url": "https://www.kma.go.kr/eng/index.jsp"
+   }
+  },
+  {
+   "term": "KPI",
+   "expansion": "Key Performance Indicator",
+   "definition": "A measure that an organisation chooses to show if it meets an objective.",
+   "scope": "governance",
+   "aliases": [],
+   "source": {
+    "cite": "NIST CSRC Glossary, key performance indicator",
+    "url": "https://csrc.nist.gov/glossary/term/key_performance_indicator"
+   }
+  },
+  {
+   "term": "LADD",
+   "expansion": "Limiting Aircraft Data Displayed",
+   "definition": "The FAA privacy program. Listed aircraft are one withheld category. The internal panel shows them only to a holder of an aircraft pass or the master token. Otherwise, the platform withholds them and only counts them.",
+   "scope": "aviation",
+   "aliases": [],
+   "source": {
+    "cite": "FAA, Limiting Aircraft Data Displayed (LADD) program",
+    "url": "https://www.faa.gov/pilots/ladd"
+   }
+  },
+  {
+   "term": "LLM",
+   "expansion": "Large Language Model",
+   "definition": "A model that generates text. The local one runs on the box, and the cloud ones are agents.",
+   "scope": "agents",
+   "aliases": [],
+   "source": {
+    "cite": "NIST CSRC Glossary, large language model",
+    "url": "https://csrc.nist.gov/glossary/term/large_language_model"
+   }
+  },
+  {
+   "term": "MARC",
+   "expansion": "Maryland Area Regional Commuter",
+   "definition": "The commuter rail service of Maryland into Washington Union Station.",
+   "scope": "rail",
+   "aliases": [],
+   "source": {
+    "cite": "Maryland Transit Administration, MARC Train",
+    "url": "https://www.mta.maryland.gov/marc-train"
+   }
+  },
+  {
+   "term": "MCP",
+   "expansion": "Model Context Protocol",
+   "definition": "The tool protocol that cloud agents use to reach the platform through the agent gateway.",
+   "scope": "agents",
+   "aliases": [],
+   "source": {
+    "cite": "Model Context Protocol, specification (latest)",
+    "url": "https://modelcontextprotocol.io/specification/latest"
+   }
+  },
+  {
+   "term": "METAR",
+   "expansion": "Aviation Routine Weather Report",
+   "definition": "The routine hourly airport weather observation.",
+   "scope": "weather",
+   "aliases": [],
+   "source": {
+    "cite": "FAA AIM 7-1-28, Key to Aviation Routine Weather Report (METAR); FAA JO 7340.2 marks METAR an ICAO contraction",
+    "url": "https://www.faa.gov/air_traffic/publications/atpubs/aim_html/chap7_section_1.html#7-1-28"
+   }
+  },
+  {
+   "term": "MFX",
+   "expansion": "Meter fix (TBFM message tag)",
+   "definition": "The TBFM tag for the meter fix of an arrival. The meter fix is the constraint point where TBFM computes the ETA and schedules the STA. The field eta_mfx is the ETA at that fix, and the field eta_rwy is the ETA at the runway threshold. The platform adds the transit time from fix to runway only to a meter-fix ETA.",
+   "scope": "aviation",
+   "aliases": [],
+   "source": {
+    "cite": "FAA Pilot/Controller Glossary, METERING FIX (P/CG term; TBFM and FAA JO 7210.3 18-25 say meter fix; MFX itself is a TBFM message tag, not an FAA or ICAO contraction)",
+    "url": "https://www.faa.gov/air_traffic/publications/atpubs/pcg_html/glossary-m.html#METERING_FIX"
+   }
+  },
+  {
+   "term": "MIT",
+   "expansion": "Miles-in-Trail",
+   "definition": "A restriction that keeps a set distance between flights on a route.",
+   "scope": "aviation",
+   "aliases": [],
+   "source": {
+    "cite": "FAA JO 7210.3, 18-7 Traffic Management Initiatives: Miles-in-trail (MIT)",
+    "url": "https://www.faa.gov/air_traffic/publications/atpubs/foa_html/chap18_section_7.html"
+   }
+  },
+  {
+   "term": "ML-DSA",
+   "expansion": "Module-Lattice-Based Digital Signature Algorithm",
+   "definition": "The post-quantum signature that NIST standardised (FIPS 204, from Dilithium). OpenSSH 10.6 pairs ML-DSA-44 with Ed25519 for host keys and user keys. GnuPG has no ML-DSA signatures yet.",
+   "scope": "platform",
+   "aliases": [],
+   "source": {
+    "cite": "NIST FIPS 204, Module-Lattice-Based Digital Signature Standard",
+    "url": "https://csrc.nist.gov/pubs/fips/204/final"
+   }
+  },
+  {
+   "term": "ML-KEM",
+   "expansion": "Module-Lattice-Based Key-Encapsulation Mechanism",
+   "definition": "The post-quantum key exchange that NIST standardised (FIPS 203, from Kyber). The box pairs ML-KEM-768 with X25519 as a hybrid for TLS and SSH.",
+   "scope": "platform",
+   "aliases": [],
+   "source": {
+    "cite": "NIST FIPS 203, Module-Lattice-Based Key-Encapsulation Mechanism Standard",
+    "url": "https://csrc.nist.gov/pubs/fips/203/final"
+   }
+  },
+  {
+   "term": "MLAT",
+   "expansion": "Multilateration",
+   "definition": "A position that a computer calculates from the times when one signal reaches several receivers.",
+   "scope": "aviation",
+   "aliases": [],
+   "source": null
+  },
+  {
+   "term": "MMSI",
+   "expansion": "Maritime Mobile Service Identity",
+   "definition": "The nine-digit radio identity of a vessel. AIS carries it.",
+   "scope": "maritime",
+   "aliases": [],
+   "source": {
+    "cite": "USCG Navigation Center, Maritime Mobile Service Identity",
+    "url": "https://www.navcen.uscg.gov/maritime-mobile-service-identity"
+   }
+  },
+  {
+   "term": "MWAA",
+   "expansion": "Metropolitan Washington Airports Authority",
+   "definition": "The operator of DCA and IAD. It publishes their FIDS boards.",
+   "scope": "aviation",
+   "aliases": [],
+   "source": {
+    "cite": "Metropolitan Washington Airports Authority, official site",
+    "url": "https://www.mwaa.com/"
+   }
+  },
+  {
+   "term": "NAIPS",
+   "expansion": "National Aeronautical Information Processing System",
+   "definition": "The NOTAM and briefing system of Airservices Australia. It was only researched.",
+   "scope": "aviation",
+   "aliases": [],
+   "source": {
+    "cite": "Airservices Australia, NAIPS Internet Service",
+    "url": "https://www.airservicesaustralia.com/naips/"
+   }
+  },
+  {
+   "term": "NAS",
+   "expansion": "National Airspace System",
+   "definition": "The US airspace and its services. NAS Status is the FAA feed of airport delays and programs.",
+   "scope": "aviation",
+   "aliases": [],
+   "source": {
+    "cite": "FAA Pilot/Controller Glossary, NATIONAL AIRSPACE SYSTEM",
+    "url": "https://www.faa.gov/air_traffic/publications/atpubs/pcg_html/glossary-n.html#NATIONAL_AIRSPACE_SYSTEM"
+   }
+  },
+  {
+   "term": "NDRB",
+   "expansion": "National Data Release Board",
+   "definition": "The FAA board that approves the release of sensitive SWIM data.",
+   "scope": "aviation",
+   "aliases": [],
+   "source": {
+    "cite": "FAA Notice 1200.22 (amends FAA Order 1200.22E): NAS Data Release Board (NDRB)",
+    "url": "https://www.faa.gov/documentLibrary/media/Notice/%4E1200.22_Continuation_of_Multiple_Pen_and_Ink_Changes_to_FAA_Order_1200.22E_(17_Jul_2025)_AJR-2.pdf"
+   }
+  },
+  {
+   "term": "NEC",
+   "expansion": "Northeast Corridor",
+   "definition": "The main line of Amtrak from Washington to Boston.",
+   "scope": "rail",
+   "aliases": [],
+   "source": null
+  },
+  {
+   "term": "NFC",
+   "expansion": "Near-Field Communication",
+   "definition": "Short-range radio that some hardware security keys use.",
+   "scope": "platform",
+   "aliases": [],
+   "source": {
+    "cite": "NIST CSRC Glossary, Near Field Communication (NFC)",
+    "url": "https://csrc.nist.gov/glossary/term/near_field_communication"
+   }
+  },
+  {
+   "term": "NFS",
+   "expansion": "Network File System",
+   "definition": "A protocol for network file shares. No NFS share is mounted on the box.",
+   "scope": "platform",
+   "aliases": [],
+   "source": {
+    "cite": "IETF RFC 7530, Network File System (NFS) Version 4 Protocol",
+    "url": "https://www.rfc-editor.org/rfc/rfc7530"
+   }
+  },
+  {
+   "term": "NMS",
+   "expansion": "NOTAM Management Service",
+   "definition": "The FAA NOTAM system and its API. Older documents also use the letters NMS for the SWIM subscription service.",
+   "scope": "aviation",
+   "aliases": [],
+   "source": {
+    "cite": "FAA JO 7340.2 Contractions, NMS: NOTAM Management Service",
+    "url": "https://www.faa.gov/air_traffic/publications/atpubs/cnt_html/chap2_section_1.html"
+   }
+  },
+  {
+   "term": "NOTAM",
+   "expansion": "Notice to Airmen",
+   "definition": "A published notice of a hazard, a closure or a restriction.",
+   "scope": "aviation",
+   "aliases": [],
+   "source": {
+    "cite": "FAA Pilot/Controller Glossary, NOTICE TO AIRMEN (NOTAM); FAA JO 7340.2 marks NOTAM an ICAO contraction; Notice to Air Missions was a former FAA expansion",
+    "url": "https://www.faa.gov/air_traffic/publications/atpubs/pcg_html/glossary-n.html#NOTICE_TO_AIRMEN_NOTAM"
+   }
+  },
+  {
+   "term": "NTS",
+   "expansion": "Network Time Security",
+   "definition": "Network time with authentication. The box serves it with chrony.",
+   "scope": "platform",
+   "aliases": [],
+   "source": {
+    "cite": "IETF RFC 8915, Network Time Security for the Network Time Protocol",
+    "url": "https://www.rfc-editor.org/rfc/rfc8915"
+   }
+  },
+  {
+   "term": "NTS-KE",
+   "expansion": "Network Time Security Key Establishment",
+   "definition": "The TLS handshake (tcp/4460) that a client uses to get NTS keys before it uses authenticated NTP.",
+   "scope": "platform",
+   "aliases": [],
+   "source": {
+    "cite": "IETF RFC 8915, Network Time Security for the Network Time Protocol",
+    "url": "https://www.rfc-editor.org/rfc/rfc8915"
+   }
+  },
+  {
+   "term": "NWS",
+   "expansion": "National Weather Service",
+   "definition": "The US weather service. It is the source of alerts and forecasts.",
+   "scope": "weather",
+   "aliases": [],
+   "source": {
+    "cite": "National Weather Service, About the NWS",
+    "url": "https://www.weather.gov/about/"
+   }
+  },
+  {
+   "term": "NWWS",
+   "expansion": "NOAA Weather Wire Service",
+   "definition": "The NWS product stream. NWWS-OI is its open internet interface, and XMPP carries it to the platform.",
+   "scope": "weather",
+   "aliases": [
+    "NWWS-OI"
+   ],
+   "source": {
+    "cite": "National Weather Service, NOAA Weather Wire Service",
+    "url": "https://www.weather.gov/nwws/"
+   }
+  },
+  {
+   "term": "OAuth",
+   "expansion": "Open Authorization",
+   "definition": "The delegated login standard that the agent gateway uses to link the agent of a vendor one time, with operator consent.",
+   "scope": "agents",
+   "aliases": [],
+   "source": {
+    "cite": "IETF RFC 6749, The OAuth 2.0 Authorization Framework",
+    "url": "https://www.rfc-editor.org/rfc/rfc6749"
+   }
+  },
+  {
+   "term": "OCR",
+   "expansion": "Optical Character Recognition",
+   "definition": "A method that changes a scanned page into text. Paperless-ngx runs it only when a document has no text layer.",
+   "scope": "office",
+   "aliases": [],
+   "source": null
+  },
+  {
+   "term": "OFF",
+   "expansion": "Off the ground",
+   "definition": "OOOI phase 2: takeoff.",
+   "scope": "aviation",
+   "aliases": [],
+   "source": {
+    "cite": "FAA Pilot/Controller Glossary, DEPARTURE TIME (the time an aircraft becomes airborne)",
+    "url": "https://www.faa.gov/air_traffic/publications/atpubs/pcg_html/glossary-d.html#DEPARTURE_TIME"
+   }
+  },
+  {
+   "term": "OIDC",
+   "expansion": "OpenID Connect",
+   "definition": "An identity layer on top of OAuth. It is the planned single sign-on for the office apps, with Nextcloud as the provider, and it is not deployed.",
+   "scope": "office",
+   "aliases": [],
+   "source": {
+    "cite": "OpenID Foundation, OpenID Connect Core 1.0",
+    "url": "https://openid.net/specs/openid-connect-core-1_0.html"
+   }
+  },
+  {
+   "term": "OKR",
+   "expansion": "Objectives and Key Results",
+   "definition": "A method to set goals: a few objectives, and key results that measure each objective. The CoS profile keeps them in a register.",
+   "scope": "governance",
+   "aliases": [],
+   "source": null
+  },
+  {
+   "term": "ON",
+   "expansion": "On the ground",
+   "definition": "OOOI phase 3: landing. Only a SWIM source asserts this phase.",
+   "scope": "aviation",
+   "aliases": [],
+   "source": {
+    "cite": "FAA Pilot/Controller Glossary, ARRIVAL TIME (the time an aircraft touches down)",
+    "url": "https://www.faa.gov/air_traffic/publications/atpubs/pcg_html/glossary-a.html#ARRIVAL_TIME"
+   }
+  },
+  {
+   "term": "OOB",
+   "expansion": "Out-of-Band",
+   "definition": "The narrow management channel that a lockdown opens (docs/LOCKDOWN_OOB.md). The first part is the configured VPN (Tailscale by default), pinned to a configured uplink. That uplink has a 2 Mbit/s hard cap and gives the VPN first priority, and the VPN stays usable down to 256 kbit/s. The second part is a tailnet-only sshd with pinned keys. The third part is GPG-signed break-glass commands.",
+   "scope": "platform",
+   "aliases": [],
+   "source": null
+  },
+  {
+   "term": "OOOI",
+   "expansion": "Out, Off, On, In",
+   "definition": "The four phase times of a flight leg: gate departure, takeoff, landing and gate arrival.",
+   "scope": "aviation",
+   "aliases": [],
+   "source": {
+    "cite": "14 CFR 234.4, on-time reporting of actual gate departure and arrival and wheels-off and wheels-on times (no FAA or ICAO entry defines the acronym)",
+    "url": "https://www.ecfr.gov/current/title-14/section-234.4"
+   }
+  },
+  {
+   "term": "OSM",
+   "expansion": "OpenStreetMap",
+   "definition": "The open map that supplies tiles and Overpass geometry (FBO polygons, aeroways) to the map and the geofencing. OSM sees only the site origin.",
+   "scope": "platform",
+   "aliases": [],
+   "source": {
+    "cite": "OpenStreetMap, About",
+    "url": "https://www.openstreetmap.org/about"
+   }
+  },
+  {
+   "term": "OTP",
+   "expansion": "One-Time Password",
+   "definition": "A short-lived login code. The box stores no OTP seed.",
+   "scope": "platform",
+   "aliases": [],
+   "source": {
+    "cite": "NIST CSRC Glossary, One-time password",
+    "url": "https://csrc.nist.gov/glossary/term/one_time_password"
+   }
+  },
+  {
+   "term": "OUT",
+   "expansion": "Out of the gate",
+   "definition": "OOOI phase 1: the aircraft leaves its gate.",
+   "scope": "aviation",
+   "aliases": [],
+   "source": {
+    "cite": "14 CFR 234.4, actual departure time (gate) in on-time reporting",
+    "url": "https://www.ecfr.gov/current/title-14/section-234.4"
+   }
+  },
+  {
+   "term": "PAT",
+   "expansion": "Personal Access Token",
+   "definition": "A long-lived API token for one user account, for example a code host token.",
+   "scope": "platform",
+   "aliases": [],
+   "source": null
+  },
+  {
+   "term": "PCT",
+   "expansion": "Potomac TRACON",
+   "definition": "The approach control facility for the Washington and Baltimore airports.",
+   "scope": "aviation",
+   "aliases": [],
+   "source": null
+  },
+  {
+   "term": "per diem",
+   "expansion": "per diem allowance",
+   "definition": "The daily allowance for lodging, meals and incidentals on a trip. GSA publishes the US federal rates.",
+   "scope": "finance",
+   "aliases": [],
+   "source": {
+    "cite": "US General Services Administration, Per diem rates",
+    "url": "https://www.gsa.gov/travel/plan-book/per-diem-rates"
+   }
+  },
+  {
+   "term": "PIA",
+   "expansion": "Privacy ICAO Address",
+   "definition": "An FAA program that gives an aircraft a temporary address. This address has no link to the registration of the aircraft.",
+   "scope": "aviation",
+   "aliases": [],
+   "source": {
+    "cite": "FAA, Privacy ICAO Address (PIA) program",
+    "url": "https://www.faa.gov/air_traffic/technology/equipadsb/privacy"
+   }
+  },
+  {
+   "term": "PII",
+   "expansion": "Personally Identifiable Information",
+   "definition": "Data that identifies a person. The scrub gate blocks it.",
+   "scope": "platform",
+   "aliases": [],
+   "source": {
+    "cite": "NIST CSRC Glossary, personally identifiable information (PII)",
+    "url": "https://csrc.nist.gov/glossary/term/personally_identifiable_information"
+   }
+  },
+  {
+   "term": "PIV",
+   "expansion": "Personal Identity Verification",
+   "definition": "A smart card standard for keys that never leave the card.",
+   "scope": "platform",
+   "aliases": [],
+   "source": {
+    "cite": "NIST CSRC Glossary, Personal Identity Verification (PIV), FIPS 201",
+    "url": "https://csrc.nist.gov/glossary/term/personal_identity_verification"
+   }
+  },
+  {
+   "term": "PKCE",
+   "expansion": "Proof Key for Code Exchange",
+   "definition": "The OAuth step that ties a login code to the client that asked for it.",
+   "scope": "agents",
+   "aliases": [],
+   "source": {
+    "cite": "IETF RFC 7636, Proof Key for Code Exchange by OAuth Public Clients",
+    "url": "https://www.rfc-editor.org/rfc/rfc7636"
+   }
+  },
+  {
+   "term": "PKCS",
+   "expansion": "Public-Key Cryptography Standards",
+   "definition": "Key and card standards. PKCS 11 is the smart card interface.",
+   "scope": "platform",
+   "aliases": [],
+   "source": {
+    "cite": "IETF RFC 8017, PKCS #1: RSA Cryptography Specifications Version 2.2",
+    "url": "https://www.rfc-editor.org/rfc/rfc8017"
+   }
+  },
+  {
+   "term": "POTUS",
+   "expansion": "President of the United States",
+   "definition": "Presidential movement drives the VIP pushes with the highest priority.",
+   "scope": "aviation",
+   "aliases": [],
+   "source": null
+  },
+  {
+   "term": "PWA",
+   "expansion": "Progressive Web App",
+   "definition": "A website that installs like an app on a phone.",
+   "scope": "platform",
+   "aliases": [],
+   "source": null
+  },
+  {
+   "term": "PWM",
+   "expansion": "Pulse-Width Modulation",
+   "definition": "The method that the edge unit uses to drive its fan speed.",
+   "scope": "platform",
+   "aliases": [],
+   "source": null
+  },
+  {
+   "term": "RAG",
+   "expansion": "Retrieval-Augmented Generation",
+   "definition": "A method that looks up passages for the question and gives the model those passages, instead of everything.",
+   "scope": "agents",
+   "aliases": [],
+   "source": {
+    "cite": "NIST CSRC Glossary, retrieval-augmented generation",
+    "url": "https://csrc.nist.gov/glossary/term/retrieval_augmented_generation"
+   }
+  },
+  {
+   "term": "RAPT",
+   "expansion": "Route Availability Planning Tool",
+   "definition": "A TFMS product that gives timelines of convective blockage for departure routes out of a metroplex.",
+   "scope": "aviation",
+   "aliases": [],
+   "source": null
+  },
+  {
+   "term": "REST",
+   "expansion": "Representational State Transfer",
+   "definition": "A plain web API style. The name also identifies polled feeds, as opposed to pushed SWIM feeds.",
+   "scope": "platform",
+   "aliases": [],
+   "source": {
+    "cite": "NIST CSRC Glossary, Representational State Transfer (REST)",
+    "url": "https://csrc.nist.gov/glossary/term/representational_state_transfer"
+   }
+  },
+  {
+   "term": "RPM",
+   "expansion": "Revolutions Per Minute (fan) or RPM Package Manager (Fedora)",
+   "definition": "In thermal notes, RPM is the fan speed. In system notes, RPM is the package format.",
+   "scope": "platform",
+   "aliases": [],
+   "source": {
+    "cite": "RPM Package Manager project home (package sense)",
+    "url": "https://rpm.org/"
+   }
+  },
+  {
+   "term": "RSS",
+   "expansion": "Really Simple Syndication",
+   "definition": "The feed format of the news and OSINT sources.",
+   "scope": "platform",
+   "aliases": [],
+   "source": {
+    "cite": "RSS Advisory Board, RSS 2.0 Specification",
+    "url": "https://www.rssboard.org/rss-specification"
+   }
+  },
+  {
+   "term": "RTL-SDR",
+   "expansion": "Realtek software-defined radio dongle",
+   "definition": "The low-cost USB radio receivers that supply the local ADS-B, ACARS and VDL2 decoders.",
+   "scope": "platform",
+   "aliases": [],
+   "source": null
+  },
+  {
+   "term": "RVR",
+   "expansion": "Runway Visual Range",
+   "definition": "Measured visibility along a runway, from STDDS. The platform uses it instead of METAR visibility when it is present.",
+   "scope": "weather",
+   "aliases": [],
+   "source": {
+    "cite": "FAA Pilot/Controller Glossary, RUNWAY VISUAL RANGE (RVR)",
+    "url": "https://www.faa.gov/air_traffic/publications/atpubs/pcg_html/glossary-r.html#RUNWAY_VISUAL_RANGE_RVR"
+   }
+  },
+  {
+   "term": "SBOM",
+   "expansion": "Software Bill of Materials",
+   "definition": "The list of every package inside a built image.",
+   "scope": "platform",
+   "aliases": [],
+   "source": {
+    "cite": "NIST CSRC Glossary, Software Bill of Materials",
+    "url": "https://csrc.nist.gov/glossary/term/software_bill_of_materials"
+   }
+  },
+  {
+   "term": "SBS",
+   "expansion": "BaseStation format",
+   "definition": "A plain text stream of decoded ADS-B messages from the local receiver.",
+   "scope": "aviation",
+   "aliases": [],
+   "source": null
+  },
+  {
+   "term": "SCDS",
+   "expansion": "SWIM Cloud Distribution Service",
+   "definition": "The FAA cloud service that delivers SWIM feeds to subscribers.",
+   "scope": "aviation",
+   "aliases": [],
+   "source": {
+    "cite": "FAA SWIM, Getting Access to SWIM (SWIFT portal, SWIM Cloud Distribution Service)",
+    "url": "https://www.faa.gov/air_traffic/technology/swim/products/get_connected"
+   }
+  },
+  {
+   "term": "SCRAM",
+   "expansion": "Salted Challenge Response Authentication Mechanism",
+   "definition": "The password method that every database role here uses (SCRAM-SHA-256). The server stores a verifier, never the password.",
+   "scope": "platform",
+   "aliases": [],
+   "source": {
+    "cite": "IETF RFC 7677, SCRAM-SHA-256 and SCRAM-SHA-256-PLUS",
+    "url": "https://www.rfc-editor.org/rfc/rfc7677"
+   }
+  },
+  {
+   "term": "SDR",
+   "expansion": "Software-Defined Radio",
+   "definition": "A radio receiver that uses software to decode.",
+   "scope": "platform",
+   "aliases": [],
+   "source": null
+  },
+  {
+   "term": "SFTP",
+   "expansion": "SSH File Transfer Protocol",
+   "definition": "File transfer over SSH.",
+   "scope": "platform",
+   "aliases": [],
+   "source": {
+    "cite": "IETF draft-ietf-secsh-filexfer-02, SSH File Transfer Protocol (an expired draft; no RFC)",
+    "url": "https://datatracker.ietf.org/doc/html/draft-ietf-secsh-filexfer-02"
+   }
+  },
+  {
+   "term": "SHA-256",
+   "expansion": "Secure Hash Algorithm 256-bit",
+   "definition": "The hash that the signed manifest and the ledgers use.",
+   "scope": "platform",
+   "aliases": [],
+   "source": {
+    "cite": "NIST FIPS 180-4, Secure Hash Standard",
+    "url": "https://csrc.nist.gov/pubs/fips/180-4/upd1/final"
+   }
+  },
+  {
+   "term": "SIM",
+   "expansion": "Subscriber Identity Module",
+   "definition": "The cellular card of the backup uplink.",
+   "scope": "platform",
+   "aliases": [],
+   "source": {
+    "cite": "NIST CSRC Glossary, Subscriber Identity Module (SIM)",
+    "url": "https://csrc.nist.gov/glossary/term/subscriber_identity_module"
+   }
+  },
+  {
+   "term": "SMB",
+   "expansion": "Server Message Block",
+   "definition": "The Windows protocol for file shares. It is a possible backup target.",
+   "scope": "platform",
+   "aliases": [],
+   "source": {
+    "cite": "Microsoft Open Specifications, MS-SMB2 Server Message Block Protocol Versions 2 and 3",
+    "url": "https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-smb2/5606ad47-5ee0-437a-817e-70c366052962"
+   }
+  },
+  {
+   "term": "SMES",
+   "expansion": "Surface Movement Event Service",
+   "definition": "The STDDS service of airport surface tracks and events.",
+   "scope": "aviation",
+   "aliases": [],
+   "source": {
+    "cite": "FAA SWIM data portal, STDDS Surface Movement Event service (SMES)",
+    "url": "https://aa.data.faa.gov/data/service.jsf?uuid=4ad245f2-038f-47c0-be25-5e3b77ed748b"
+   }
+  },
+  {
+   "term": "SMTP",
+   "expansion": "Simple Mail Transfer Protocol",
+   "definition": "The protocol for outbound email delivery.",
+   "scope": "platform",
+   "aliases": [],
+   "source": {
+    "cite": "IETF RFC 5321, Simple Mail Transfer Protocol",
+    "url": "https://www.rfc-editor.org/rfc/rfc5321"
+   }
+  },
+  {
+   "term": "SoD",
+   "expansion": "Separation of Duties",
+   "definition": "No one person both starts and approves the same financial action. The payment and bank-detail approvals of the CFO profile rest on this rule.",
+   "scope": "finance",
+   "aliases": [
+    "segregation of duties"
+   ],
+   "source": {
+    "cite": "NIST CSRC Glossary, separation of duty",
+    "url": "https://csrc.nist.gov/glossary/term/separation_of_duty"
+   }
+  },
+  {
+   "term": "SOX",
+   "expansion": "Sarbanes-Oxley Act of 2002",
+   "definition": "The US law that requires public companies to assess and report on internal control over financial reporting.",
+   "scope": "finance",
+   "aliases": [],
+   "source": {
+    "cite": "GovInfo, Public Law 107-204 (Sarbanes-Oxley Act of 2002)",
+    "url": "https://www.govinfo.gov/app/details/PLAW-107publ204"
+   }
+  },
+  {
+   "term": "SPA",
+   "expansion": "Single-Page Application",
+   "definition": "The style of the web dashboard: one page that loads data when it needs it.",
+   "scope": "platform",
+   "aliases": [],
+   "source": null
+  },
+  {
+   "term": "SSE",
+   "expansion": "Server-Sent Events",
+   "definition": "A one-way live stream from server to browser.",
+   "scope": "platform",
+   "aliases": [],
+   "source": {
+    "cite": "WHATWG HTML Living Standard, Server-sent events",
+    "url": "https://html.spec.whatwg.org/multipage/server-sent-events.html"
+   }
+  },
+  {
+   "term": "SSO",
+   "expansion": "Single Sign-On",
+   "definition": "One login that opens several applications. For the office apps, SSO would use OIDC, and that OIDC login is not deployed.",
+   "scope": "office",
+   "aliases": [],
+   "source": {
+    "cite": "NIST CSRC Glossary, single sign-on",
+    "url": "https://csrc.nist.gov/glossary/term/single_sign_on"
+   }
+  },
+  {
+   "term": "STA",
+   "expansion": "Scheduled Time of Arrival",
+   "definition": "In TBFM, the time when the flow manager schedules a flight to cross its meter fix or runway.",
+   "scope": "aviation",
+   "aliases": [],
+   "source": {
+    "cite": "FAA Pilot/Controller Glossary, SCHEDULED TIME OF ARRIVAL (STA)",
+    "url": "https://www.faa.gov/air_traffic/publications/atpubs/pcg_html/glossary-s.html#SCHEDULED_TIME_OF_ARRIVAL_STA"
+   }
+  },
+  {
+   "term": "STDDS",
+   "expansion": "SWIM Terminal Data Distribution System",
+   "definition": "The SWIM family of airport feeds: SMES, TDES, TDLS and APDS.",
+   "scope": "aviation",
+   "aliases": [],
+   "source": {
+    "cite": "FAA SWIM, SWIM Terminal Data Distribution System (STDDS)",
+    "url": "https://www.faa.gov/air_traffic/technology/swim/stdds"
+   }
+  },
+  {
+   "term": "SWIM",
+   "expansion": "System Wide Information Management",
+   "definition": "The FAA data distribution system. It is the authority of the platform for OOOI, tails and ETAs.",
+   "scope": "aviation",
+   "aliases": [],
+   "source": {
+    "cite": "FAA SWIM Program Overview",
+    "url": "https://www.faa.gov/air_traffic/technology/swim/overview"
+   }
+  },
+  {
+   "term": "TAIS",
+   "expansion": "Terminal Automation Information Service",
+   "definition": "The STDDS service of STARS flight plans, tracks and alerts from a TRACON (here Potomac). It feeds the aircraft map and congestion alerts. It is not the US Army Tactical Airspace Integration System.",
+   "scope": "aviation",
+   "aliases": [],
+   "source": {
+    "cite": "FAA SWIM data portal, STDDS Terminal Automation Information Service (TAIS)",
+    "url": "https://aa.data.faa.gov/data/service.jsf?uuid=243e23d1-b8de-4f8f-bb1b-f085758f6a6d"
+   }
+  },
+  {
+   "term": "TBFM",
+   "expansion": "Time-Based Flow Management",
+   "definition": "The FAA arrival metering system. It is the source of meter-fix and runway times.",
+   "scope": "aviation",
+   "aliases": [],
+   "source": {
+    "cite": "FAA JO 7210.3, 18-25 Time-Based Flow Management (TBFM)",
+    "url": "https://www.faa.gov/air_traffic/publications/atpubs/foa_html/chap18_section_25.html"
+   }
+  },
+  {
+   "term": "TDES",
+   "expansion": "Tower Departure Event Service",
+   "definition": "The STDDS service of departure events and parking gates.",
+   "scope": "aviation",
+   "aliases": [],
+   "source": {
+    "cite": "FAA SWIM data portal, STDDS Tower Departure Event Service",
+    "url": "https://aa.data.faa.gov/data/service.jsf?uuid=d849ad14-c547-4346-b25f-756ae5e67e21"
+   }
+  },
+  {
+   "term": "TDLS",
+   "expansion": "Tower Data Link Services",
+   "definition": "The STDDS service of datalink departure clearances.",
+   "scope": "aviation",
+   "aliases": [],
+   "source": {
+    "cite": "FAA Pilot/Controller Glossary, TERMINAL DATA LINK SYSTEM (TDLS) (the FAA STDDS page says Tower Data Link Services)",
+    "url": "https://www.faa.gov/air_traffic/publications/atpubs/pcg_html/glossary-t.html#TERMINAL_DATA_LINK_SYSTEM_TDLS"
+   }
+  },
+  {
+   "term": "TFDM",
+   "expansion": "Terminal Flight Data Manager",
+   "definition": "The FAA system for tower flight data. It is a source of departure gates and stands, and the first tail source before departure.",
+   "scope": "aviation",
+   "aliases": [],
+   "source": {
+    "cite": "FAA Pilot/Controller Glossary, TERMINAL FLIGHT DATA MANAGER (TFDM)",
+    "url": "https://www.faa.gov/air_traffic/publications/atpubs/pcg_html/glossary-t.html#TERMINAL_FLIGHT_DATA_MANAGER_TFDM"
+   }
+  },
+  {
+   "term": "TFMS",
+   "expansion": "Traffic Flow Management System",
+   "definition": "The FAA system of traffic programs, restrictions and per-flight delays.",
+   "scope": "aviation",
+   "aliases": [],
+   "source": {
+    "cite": "FAA SWIM data portal, Traffic Flow Management Data service (FAA JO 7340.2: traffic flow management system)",
+    "url": "https://aa.data.faa.gov/data/service.jsf?uuid=4d1d19ea-8ad1-4262-90a9-9594977b0203"
+   }
+  },
+  {
+   "term": "TFR",
+   "expansion": "Temporary Flight Restriction",
+   "definition": "A NOTAM that closes or limits airspace for a time.",
+   "scope": "aviation",
+   "aliases": [
+    "TFRS"
+   ],
+   "source": {
+    "cite": "FAA Pilot/Controller Glossary, TEMPORARY FLIGHT RESTRICTION (TFR)",
+    "url": "https://www.faa.gov/air_traffic/publications/atpubs/pcg_html/glossary-t.html#TEMPORARY_FLIGHT_RESTRICTION_TFR"
+   }
+  },
+  {
+   "term": "TTL",
+   "expansion": "Time To Live",
+   "definition": "The time that a cached value or an approval stays valid.",
+   "scope": "platform",
+   "aliases": [],
+   "source": {
+    "cite": "NIST CSRC Glossary, Time to Live",
+    "url": "https://csrc.nist.gov/glossary/term/time_to_live"
+   }
+  },
+  {
+   "term": "TTP",
+   "expansion": "TFDM Terminal Publication",
+   "definition": "The SWIM feed that publishes TFDM data.",
+   "scope": "aviation",
+   "aliases": [],
+   "source": null
+  },
+  {
+   "term": "U2F",
+   "expansion": "Universal 2nd Factor",
+   "definition": "The older standard for hardware security keys. It is the predecessor of FIDO2.",
+   "scope": "platform",
+   "aliases": [],
+   "source": {
+    "cite": "FIDO Alliance, specifications (FIDO U2F)",
+    "url": "https://fidoalliance.org/specifications/"
+   }
+  },
+  {
+   "term": "UART",
+   "expansion": "Universal Asynchronous Receiver-Transmitter",
+   "definition": "A serial port. Here it is the debug console of the board.",
+   "scope": "platform",
+   "aliases": [],
+   "source": {
+    "cite": "NIST CSRC Glossary, Universal Asynchronous Receiver/Transmitter",
+    "url": "https://csrc.nist.gov/glossary/term/universal_asynchronous_receiver_transmitter"
+   }
+  },
+  {
+   "term": "UAS",
+   "expansion": "Unmanned Aircraft System",
+   "definition": "A drone and its control system.",
+   "scope": "aviation",
+   "aliases": [],
+   "source": {
+    "cite": "FAA JO 7340.2 Contractions, UAS: unmanned aircraft system (ICAO contraction)",
+    "url": "https://www.faa.gov/air_traffic/publications/atpubs/cnt_html/chap2_section_1.html"
+   }
+  },
+  {
+   "term": "USC",
+   "expansion": "United States Code",
+   "definition": "US statutes. Some TFRs cite Title 49 as their legal basis.",
+   "scope": "aviation",
+   "aliases": [],
+   "source": {
+    "cite": "49 USC 40103, Sovereignty and use of airspace, the Title 49 section TFRs cite (GPO govinfo, 2024 edition)",
+    "url": "https://www.govinfo.gov/content/pkg/USCODE-2024-title49/html/USCODE-2024-title49-subtitleVII-partA-subparti-chap401-sec40103.htm"
+   }
+  },
+  {
+   "term": "UTC",
+   "expansion": "Coordinated Universal Time",
+   "definition": "The time of the host, the containers and every stored stamp. The platform shows it alone or with ET.",
+   "scope": "platform",
+   "aliases": [],
+   "source": {
+    "cite": "NIST CSRC Glossary, Coordinated Universal Time (FAA JO 7340.2 marks UTC an ICAO contraction)",
+    "url": "https://csrc.nist.gov/glossary/term/coordinated_universal_time"
+   }
+  },
+  {
+   "term": "VDL",
+   "expansion": "VHF Data Link",
+   "definition": "Digital VHF datalink for ACARS. The box decodes VDL2 (mode 2) locally.",
+   "scope": "aviation",
+   "aliases": [
+    "VDL2"
+   ],
+   "source": null
+  },
+  {
+   "term": "VIP",
+   "expansion": "Very Important Person",
+   "definition": "A protected principal whose movement or restrictions drive top-priority pushes.",
+   "scope": "aviation",
+   "aliases": [],
+   "source": {
+    "cite": "FAA JO 7340.2 Contractions, VIP: very important person (ICAO contraction)",
+    "url": "https://www.faa.gov/air_traffic/publications/atpubs/cnt_html/chap2_section_1.html"
+   }
+  },
+  {
+   "term": "VIP TFR",
+   "expansion": "VIP Temporary Flight Restriction",
+   "definition": "A TFR that protects the movement or stay of a VIP. The platform pushes it with its own window in UTC and ET.",
+   "scope": "aviation",
+   "aliases": [],
+   "source": {
+    "cite": "14 CFR 91.141, Flight restrictions in the proximity of the Presidential and other parties",
+    "url": "https://www.ecfr.gov/current/title-14/section-91.141"
+   }
+  },
+  {
+   "term": "VRE",
+   "expansion": "Virginia Railway Express",
+   "definition": "The commuter rail service of Northern Virginia into Washington Union Station.",
+   "scope": "rail",
+   "aliases": [],
+   "source": null
+  },
+  {
+   "term": "WAL",
+   "expansion": "Write-Ahead Log",
+   "definition": "The change log of PostgreSQL. Heavy rewrites that are not necessary make it larger.",
+   "scope": "platform",
+   "aliases": [],
+   "source": {
+    "cite": "PostgreSQL 16 documentation, Write-Ahead Logging (WAL)",
+    "url": "https://www.postgresql.org/docs/16/wal-intro.html"
+   }
+  },
+  {
+   "term": "WAS",
+   "expansion": "Washington Union Station",
+   "definition": "The Amtrak station code for Washington Union Station.",
+   "scope": "rail",
+   "aliases": [],
+   "source": null
+  },
+  {
+   "term": "XMPP",
+   "expansion": "Extensible Messaging and Presence Protocol",
+   "definition": "The chat protocol that carries NWWS-OI.",
+   "scope": "weather",
+   "aliases": [],
+   "source": {
+    "cite": "IETF RFC 6120, Extensible Messaging and Presence Protocol (XMPP): Core",
+    "url": "https://www.rfc-editor.org/rfc/rfc6120"
+   }
+  },
+  {
+   "term": "ZDC",
+   "expansion": "Washington ARTCC",
+   "definition": "The en-route center for the DC region. The platform pushes SECURITY TFRs inside it at top priority.",
+   "scope": "aviation",
+   "aliases": [],
+   "source": {
+    "cite": "FAA ATO, Air Route Traffic Control Centers list (Washington); the Z code is the center's FAA location identifier",
+    "url": "https://www.faa.gov/about/office_org/headquarters_offices/ato/service_units/air_traffic_services/artcc"
+   }
+  },
+  {
+   "term": "ZID",
+   "expansion": "Indianapolis ARTCC",
+   "definition": "The Indianapolis en-route center.",
+   "scope": "aviation",
+   "aliases": [],
+   "source": {
+    "cite": "FAA ATO, Air Route Traffic Control Centers list (Indianapolis); the Z code is the center's FAA location identifier",
+    "url": "https://www.faa.gov/about/office_org/headquarters_offices/ato/service_units/air_traffic_services/artcc"
+   }
+  },
+  {
+   "term": "ZLA",
+   "expansion": "Los Angeles ARTCC",
+   "definition": "The Los Angeles en-route center.",
+   "scope": "aviation",
+   "aliases": [],
+   "source": {
+    "cite": "FAA ATO, Air Route Traffic Control Centers list (Los Angeles); the Z code is the center's FAA location identifier",
+    "url": "https://www.faa.gov/about/office_org/headquarters_offices/ato/service_units/air_traffic_services/artcc"
+   }
+  },
+  {
+   "term": "ZNY",
+   "expansion": "New York ARTCC",
+   "definition": "The New York en-route center.",
+   "scope": "aviation",
+   "aliases": [],
+   "source": {
+    "cite": "FAA ATO, Air Route Traffic Control Centers list (New York); the Z code is the center's FAA location identifier",
+    "url": "https://www.faa.gov/about/office_org/headquarters_offices/ato/service_units/air_traffic_services/artcc"
+   }
+  },
+  {
+   "term": "ZOB",
+   "expansion": "Cleveland ARTCC",
+   "definition": "The Cleveland en-route center.",
+   "scope": "aviation",
+   "aliases": [],
+   "source": {
+    "cite": "FAA ATO, Air Route Traffic Control Centers list (Cleveland); the Z code is the center's FAA location identifier",
+    "url": "https://www.faa.gov/about/office_org/headquarters_offices/ato/service_units/air_traffic_services/artcc"
+   }
+  },
+  {
+   "term": "ZTL",
+   "expansion": "Atlanta ARTCC",
+   "definition": "The Atlanta en-route center.",
+   "scope": "aviation",
+   "aliases": [],
+   "source": {
+    "cite": "FAA ATO, Air Route Traffic Control Centers list (Atlanta); the Z code is the center's FAA location identifier",
+    "url": "https://www.faa.gov/about/office_org/headquarters_offices/ato/service_units/air_traffic_services/artcc"
+   }
+  }
+ ],
+ "platform": [
+  {
+   "term": "account block",
+   "expansion": "signed account block",
+   "definition": "A signed order from one admin, or from two non-admins, and from two issuers for an admin target. It keeps one user or agent out until a signed unblock. During the block, the account gets no connector link, refresh or call, no reactivation or re-key, and no approval or board signature. Its logins never count as presence.",
+   "scope": "agents",
+   "aliases": [],
+   "source": {
+    "cite": "Platform term: account block",
+    "path": "scripts/override-order.sh"
+   }
+  },
+  {
+   "term": "agent gateway",
+   "expansion": "agent gateway",
+   "definition": "The OAuth and MCP front door for cloud agents. It has one connector for each account, with a kill switch and a signed thaw.",
+   "scope": "agents",
+   "aliases": [],
+   "source": {
+    "cite": "Platform term: the agent gateway routes",
+    "path": "src/web/routes/agent_gateway.py"
+   }
+  },
+  {
+   "term": "approval kinds",
+   "expansion": "signed approval kinds",
+   "definition": "The fixed set of things that an operator signature can approve. The set is sudo, council, council close, connector link and hold, gateway thaw, console login, liveness, board gate, weekly backup sync and radio transmit.",
+   "scope": "agents",
+   "aliases": [],
+   "source": {
+    "cite": "Platform term: approval kinds",
+    "path": "src/common/governance.py"
+   }
+  },
+  {
+   "term": "assignments",
+   "expansion": "gate and baggage assignments",
+   "definition": "The resolved gate, terminal and baggage belt for each flight leg and side. Source precedence selects each value, and every value has a status.",
+   "scope": "aviation",
+   "aliases": [],
+   "source": {
+    "cite": "Platform term: gate and baggage assignments",
+    "path": "src/common/gate_assignments.py"
+   }
+  },
+  {
+   "term": "board",
+   "expansion": "coordination board",
+   "definition": "The signed message board where agents and the operator post notes, requests and replies.",
+   "scope": "agents",
+   "aliases": [],
+   "source": {
+    "cite": "Platform term: board signing",
+    "path": "docs/BOARD_SIGNING.md"
+   }
+  },
+  {
+   "term": "board gate",
+   "expansion": "board token gate",
+   "definition": "An approval that the operator signs to answer the board request of a cloud agent when the token of that agent nears expiry.",
+   "scope": "agents",
+   "aliases": [],
+   "source": {
+    "cite": "Platform term: approval kinds and the board gate",
+    "path": "src/common/governance.py"
+   }
+  },
+  {
+   "term": "board reporting",
+   "expansion": "board reporting",
+   "definition": "The financial and operating report prepared for the board. Its release is a signed approval.",
+   "scope": "governance",
+   "aliases": [],
+   "source": {
+    "cite": "Platform term: the CFO profile's modules and approvals",
+    "path": "docs/deployment-profiles/profiles/cfo.json"
+   }
+  },
+  {
+   "term": "casebook",
+   "expansion": "incident casebook",
+   "definition": "The numbered record of things that went wrong and of the guardrail that each one produced.",
+   "scope": "platform",
+   "aliases": [],
+   "source": null
+  },
+  {
+   "term": "cash forecast",
+   "expansion": "cash forecast",
+   "definition": "The expected cash in and out over the next weeks. It comes from the ledger and known commitments.",
+   "scope": "finance",
+   "aliases": [],
+   "source": {
+    "cite": "Platform term: the CFO profile's modules",
+    "path": "docs/deployment-profiles/profiles/cfo.json"
+   }
+  },
+  {
+   "term": "close checklist",
+   "expansion": "period-end close checklist",
+   "definition": "The ordered list of tasks that closes the books for a month or a quarter.",
+   "scope": "finance",
+   "aliases": [],
+   "source": {
+    "cite": "Platform term: the CFO profile's modules",
+    "path": "docs/deployment-profiles/profiles/cfo.json"
+   }
+  },
+  {
+   "term": "compile_seq",
+   "expansion": "semantic compile sequence",
+   "definition": "The gapless number of each successful semantic compile. The sentinel file is written after each compile commits.",
+   "scope": "platform",
+   "aliases": [
+    "semantic-compiled sentinel"
+   ],
+   "source": {
+    "cite": "Platform term: the semantic compile runs ledger (migration 0077)",
+    "path": "src/common/pg_schema/0077_semantic_compile_runs.sql"
+   }
+  },
+  {
+   "term": "conflicting",
+   "expansion": "assignment status conflicting",
+   "definition": "The sources disagree. Nothing is pushed until they agree.",
+   "scope": "aviation",
+   "aliases": [],
+   "source": {
+    "cite": "Platform term: assignment status values",
+    "path": "src/common/gate_assignments.py"
+   }
+  },
+  {
+   "term": "controls register",
+   "expansion": "internal controls register",
+   "definition": "The list of financial controls, the owner of each control and when each control was last tested.",
+   "scope": "finance",
+   "aliases": [],
+   "source": {
+    "cite": "Platform term: the CFO profile's modules",
+    "path": "docs/deployment-profiles/profiles/cfo.json"
+   }
+  },
+  {
+   "term": "council",
+   "expansion": "agent council",
+   "definition": "A review where several agents draft on one question, together (council) or as adversaries (arena). The operator decides.",
+   "scope": "agents",
+   "aliases": [],
+   "source": {
+    "cite": "Platform term: the council command",
+    "path": "scripts/council.sh"
+   }
+  },
+  {
+   "term": "crossover composition",
+   "expansion": "executive-office crossover",
+   "definition": "The demo composition. The EA profile is the core, and the CFO and CoS profiles are disabled overlays. The trip tag links them.",
+   "scope": "office",
+   "aliases": [],
+   "source": {
+    "cite": "Platform term: the executive-office crossover composition",
+    "path": "docs/deployment-profiles/compositions/exec-office-crossover.json"
+   }
+  },
+  {
+   "term": "dark point",
+   "expansion": "LADD leg dark point",
+   "definition": "The point where a LADD-listed leg ends in the demo. This point is the inner marker where charted, else the runway threshold, else confirmed wheels-on, else fail closed. Nothing after this point is shown.",
+   "scope": "platform",
+   "aliases": [],
+   "source": {
+    "cite": "Platform term: demo timing anti-correlation",
+    "path": "docs/LADD_CUI_HANDLING.md"
+   }
+  },
+  {
+   "term": "dead-man",
+   "expansion": "dead-man ping",
+   "definition": "An outside check that sends an alert when the box no longer reports in.",
+   "scope": "platform",
+   "aliases": [],
+   "source": {
+    "cite": "Platform term: the external dead-man ping",
+    "path": "scripts/healthcheck-ping.sh"
+   }
+  },
+  {
+   "term": "decision register",
+   "expansion": "decision register",
+   "definition": "The CoS record of each decision: what, who, when and why. Each record links to its initiative.",
+   "scope": "governance",
+   "aliases": [],
+   "source": {
+    "cite": "Platform term: the CoS profile's modules",
+    "path": "docs/deployment-profiles/profiles/chief-of-staff.json"
+   }
+  },
+  {
+   "term": "demo runner",
+   "expansion": "demo dispatch panel",
+   "definition": "The demo panel. It reads only cleared, sanitized windows that are scrubbed from production into the separate demo database. It never reads live data.",
+   "scope": "platform",
+   "aliases": [
+    "runner-demo"
+   ],
+   "source": {
+    "cite": "Platform term: client demo pattern",
+    "path": "docs/CLIENT_DEMO_PATTERN.md"
+   }
+  },
+  {
+   "term": "demo scrub",
+   "expansion": "demo data scrub",
+   "definition": "The one-way copy of production data into the demo instance. In the copy, every protected identifier is substituted or dropped.",
+   "scope": "platform",
+   "aliases": [
+    "scrub (demo)"
+   ],
+   "source": {
+    "cite": "Platform term: the demo source scrub",
+    "path": "scripts/scrub-demo-source.py"
+   }
+  },
+  {
+   "term": "drift gate",
+   "expansion": "CLAUDE.md drift check",
+   "definition": "The check that the scratchpad file agrees with the repository before a relay that signs is posted.",
+   "scope": "platform",
+   "aliases": [],
+   "source": {
+    "cite": "Platform term: the CLAUDE.md drift check",
+    "path": "scripts/check-claude-md-drift.sh"
+   }
+  },
+  {
+   "term": "feature freeze",
+   "expansion": "feature freeze",
+   "definition": "A period when only fixes, tests and documentation land. New features never land in this period.",
+   "scope": "platform",
+   "aliases": [],
+   "source": null
+  },
+  {
+   "term": "Firefly III",
+   "expansion": "Firefly III ledger",
+   "definition": "The open-source ledger that the CFO profile uses. It holds budgets, categories and one tag for each trip, on its own Postgres database.",
+   "scope": "finance",
+   "aliases": [],
+   "source": {
+    "cite": "Platform term: the Firefly III secrets example and its header",
+    "path": "config/firefly-secrets.env.example"
+   }
+  },
+  {
+   "term": "guard worktree",
+   "expansion": "staging worktree",
+   "definition": "A separate checkout where the relay stages and checks a batch before it commits the batch.",
+   "scope": "platform",
+   "aliases": [],
+   "source": {
+    "cite": "Platform term: relay preflight, which runs the suite on the guard worktree",
+    "path": "scripts/relay-preflight.sh"
+   }
+  },
+  {
+   "term": "guardrail proof",
+   "expansion": "guardrail proof entry",
+   "definition": "A record, backed by the ledger, that shows a new guardrail at work on a real day.",
+   "scope": "platform",
+   "aliases": [],
+   "source": {
+    "cite": "Platform term: guardrail proofs, as used in the agent segmentation design",
+    "path": "docs/AGENT_SEGMENTATION.md"
+   }
+  },
+  {
+   "term": "hot lane",
+   "expansion": "hot model lane",
+   "definition": "The second slot of the model server, for short urgent calls. A job in this lane runs beside a long job. It never stops the long job and never adds a model process.",
+   "scope": "platform",
+   "aliases": [],
+   "source": {
+    "cite": "Platform term: lane promotion for operational briefs",
+    "path": "src/common/brief_lane.py"
+   }
+  },
+  {
+   "term": "initiative",
+   "expansion": "initiative",
+   "definition": "A tracked piece of work with an owner, objectives and a status. It is the unit of follow-through for the CoS.",
+   "scope": "governance",
+   "aliases": [],
+   "source": {
+    "cite": "Platform term: the CoS profile's workflow objects",
+    "path": "docs/deployment-profiles/profiles/chief-of-staff.json"
+   }
+  },
+  {
+   "term": "input gate",
+   "expansion": "model input gate",
+   "definition": "Skips a model call when a hash of the data that drives the narrative has not changed since the last success. Noisy live values are put in bands first.",
+   "scope": "platform",
+   "aliases": [],
+   "source": {
+    "cite": "Platform term: input gate",
+    "path": "src/common/input_gate.py"
+   }
+  },
+  {
+   "term": "installed disabled",
+   "expansion": "installed but switched off",
+   "definition": "Present on the box but off. This is a unit with no install section and no boot, rollout or timer entry, or a Nextcloud app fetched with keep-disabled.",
+   "scope": "office",
+   "aliases": [],
+   "source": {
+    "cite": "Platform term: the office skeletons overview",
+    "path": "docs/deployment-profiles/office-skeletons/README.md"
+   }
+  },
+  {
+   "term": "Jarvis",
+   "expansion": "Jarvis / Jarvis's notebook",
+   "definition": "The name that the operator uses for the second brain and the vault behind it. It is the same system, not a separate persona or a different store.",
+   "scope": "platform",
+   "aliases": [
+    "Jarvis's notebook",
+    "Jarvis notebook"
+   ],
+   "source": {
+    "cite": "Platform term: second brain status (Jarvis naming)",
+    "path": "docs/SECOND_BRAIN_STATUS.example.md"
+   }
+  },
+  {
+   "term": "lane promotion",
+   "expansion": "hot-lane promotion",
+   "definition": "If an operational brief cannot get the long lane within one minute, it runs in the hot lane, if that lane is free. The hot lane holds only one job. If the hot lane is not free, the brief falls back as before.",
+   "scope": "platform",
+   "aliases": [],
+   "source": {
+    "cite": "Platform term: lane promotion for operational briefs",
+    "path": "src/common/brief_lane.py"
+   }
+  },
+  {
+   "term": "liveness switch",
+   "expansion": "team liveness check",
+   "definition": "The switch that marks an idle or unverified account inert and that reactivates it. It acts only on a verified live network or with a signed liveness approval.",
+   "scope": "agents",
+   "aliases": [],
+   "source": {
+    "cite": "Platform term: the team liveness switch",
+    "path": "scripts/team-liveness.sh"
+   }
+  },
+  {
+   "term": "load baseline",
+   "expansion": "measured load baseline",
+   "definition": "The 24 h median of the load on the box, with one sample every 5 minutes. The relay, bring-up and guard-resume gates follow it, not fixed numbers. When it is absent or stale, the gates use their fixed numbers again.",
+   "scope": "platform",
+   "aliases": [],
+   "source": {
+    "cite": "Platform term: load baseline",
+    "path": "docs/LOAD_BUDGET.md"
+   }
+  },
+  {
+   "term": "lockdown",
+   "expansion": "thermal-ingest guard lockdown",
+   "definition": "When load reaches 40, the load guard sheds the ingest stack until load falls back below the measured load baseline + 3. The watch authority chain is the exception: it stays up, live only. Jobs must wait and must not push through.",
+   "scope": "platform",
+   "aliases": [
+    "thermal guard"
+   ],
+   "source": {
+    "cite": "Platform term: the thermal-ingest guard",
+    "path": "scripts/thermal-ingest-guard.py"
+   }
+  },
+  {
+   "term": "long lane",
+   "expansion": "long-runner model lane",
+   "definition": "The box-wide lock that puts long model jobs (reports, watches, digests) in series on the first slot of the model server. Only one job runs at a time, and a job in this lane is never killed.",
+   "scope": "platform",
+   "aliases": [],
+   "source": {
+    "cite": "Platform term: lane promotion for operational briefs",
+    "path": "src/common/brief_lane.py"
+   }
+  },
+  {
+   "term": "Nextcloud Calendar",
+   "expansion": "Nextcloud Calendar app",
+   "definition": "The calendar of the EA, with appointment booking. It is installed and enabled: in Nextcloud `oc_appconfig`, calendar enabled=yes. Collectives, Contacts, Deck, Tables and Tasks stay disabled.",
+   "scope": "scheduling",
+   "aliases": [],
+   "source": {
+    "cite": "Platform term: the EA profile's integrations",
+    "path": "docs/deployment-profiles/profiles/executive-assistant.json"
+   }
+  },
+  {
+   "term": "Nextcloud Collectives",
+   "expansion": "Nextcloud Collectives app",
+   "definition": "The CoS decision log and meeting notes. They are installed disabled.",
+   "scope": "governance",
+   "aliases": [],
+   "source": {
+    "cite": "Platform term: the CoS profile's integrations",
+    "path": "docs/deployment-profiles/profiles/chief-of-staff.json"
+   }
+  },
+  {
+   "term": "Nextcloud Contacts",
+   "expansion": "Nextcloud Contacts app",
+   "definition": "The address book of the EA. It is installed disabled.",
+   "scope": "scheduling",
+   "aliases": [],
+   "source": {
+    "cite": "Platform term: the EA profile's integrations",
+    "path": "docs/deployment-profiles/profiles/executive-assistant.json"
+   }
+  },
+  {
+   "term": "Nextcloud Deck",
+   "expansion": "Nextcloud Deck app",
+   "definition": "The CoS initiative board, with one card for each initiative. It is installed disabled.",
+   "scope": "governance",
+   "aliases": [],
+   "source": {
+    "cite": "Platform term: the CoS profile's integrations",
+    "path": "docs/deployment-profiles/profiles/chief-of-staff.json"
+   }
+  },
+  {
+   "term": "Nextcloud Tables",
+   "expansion": "Nextcloud Tables app",
+   "definition": "The CoS registers (objectives, decisions), with an API. They are installed disabled.",
+   "scope": "governance",
+   "aliases": [],
+   "source": {
+    "cite": "Platform term: the CoS profile's integrations",
+    "path": "docs/deployment-profiles/profiles/chief-of-staff.json"
+   }
+  },
+  {
+   "term": "Nextcloud Tasks",
+   "expansion": "Nextcloud Tasks app",
+   "definition": "The follow-up list of the EA. It is installed disabled.",
+   "scope": "scheduling",
+   "aliases": [],
+   "source": {
+    "cite": "Platform term: the EA profile's integrations",
+    "path": "docs/deployment-profiles/profiles/executive-assistant.json"
+   }
+  },
+  {
+   "term": "observed",
+   "expansion": "assignment status observed",
+   "definition": "A confirmed value from a trusted source.",
+   "scope": "aviation",
+   "aliases": [],
+   "source": {
+    "cite": "Platform term: assignment status values",
+    "path": "src/common/gate_assignments.py"
+   }
+  },
+  {
+   "term": "office instance",
+   "expansion": "office Postgres instance",
+   "definition": "The third Postgres server, pgsql-office, with one database and one role for each office service. It is separate from production and from the demo.",
+   "scope": "office",
+   "aliases": [
+    "pgsql-office"
+   ],
+   "source": {
+    "cite": "Platform term: the office instance's client rules",
+    "path": "config/pg_hba-office.conf"
+   }
+  },
+  {
+   "term": "office skeletons",
+   "expansion": "CFO, EA and CoS office services",
+   "definition": "The services behind the three executive-office profiles. They are staged as templates and stay disabled until after the feature freeze.",
+   "scope": "office",
+   "aliases": [],
+   "source": {
+    "cite": "Platform term: the office skeletons overview",
+    "path": "docs/deployment-profiles/office-skeletons/README.md"
+   }
+  },
+  {
+   "term": "operating cadence",
+   "expansion": "operating cadence",
+   "definition": "The fixed rhythm of reviews, briefs and decisions that the CoS runs for the principal.",
+   "scope": "governance",
+   "aliases": [],
+   "source": {
+    "cite": "Platform term: the CoS profile's modules",
+    "path": "docs/deployment-profiles/profiles/chief-of-staff.json"
+   }
+  },
+  {
+   "term": "operational brief",
+   "expansion": "operational brief",
+   "definition": "A brief that feeds live decisions (the ops brief and the protection advance brief). These are the only briefs that can get lane promotion.",
+   "scope": "platform",
+   "aliases": [],
+   "source": {
+    "cite": "Platform term: lane promotion for operational briefs",
+    "path": "src/common/brief_lane.py"
+   }
+  },
+  {
+   "term": "operator presence",
+   "expansion": "operator presence for the gateway dead-man",
+   "definition": "The newest proof that the operator is here. The proof is an approval signed with the approver key, the root-owned presence mark, or a login record. A login record comes from lastlog2, the sshd journal or wtmp, so mosh counts. A deployment can set logins to not count, so that a stolen login cannot keep agents alive.",
+   "scope": "agents",
+   "aliases": [],
+   "source": {
+    "cite": "Platform term: operator presence",
+    "path": "src/common/presence.py"
+   }
+  },
+  {
+   "term": "pamphlet",
+   "expansion": "onboarding pamphlet",
+   "definition": "The read-only page that each account reads first. It gives the identity of the account, its repositories, its rules and how it is switched off.",
+   "scope": "agents",
+   "aliases": [],
+   "source": {
+    "cite": "Platform term: the onboarding pamphlet template",
+    "path": "scripts/agent-segmentation/onboarding-template.md"
+   }
+  },
+  {
+   "term": "Paperless-ngx",
+   "expansion": "Paperless-ngx document store",
+   "definition": "The document store that the EA and the CFO share. It holds tickets, itineraries and receipts of record, on its own Postgres database.",
+   "scope": "office",
+   "aliases": [],
+   "source": {
+    "cite": "Platform term: the Paperless-ngx secrets example and its header",
+    "path": "config/paperless-secrets.env.example"
+   }
+  },
+  {
+   "term": "persona",
+   "expansion": "local-model persona",
+   "definition": "The fixed system text and settings that one skill gives to the local model. Each persona has a signed persona file.",
+   "scope": "agents",
+   "aliases": [],
+   "source": {
+    "cite": "Platform term: the local-model persona registry",
+    "path": "src/common/personas.py"
+   }
+  },
+  {
+   "term": "preflight",
+   "expansion": "relay preflight",
+   "definition": "The checks that a relay runs before it changes anything. Any failure stops the relay.",
+   "scope": "platform",
+   "aliases": [],
+   "source": {
+    "cite": "Platform term: relay preflight",
+    "path": "scripts/relay-preflight.sh"
+   }
+  },
+  {
+   "term": "presence lock",
+   "expansion": "signed presence lock",
+   "definition": "A signed order from one admin, or from two non-admins. Until a signed unlock, it refuses every agent-gateway refresh, call and new link, whatever the presence evidence. Sessions are kept and never revoked.",
+   "scope": "agents",
+   "aliases": [],
+   "source": {
+    "cite": "Platform term: presence lock",
+    "path": "src/common/access_override.py"
+   }
+  },
+  {
+   "term": "principal",
+   "expansion": "the executive served",
+   "definition": "The executive that an EA or CoS works for. An action in the name of the principal needs a signed approval.",
+   "scope": "scheduling",
+   "aliases": [],
+   "source": {
+    "cite": "Platform term: the EA profile's workflow objects and approvals",
+    "path": "docs/deployment-profiles/profiles/executive-assistant.json"
+   }
+  },
+  {
+   "term": "provisional",
+   "expansion": "assignment status provisional",
+   "definition": "A value from a lower-confidence source, such as airport boards, until a better source confirms it.",
+   "scope": "aviation",
+   "aliases": [],
+   "source": {
+    "cite": "Platform term: assignment status values",
+    "path": "src/common/gate_assignments.py"
+   }
+  },
+  {
+   "term": "public scrub",
+   "expansion": "public tree scrub",
+   "definition": "The step that removes private files and blocks identifiers before the public mirror is pushed.",
+   "scope": "platform",
+   "aliases": [],
+   "source": {
+    "cite": "Platform term: public tree scrub",
+    "path": "docs/LADD_CUI_HANDLING.md"
+   }
+  },
+  {
+   "term": "push-public",
+   "expansion": "public mirror push",
+   "definition": "The publication of the scrubbed public copy of the repository. It always occurs after the private push.",
+   "scope": "platform",
+   "aliases": [],
+   "source": {
+    "cite": "Platform term: public mirror push",
+    "path": "docs/LADD_CUI_HANDLING.md"
+   }
+  },
+  {
+   "term": "Q mark",
+   "expansion": "synthetic Q registration",
+   "definition": "A made-up stand-in mark, Q plus five characters. It replaces a protected aircraft identifier in demo and example data.",
+   "scope": "platform",
+   "aliases": [],
+   "source": {
+    "cite": "Platform term: Q-mark substitution in the demo source scrub",
+    "path": "scripts/scrub-demo-source.py"
+   }
+  },
+  {
+   "term": "radio transmit approval",
+   "expansion": "radio-tx approval kind",
+   "definition": "A signed approval for one attended amateur transmit session on one unit. It is accepted only while its call sign is an active licence in the FCC licence data.",
+   "scope": "agents",
+   "aliases": [],
+   "source": {
+    "cite": "Platform term: the radio transmit gate",
+    "path": "scripts/radio/radio_tx_gate.py"
+   }
+  },
+  {
+   "term": "relay",
+   "expansion": "operator relay",
+   "definition": "One reviewed shell block that the operator pastes to run a batch. The block does the lint, the tests, the sign step, the commit, the push and the rollout.",
+   "scope": "platform",
+   "aliases": [],
+   "source": {
+    "cite": "Platform term: the relay linter every relay passes",
+    "path": "scripts/relay-lint.py"
+   }
+  },
+  {
+   "term": "relay-lint",
+   "expansion": "relay linter",
+   "definition": "The checker that every relay must pass before the relay is posted. Each bug that caused a problem one time becomes a rule in this checker.",
+   "scope": "platform",
+   "aliases": [],
+   "source": {
+    "cite": "Platform term: the relay linter",
+    "path": "scripts/relay-lint.py"
+   }
+  },
+  {
+   "term": "relay-wait-load",
+   "expansion": "relay load wait",
+   "definition": "Holds a heavy relay step while load is at or above its gate. The gate is the larger of 24 and the measured load baseline + 6, and it is never above 34. A relay runner waits with no time limit. A lone relay stops after one hour, and a rerun resumes.",
+   "scope": "platform",
+   "aliases": [],
+   "source": {
+    "cite": "Platform term: relay load wait",
+    "path": "scripts/relay-wait-load.sh"
+   }
+  },
+  {
+   "term": "release watch",
+   "expansion": "Fedora and Debian release watch",
+   "definition": "The weekly check that warns six months before the next Fedora. It opens an upgrade-test window at the earlier of 60 days out and the beta freeze. It also checks /boot space, third-party repos and the board kernel. It does the same for the Debian base of the containers when a date exists.",
+   "scope": "platform",
+   "aliases": [],
+   "source": {
+    "cite": "Platform term: release watch",
+    "path": "docs/RELEASE_WATCH.md"
+   }
+  },
+  {
+   "term": "runner",
+   "expansion": "live dispatch panel",
+   "definition": "The live dispatch panel on production data. It shows an ETA only in answer to a request. It shows withheld aircraft, trains and vessels only on a device that holds the pass for that category or the master token.",
+   "scope": "platform",
+   "aliases": [
+    "dispatch panel",
+    "runner panel"
+   ],
+   "source": {
+    "cite": "Platform term: dispatch panel parity",
+    "path": "docs/DISPATCH_PANEL_PARITY.md"
+   }
+  },
+  {
+   "term": "second brain",
+   "expansion": "second brain",
+   "definition": "The knowledge system built on the vault. It is the only authority for decisions and history.",
+   "scope": "platform",
+   "aliases": [],
+   "source": {
+    "cite": "Platform term: second brain status",
+    "path": "docs/SECOND_BRAIN_STATUS.example.md"
+   }
+  },
+  {
+   "term": "signed manifest",
+   "expansion": "signed repository manifest",
+   "definition": "A hash of every tracked file, signed by the operator. Code and persona files are checked against it before they run.",
+   "scope": "platform",
+   "aliases": [],
+   "source": {
+    "cite": "Platform term: manifest signing",
+    "path": "scripts/sign-manifest.sh"
+   }
+  },
+  {
+   "term": "skill grants",
+   "expansion": "per-account skill grants",
+   "definition": "The signed skills that an agent account may read or run. No grant means no access.",
+   "scope": "agents",
+   "aliases": [],
+   "source": {
+    "cite": "Platform term: per-account skill grants",
+    "path": "scripts/skill-grants.sh"
+   }
+  },
+  {
+   "term": "superseded",
+   "expansion": "assignment status superseded",
+   "definition": "A value that a newer or higher-precedence value replaced. The value stays in history.",
+   "scope": "aviation",
+   "aliases": [],
+   "source": {
+    "cite": "Platform term: assignment status values",
+    "path": "src/common/gate_assignments.py"
+   }
+  },
+  {
+   "term": "tiers",
+   "expansion": "API access tiers T0, T1, T2 and ADMIN",
+   "definition": "T0 is anonymous, T1 is a trusted network or certificate, T2 is shared partners and ADMIN is the operator. Each route requires one tier.",
+   "scope": "platform",
+   "aliases": [],
+   "source": {
+    "cite": "Platform term: the web API tier checks (require_tier)",
+    "path": "src/web/main.py"
+   }
+  },
+  {
+   "term": "trip tag",
+   "expansion": "crossover trip tag",
+   "definition": "The one link key, trip- plus an id. The calendar event, the documents, the ledger lines and the initiative card carry it. No permission is shared through it.",
+   "scope": "office",
+   "aliases": [],
+   "source": {
+    "cite": "Platform term: the executive-office crossover composition",
+    "path": "docs/deployment-profiles/compositions/exec-office-crossover.json"
+   }
+  },
+  {
+   "term": "unknown",
+   "expansion": "assignment status unknown",
+   "definition": "No source has a value yet.",
+   "scope": "aviation",
+   "aliases": [],
+   "source": {
+    "cite": "Platform term: assignment status values",
+    "path": "src/common/gate_assignments.py"
+   }
+  },
+  {
+   "term": "Valkey",
+   "expansion": "Valkey broker",
+   "definition": "The in-memory task broker that Paperless-ngx needs. It persists nothing.",
+   "scope": "office",
+   "aliases": [],
+   "source": {
+    "cite": "Platform term: the Valkey secrets example and its header",
+    "path": "config/valkey-office-secrets.env.example"
+   }
+  },
+  {
+   "term": "variance analysis",
+   "expansion": "budget variance analysis",
+   "definition": "The comparison of actual spend with the budget, line by line, with an explanation of the difference.",
+   "scope": "finance",
+   "aliases": [],
+   "source": {
+    "cite": "Platform term: the CFO profile's modules",
+    "path": "docs/deployment-profiles/profiles/cfo.json"
+   }
+  },
+  {
+   "term": "vault",
+   "expansion": "knowledge vault",
+   "definition": "The note store behind the second brain. Agents read it, and they write to it only through attributed contributions.",
+   "scope": "platform",
+   "aliases": [],
+   "source": {
+    "cite": "Platform term: second brain status",
+    "path": "docs/SECOND_BRAIN_STATUS.example.md"
+   }
+  },
+  {
+   "term": "Vikunja",
+   "expansion": "Vikunja task and project service",
+   "definition": "An optional initiative and project API for the CoS profile, on its own Postgres database.",
+   "scope": "governance",
+   "aliases": [],
+   "source": {
+    "cite": "Platform term: the Vikunja secrets example and its header",
+    "path": "config/vikunja-secrets.env.example"
+   }
+  },
+  {
+   "term": "watch ETA",
+   "expansion": "watched-flight arrival estimate",
+   "definition": "The one arrival estimate shown for a watched flight. It comes from SWIM only: TBFM at the destination center first, then TFMS, then FDPS. A meter-fix time or a descent/speed-fix time always names its fix. It is never shown as an arrival time.",
+   "scope": "aviation",
+   "aliases": [
+    "destination-center STA"
+   ],
+   "source": {
+    "cite": "Platform term: the watch ETA resolver",
+    "path": "src/common/watch_eta.py"
+   }
+  }
+ ]
+}
