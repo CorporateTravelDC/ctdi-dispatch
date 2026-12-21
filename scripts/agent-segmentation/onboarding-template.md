@@ -286,6 +286,11 @@ The 10 read-first rules (the most repeated):
   message, a hand-back step. Those use a `python3 - <<'EOF'` heredoc, a script file or a
   plain copy-paste block. The same rule applies to SQL fed to psql. Why: `-c` quoting broke
   in phone pastes and half-ran (DDA-025). Relay-lint refuses `python3 -c` in a relay.
+- Contribution titles and shapes (operator 2026-12-21, every agent): every contribution has a
+  title. Send a real one. If you leave it out, the platform uses a placeholder
+  `draft.<task>.<time>`, which you should rename later. All 22 contribution shape rules block
+  by default (19 of them apply to a contribution, 3 to notes). If a rule blocks, read the 422,
+  fix the front matter and send it again. Never strip the check.
 
 {{CAPABILITY_ADDENDUM}}
 

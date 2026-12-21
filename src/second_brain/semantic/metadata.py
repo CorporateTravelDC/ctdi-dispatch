@@ -10,11 +10,14 @@ more than this check on the Pi (measured, docs/SECOND_BRAIN_ONTOLOGY_2026-12-21.
 reads shapes.ttl and requires that every property path it names is in FRONT_MATTER_MAP and that the
 cardinalities agree, so the two cannot drift apart without a failure.
 
-At contribute time the check is NON-BLOCKING (src/web/main.py): a violation is logged and counted, and
-the write goes on. CONTRIBUTION_SHAPES_BLOCKING makes a violation refuse the write (422), when the operator
-decides. 2026-12-21b: progressive blocking. The value is "all" (or "1", the old form), or a comma list of
-rule ids (RULES below), so a rule that the backtest marks CLEAN can block at once while the others stay
-log-only. Empty or "0" blocks nothing; an unknown id is ignored and logged.
+At contribute time (common.governance.prepare_contribution, called by the signed route in src/web/main.py
+and by the agent-gateway tool) every violation is logged, counted and written to the shadow log.
+CONTRIBUTION_SHAPES_BLOCKING says which violations also refuse the write (422, naming the rule ids).
+2026-12-21b: progressive blocking. The value is "all" (or "1", the old form), or a comma list of rule ids
+(RULES below); an unknown id is ignored and logged. 2026-12-21 (operator, after the whole-vault backtest
+found all 22 rules CLEAN): unset or empty now means "all", so every rule blocks by default. "0" or "none"
+blocks nothing and a narrower comma list blocks only those rules: both are the emergency roll-back.
+The 22 rules are 19 contribution rules and 3 note rules; the contribute check runs the 19.
 
 RULE IDS are <shape>.<field>.<check>, for example contribution.title.min. The checks:
   min       a required field is missing or empty
@@ -38,7 +41,9 @@ MAPPING (contribution front matter, written by common.governance.render_contribu
                                                             is a prov:SoftwareAgent, any other a prov:Person
   task               dct:isPartOf                           sb:task-<task>
                      sb:partOfCouncil (council tasks only)  sb:council-<id>
-  title              dct:title                              string, at most 200 characters
+  title              dct:title                              string, at most 200 characters; never empty
+                                                            (a missing title becomes draft.<task>.<UTC stamp>)
+  title_generated    (not exported)                         "true" when the platform wrote the placeholder title
   content_sha256     dct:identifier                         "sha256:<64 hex>"
   submitted_at       dct:created, prov:generatedAtTime      xsd:dateTime, UTC with Z
   status             bibo:status                            bibo status draft (agents never publish)
@@ -105,7 +110,7 @@ FRONT_MATTER_MAP: dict[str, dict] = {
         "derived_from": (("prov:wasDerivedFrom",), 0, None),
     },
 }
-NOT_EXPORTED = ("request_signature",)
+NOT_EXPORTED = ("request_signature", "title_generated")
 
 ACCOUNT_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
 TASK_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")      # same rule as common.governance._TASK_RE
@@ -258,17 +263,18 @@ CONTRIBUTION_RULES = tuple(r for r in RULES if RULES[r].kind == "contribution")
 # ── progressive blocking (2026-12-21b) ────────────────────────────────────────────────────────────
 BLOCKING_ENV = "CONTRIBUTION_SHAPES_BLOCKING"
 ALL = "all"
+NONE = "none"
 _warned_unknown: set[str] = set()
 
 
 def parse_blocking(value: str | None) -> frozenset[str]:
-    """The contribution rule ids that refuse a write. "" / "0" -> none; "1" / "all" -> every contribution
-    rule; else a comma list of rule ids. Unknown ids (and note rules, which the route never checks) are
-    dropped and logged once each; they never widen the set."""
+    """The contribution rule ids that refuse a write. None / "" / "1" / "all" -> every contribution rule (the
+    default since 2026-12-21); "0" / "none" -> none (emergency roll-back); else a comma list of rule ids. Unknown
+    ids (and note rules, which the route never checks) are dropped and logged once each; they never widen the set."""
     v = (value or "").strip()
-    if v in ("", "0"):
+    if v.lower() in ("0", NONE):
         return frozenset()
-    if v.lower() in ("1", ALL):
+    if v == "" or v.lower() in ("1", ALL):
         return frozenset(CONTRIBUTION_RULES)
     out = set()
     for part in v.split(","):
@@ -284,8 +290,9 @@ def parse_blocking(value: str | None) -> frozenset[str]:
 
 
 def blocking_rules() -> frozenset[str]:
-    """The rule ids that block now, read from the environment at each call (no restart is needed)."""
-    return parse_blocking(os.getenv(BLOCKING_ENV, "0"))
+    """The rule ids that block now, read from the environment at each call (no restart is needed). Unset means
+    every rule."""
+    return parse_blocking(os.getenv(BLOCKING_ENV))
 
 
 def blocking_violations(violations: list[Violation], rules: frozenset[str] | None = None) -> list[Violation]:

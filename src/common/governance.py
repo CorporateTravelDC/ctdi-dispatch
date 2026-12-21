@@ -630,13 +630,56 @@ def check_contribution(account: str, task: str, content: str) -> None:
 
 
 def render_contribution(account: str, task: str, title: str, content: str, signature_b64: str,
-                        now: float | None = None) -> str:
+                        now: float | None = None, title_generated: bool = False) -> str:
     now = time.time() if now is None else now
     sha = hashlib.sha256(content.encode("utf-8")).hexdigest()
-    fm = ["---", f"account: {account}", f"task: {task}", f"title: {json.dumps(title or '')}",
-          f"content_sha256: {sha}", f"submitted_at: {time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(now))}",
-          f"request_signature: {signature_b64}", "status: draft -- agents never publish", "---", ""]
+    fm = ["---", f"account: {account}", f"task: {task}", f"title: {json.dumps(title or '')}"]
+    if title_generated:
+        fm.append("title_generated: true")
+    fm += [f"content_sha256: {sha}", f"submitted_at: {time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(now))}",
+           f"request_signature: {signature_b64}", "status: draft -- agents never publish", "---", ""]
     return "\n".join(fm) + content.rstrip("\n") + "\n"
+
+
+# 2026-12-21 (operator): every contribution has a title. A caller should send a real one. When the title is missing
+# or blank, the platform uses a placeholder, draft.<task>.<UTC stamp of submitted_at>, and marks the front matter
+# title_generated: true, so placeholders can be found and renamed later. A real title is never replaced.
+PLACEHOLDER_TITLE_PREFIX = "draft"
+
+
+def placeholder_title(task: str, now: float) -> str:
+    """draft.<task>.<YYYYMMDDTHHMMSSZ>; draft.untitled.<stamp> when the task is missing too. At most 89 characters
+    (a task is at most 64), so it fits every title rule."""
+    stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime(now))
+    return f"{PLACEHOLDER_TITLE_PREFIX}.{(task or '').strip() or 'untitled'}.{stamp}"
+
+
+def prepare_contribution(account: str, task: str, title: str | None, content: str, signature_b64: str,
+                         now: float | None = None, where: str = "workspace-contribute") -> dict:
+    """The one server-side step every contribute path calls (the signed route and the agent-gateway tool) after
+    check_contribution and the scrub gate: the title (a placeholder when missing or blank), the vault path, the
+    rendered file and the contribution shapes check. Shapes blocking defaults to every rule
+    (second_brain.semantic.metadata.parse_blocking); a blocking violation raises GovernanceError(422) naming the rule
+    ids, before any write. A failure of the check itself never blocks a write. Returns path, doc, title and
+    title_generated."""
+    now = time.time() if now is None else now
+    real = (title or "").strip()
+    final = title if real else placeholder_title(task, now)
+    generated = not real
+    path = contribution_path(account, task, final, now=now)
+    doc = render_contribution(account, task, final, content, signature_b64, now=now, title_generated=generated)
+    try:
+        from second_brain.semantic import metadata as _meta
+        refuse = _meta.blocking_violations(_meta.check_contribution_doc(doc, content=content, where=where))
+    except Exception as e:  # noqa: BLE001 -- the check failing is logged, never a refusal
+        import logging
+        logging.getLogger(__name__).warning("metadata shapes: check skipped (%s)", type(e).__name__)
+        refuse = []
+    if refuse:
+        raise GovernanceError(422, "front matter does not fit the contribution shape (rules "
+                              + ", ".join(sorted({v.rule for v in refuse})) + "): "
+                              + "; ".join(f"{v.rule}: {v.message}" for v in refuse))
+    return {"path": path, "doc": doc, "title": final, "title_generated": generated}
 
 
 def arena_read_allowed(path: str, signer: str | None) -> tuple[bool, str]:

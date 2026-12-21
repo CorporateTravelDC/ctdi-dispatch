@@ -215,7 +215,8 @@ def test_reports_hold_no_note_text_values_or_paths(index_db, tmp_path):
 # ── progressive blocking ──────────────────────────────────────────────────────────────────────────
 
 @pytest.mark.parametrize("value,want", [
-    (None, set()), ("", set()), ("0", set()), (" 0 ", set()),
+    # 2026-12-21 (operator): unset or empty means all; "0" or "none" is the emergency roll-back
+    (None, set(md.CONTRIBUTION_RULES)), ("", set(md.CONTRIBUTION_RULES)), ("0", set()), (" 0 ", set()), ("none", set()),
     ("1", set(md.CONTRIBUTION_RULES)), ("all", set(md.CONTRIBUTION_RULES)), ("ALL", set(md.CONTRIBUTION_RULES)),
     ("contribution.status.draft", {"contribution.status.draft"}),
     (" contribution.status.draft , contribution.title.length ,", {"contribution.status.draft", "contribution.title.length"}),
@@ -249,11 +250,16 @@ def _shadow_lines(tmp_path) -> list[dict]:
     return [json.loads(line) for f in sorted(d.glob("*.jsonl")) for line in f.read_text().splitlines()]
 
 
-def _route_call(title: str, content: str = "synthetic body\n"):
+def _route_call(title: str, content: str = "synthetic body\n", drop_title: bool = False):
     import web.main as web_main
     from common import governance as gov
 
     body = web_main.ContributionIn(task="general", title=title, content=content)
+    real_render = gov.render_contribution
+
+    def _render(*a, **k):   # drop_title: a rendered file with no title line, so contribution.title.min fails
+        doc = real_render(*a, **k)
+        return "".join(ln for ln in doc.splitlines(True) if not ln.startswith("title")) if drop_title else doc
     raw = json.dumps({"task": "general", "title": title, "content": content}).encode()
 
     async def _body():
@@ -263,7 +269,7 @@ def _route_call(title: str, content: str = "synthetic body\n"):
     async def _auth(*_a, **_k):
         return "ctdc-agent-example"
     with patch.object(web_main, "_board_auth", _auth), patch.object(gov, "check_contribution", lambda *a, **k: None), \
-            patch.object(web_main, "_scrub_gate", lambda *a, **k: None), \
+            patch.object(web_main, "_scrub_gate", lambda *a, **k: None), patch.object(gov, "render_contribution", _render), \
             patch("second_brain.webdav_client.put_create_only") as put:
         try:
             resp = asyncio.run(web_main.workspace_contribute_route(body, req))
@@ -272,27 +278,31 @@ def _route_call(title: str, content: str = "synthetic body\n"):
             return e.status_code, put.called, e.detail
 
 
-@pytest.mark.parametrize("env,title,status,written,refused", [
-    (None, "", 201, True, []),                                            # log only: the default
-    ("0", "", 201, True, []),
-    ("contribution.status.draft", "", 201, True, []),                     # another rule blocks; this one logs
-    ("contribution.title.min", "", 422, False, ["contribution.title.min"]),
-    ("1", "", 422, False, ["contribution.title.min"]),                    # "1" still means all
-    ("all", "A synthetic title", 201, True, []),                          # no violation: never refused
+# 2026-12-21 (operator): a missing title becomes a placeholder, so drop_title simulates a file with no title line.
+# The default (unset) now blocks every rule; "0" or "none" is the roll-back.
+@pytest.mark.parametrize("env,drop,status,written,refused", [
+    (None, True, 422, False, ["contribution.title.min"]),                 # the default: every rule blocks
+    ("0", True, 201, True, []),
+    ("none", True, 201, True, []),
+    ("contribution.status.draft", True, 201, True, []),                   # another rule blocks; this one logs
+    ("contribution.title.min", True, 422, False, ["contribution.title.min"]),
+    ("1", True, 422, False, ["contribution.title.min"]),                  # "1" still means all
+    ("all", False, 201, True, []),                                        # no violation: never refused
+    (None, False, 201, True, []),                                         # the placeholder title passes
 ])
-def test_route_logs_or_refuses_per_rule(monkeypatch, tmp_path, env, title, status, written, refused):
+def test_route_logs_or_refuses_per_rule(monkeypatch, tmp_path, env, drop, status, written, refused):
     if env is None:
         monkeypatch.delenv("CONTRIBUTION_SHAPES_BLOCKING", raising=False)
     else:
         monkeypatch.setenv("CONTRIBUTION_SHAPES_BLOCKING", env)
-    got_status, put_called, detail = _route_call(title)
+    got_status, put_called, detail = _route_call("", drop_title=drop)
     assert (got_status, put_called) == (status, written)
     if refused:
         assert "contribution.title.min" in detail
     lines = _shadow_lines(tmp_path)
     assert len(lines) == 1
     assert lines[0]["refused"] == refused
-    assert lines[0]["rules"] == ([] if title else ["contribution.title.min"])
+    assert lines[0]["rules"] == (["contribution.title.min"] if drop else [])
     assert set(lines[0]) == {"t", "rules", "refused"}
 
 
@@ -327,7 +337,8 @@ def _backtest(tmp_path, verdicts: dict[str, str]):
     (out / sbt.REPORT_JSON).write_text(json.dumps({"rules": rules}))
 
 
-def test_ready_after_n_clean_evidence_days(tmp_path):
+def test_ready_after_n_clean_evidence_days(tmp_path, monkeypatch):
+    monkeypatch.setenv("CONTRIBUTION_SHAPES_BLOCKING", "0")              # shadow mode: the default is all since 2026-12-21
     _backtest(tmp_path, {"contribution.title.min": "NOISY", "contribution.status.draft": "REAL"})
     _write_shadow(tmp_path, {
         "2026-12-15": [["contribution.title.min"]],
@@ -354,7 +365,8 @@ def test_ready_after_n_clean_evidence_days(tmp_path):
     assert not rd5["rules"]["contribution.title.min"]["ready"] and rd5["rules"]["contribution.account.pattern"]["ready"]
 
 
-def test_not_ready_without_evidence_or_backtest(tmp_path):
+def test_not_ready_without_evidence_or_backtest(tmp_path, monkeypatch):
+    monkeypatch.setenv("CONTRIBUTION_SHAPES_BLOCKING", "0")              # the default is all since 2026-12-21
     rd = sbt.shadow_report(n_days=3, today=date(2026, 12, 21))
     assert rd["evidence_days"] == 0 and rd["ready"] == [] and rd["env_value"] == "0"
     _write_shadow(tmp_path, {"2026-12-19": [[]], "2026-12-20": [[]], "2026-12-21": [[]]})

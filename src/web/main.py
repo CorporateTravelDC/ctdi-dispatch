@@ -3100,6 +3100,7 @@ async def council_close_route(cid: str, request: Request) -> JSONResponse:
 
 class ContributionIn(BaseModel):
     task: str = "general"
+    # 2026-12-21: send a real title; when it is missing or blank the platform uses draft.<task>.<UTC stamp>
     title: str = Field(default="", max_length=200)
     content: str
 
@@ -3122,32 +3123,27 @@ async def workspace_contribute_route(body: ContributionIn, request: Request) -> 
         _scrub_gate("\n".join([body.title, body.content]), source="workspace-contribute")
     except _ScrubGateBlocked as e:
         raise HTTPException(status_code=422, detail=f"blocked by CUI/PII scrub gate: {e}")
-    path = _gov.contribution_path(signer, body.task, body.title or body.task)
-    doc = _gov.render_contribution(signer, body.task, body.title, body.content,
-                                   request.headers.get("X-Board-Signature", ""))
     # 2026-12-21 (metadata schema, pipeline stage 2): the front matter is checked against the contribution shape
-    # (second_brain/semantic/shapes.ttl; runtime twin metadata.validate_front_matter). NON-BLOCKING by default: a
-    # violation is logged, counted and written to the shadow log, and the write goes on.
-    # 2026-12-21b progressive blocking: CONTRIBUTION_SHAPES_BLOCKING is "all" (or "1"), or a comma list of rule ids;
-    # only a violation of a listed rule refuses the write (422). The others stay log-only.
-    # A failure of the check itself never blocks a write.
+    # (second_brain/semantic/shapes.ttl; runtime twin metadata.validate_front_matter), and every check adds a line
+    # to the shadow log. 2026-12-21 (operator): every contribution has a title, and the shapes block by default.
+    # governance.prepare_contribution is the one step the route and the agent-gateway tool share: a missing or
+    # blank title becomes the placeholder draft.<task>.<UTC stamp> (front matter title_generated: true), and a
+    # violation of a blocking rule is a 422 that names the rule ids. CONTRIBUTION_SHAPES_BLOCKING unset or empty
+    # means every rule; 0 or none (or a narrower comma list) is the emergency roll-back. A failure of the check
+    # itself never blocks a write.
     try:
-        from second_brain.semantic import metadata as _meta
-        _violations = _meta.check_contribution_doc(doc, content=body.content)
-        _refuse = _meta.blocking_violations(_violations)
-    except Exception as _e:  # noqa: BLE001
-        import logging as _logging
-        _logging.getLogger(__name__).warning("metadata shapes: check skipped (%s)", type(_e).__name__)
-        _refuse = []
-    if _refuse:
-        raise HTTPException(status_code=422, detail="front matter does not fit the contribution shape: "
-                            + "; ".join(f"{v.rule}: {v.message}" for v in _refuse))
+        prep = _gov.prepare_contribution(signer, body.task, body.title, body.content,
+                                         request.headers.get("X-Board-Signature", ""))
+    except _gov.GovernanceError as e:
+        raise _gov_http(e)
+    path, doc = prep["path"], prep["doc"]
     from second_brain import webdav_client
     try:
         webdav_client.put_create_only(f"{webdav_client.BUSINESS_ROOT}/{path}", doc)
     except webdav_client.AlreadyExists:
         raise HTTPException(status_code=409, detail="a contribution already exists at that path; retry in a second")
-    return JSONResponse({"path": path, "account": signer, "task": body.task,
+    return JSONResponse({"path": path, "account": signer, "task": body.task, "title": prep["title"],
+                         "title_generated": prep["title_generated"],
                          "content_sha256": _gov.hashlib.sha256(body.content.encode()).hexdigest()},
                         status_code=201)
 

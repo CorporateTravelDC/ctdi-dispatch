@@ -249,7 +249,7 @@ def _isolate_state_dir(monkeypatch, tmp_path):
 def _isolate_shapes_shadow(monkeypatch, tmp_path):
     """2026-12-21b: the contribute-time shapes check appends to a shadow log and the backtest writes its
     report on the semantic data volume. A test writes both under tmp_path, never into
-    /var/lib/corporatetraveldc, and starts with no blocking rule."""
+    /var/lib/corporatetraveldc, and starts with the variable unset: since 2026-12-21 that means every rule blocks."""
     monkeypatch.setenv("SHAPES_SHADOW_DIR", str(tmp_path / "shapes-shadow"))
     monkeypatch.setenv("SHAPES_BACKTEST_DIR", str(tmp_path / "shapes-backtest"))
     monkeypatch.delenv("CONTRIBUTION_SHAPES_BLOCKING", raising=False)

@@ -111,14 +111,17 @@ def test_shapes_file_and_the_python_twin_agree(kind, shape):
     assert extra == set(), extra
 
 
-def test_contribute_route_checks_without_blocking_by_default():
+def test_contribute_route_checks_before_the_write():
+    # 2026-12-21 (operator): the route and the agent-gateway tool share governance.prepare_contribution, which runs
+    # the check and the per-rule blocking (every rule by default) before the write.
     src = (REPO / "src/web/main.py").read_text(encoding="utf-8")
     block = src.split("async def workspace_contribute_route", 1)[1].split("\n@app.", 1)[0]
-    assert "check_contribution_doc(doc, content=body.content)" in block
-    # 2026-12-21b: per-rule blocking (CONTRIBUTION_SHAPES_BLOCKING read by metadata.blocking_rules at each call)
-    assert "_meta.blocking_violations(_violations)" in block
-    assert block.index("check_contribution_doc") < block.index("put_create_only")
-    assert block.index("blocking_violations") < block.index("put_create_only")
+    assert "_gov.prepare_contribution(" in block
+    assert block.index("prepare_contribution") < block.index("put_create_only")
+    gov_src = (REPO / "src/common/governance.py").read_text(encoding="utf-8")
+    prep = gov_src.split("def prepare_contribution", 1)[1].split("\ndef ", 1)[0]
+    assert "check_contribution_doc(doc, content=content, where=where)" in prep
+    assert "_meta.blocking_violations(" in prep
 
 
 def test_record_counts_and_never_logs_values(caplog):

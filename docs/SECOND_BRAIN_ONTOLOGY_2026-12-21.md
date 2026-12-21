@@ -14,7 +14,7 @@ vocabulary, metadata schema, taxonomy, thesaurus, ontology and knowledge graph. 
 | Stage | State | Where |
 |---|---|---|
 | 1. Controlled vocabulary | Built. One scheme. | `docs/glossary.yaml`, `src/second_brain/semantic/ontology.json`, `src/common/scheme_crosswalk.json`, loader `second_brain.semantic.scheme` |
-| 2. Metadata schema | Built. Validation is non-blocking. | `second_brain.semantic.metadata`, `src/second_brain/semantic/shapes.ttl` |
+| 2. Metadata schema | Built. Every rule blocks by default (2026-12-21). | `second_brain.semantic.metadata`, `src/second_brain/semantic/shapes.ttl` |
 | 3. Taxonomy | Built. | `skos:broader`, `skos:narrower`, `skos:hasTopConcept` in the export. Glossary scopes are `skos:Collection` members. |
 | 4. Thesaurus | Built. | altLabels, definitions, scope notes, the crosswalk mapping links |
 | 5. Ontology | Core only. | `src/second_brain/semantic/core.ttl` (OWL), used by the council pilot |
@@ -65,7 +65,8 @@ Contribution front matter maps to Dublin Core Terms and PROV-O:
 |---|---|---|
 | `account` | `dct:creator`, `prov:wasAttributedTo` | `sb:account-<account>`. An agent account is a `prov:SoftwareAgent`, any other a `prov:Person`. |
 | `task` | `dct:isPartOf`, and `sb:partOfCouncil` for a council task | `sb:task-<task>`, `sb:council-<id>` |
-| `title` | `dct:title` | one string, at most 200 characters |
+| `title` | `dct:title` | one string, at most 200 characters, never empty. A missing or blank title becomes `draft.<task>.<UTC stamp>`. |
+| `title_generated` | not exported | `true` when the platform wrote the placeholder title |
 | `content_sha256` | `dct:identifier` | `sha256:<64 hex>` |
 | `submitted_at` | `dct:created`, `prov:generatedAtTime` | `xsd:dateTime` in UTC with Z |
 | `status` | `bibo:status` | the bibo draft status. Agents never publish. |
@@ -77,9 +78,29 @@ Contribution front matter maps to Dublin Core Terms and PROV-O:
 `metadata.validate_front_matter()`, a hand-written twin of the shapes. A test reads `shapes.ttl` and requires that
 the two agree on every property path and count.
 
-At contribute time (`POST /api/v1/workspace/contribute`) the check is non-blocking. A violation is logged (rule ids
-and messages, never values) and counted, and the write goes on. `CONTRIBUTION_SHAPES_BLOCKING` in the web
-environment makes a violation refuse the write with 422. The operator decides when to set it.
+At contribute time the signed route (`POST /api/v1/workspace/contribute`) and the agent-gateway tool
+`workspace_contribute` both call `governance.prepare_contribution`. Every violation is logged (rule ids and
+messages, never values), counted and written to the shadow log. A violation of a blocking rule refuses the write
+with 422, and the message names the rule ids. Since 2026-12-21 every rule blocks by default (next section).
+
+### Titles and the default (operator 2026-12-21)
+
+The whole-vault backtest found all 22 rules CLEAN. The operator then made every rule block by default, and made a
+title mandatory for every contribution.
+
+- Every contribution has a title. A caller sends a real one. When the title is missing or blank, the platform
+  writes the placeholder `draft.<task>.<UTC stamp>`, for example `draft.substack-notes.20261221T183000Z`. The stamp
+  is the `submitted_at` time. With no task, the placeholder is `draft.untitled.<UTC stamp>`.
+- The front matter of a placeholder contribution has `title_generated: true`. Find these files and rename them
+  later. The shapes do not refuse unknown fields, so this field passes every rule. It is not exported to RDF.
+- A real title is never replaced. `scripts/workspace-contribute.sh` without `--title` prints a one-line note and
+  sends no title. The gateway tool keeps `title` optional, and its description names the placeholder.
+- `CONTRIBUTION_SHAPES_BLOCKING` unset or empty means `all`. Of the 22 rules, 19 are contribution rules and the
+  contribute check runs those 19. The 3 note rules apply only to notes.
+- Emergency roll-back: set `CONTRIBUTION_SHAPES_BLOCKING=0` (or `none`) in the web environment to block nothing,
+  or a comma list of rule ids to block only those rules. The web process reads the value at each request. The
+  shadow log keeps its lines in every mode.
+- If a rule blocks, read the 422, fix the front matter and send it again. Never strip the check.
 
 ### Backtest, shadow log and progressive blocking (2026-12-21b)
 
@@ -87,8 +108,9 @@ Each rule has an id, `<shape>.<field>.<check>` (for example `contribution.title.
 `max`, `pattern`, `length`, `hash`, `datetime`, `date` and `draft` (`metadata.RULES`, 22 rules).
 
 - `CONTRIBUTION_SHAPES_BLOCKING` accepts `all` (or `1`, the old form), or a comma list of rule ids. Only a
-  violation of a listed rule refuses the write. The other rules stay log-only. Empty or `0` blocks nothing. An
-  unknown id is ignored and logged. The web process reads the value at each request.
+  violation of a listed rule refuses the write. The other rules stay log-only. Unset or empty means `all` (since
+  2026-12-21). `0` or `none` blocks nothing. An unknown id is ignored and logged. The web process reads the value
+  at each request.
 - The shadow log: each checked contribution adds one line to
   `/var/lib/corporatetraveldc/semantic/shapes-shadow/<UTC day>.jsonl`. The line holds the time, the failed rule
   ids and the rule ids that refused the write. It never holds a value, a title or a path.
@@ -111,7 +133,8 @@ A failure is LEGACY when the first matching line applies, else it is a defect:
 
 1. A required field is missing, and the item has no front matter at all (the route always writes front matter).
 2. A required field is missing, and the item is dated before 2026-10-05 (all contribution fields arrived then).
-3. The title is empty. The route allows an empty title (its default is `""`).
+3. The title is empty. Before 2026-12-21 the route allowed an empty title (its default was `""`). It now writes a
+   placeholder title.
 4. A date check fails on a recognised older format: date only, no seconds, no zone, an offset, a space
    separator, a slash date or an epoch number.
 
@@ -230,7 +253,7 @@ on every Turtle file.
 
 | Flag | Where | Default | Effect |
 |---|---|---|---|
-| `CONTRIBUTION_SHAPES_BLOCKING` | web | 0 | `all` (or `1`) or a comma list of rule ids: a violation of a listed rule refuses the contribution (422) |
+| `CONTRIBUTION_SHAPES_BLOCKING` | web | unset = `all` | `all` (or `1`) or a comma list of rule ids: a violation of a listed rule refuses the contribution (422). `0` or `none` blocks nothing (emergency roll-back). |
 | `SHAPES_SHADOW_DIR` | web, semantic CLI | `/var/lib/corporatetraveldc/semantic/shapes-shadow` | the shadow log directory |
 | `SHAPES_BACKTEST_DIR` | semantic CLI | `/var/lib/corporatetraveldc/semantic/shapes-backtest` | the backtest report directory |
 | `SEMANTIC_EXPORT_DAILY` | semantic compile | 1 | write the merged export after each compile |

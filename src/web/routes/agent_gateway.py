@@ -195,9 +195,13 @@ TOOLS = [
     {"name": "research_read", "description": "Read one file in the second-brain research scope, or the shared platform-context resource.",
      "inputSchema": {"type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]},
      "annotations": {"readOnlyHint": True}},
-    {"name": "workspace_contribute", "description": "Add a draft to the shared workspace (create-only, attributed; you never publish).",
-     "inputSchema": {"type": "object", "properties": {"task": {"type": "string"}, "title": {"type": "string"},
-                                                       "content": {"type": "string"}}, "required": ["content"]}},
+    {"name": "workspace_contribute", "description": "Add a draft to the shared workspace (create-only, attributed; you never publish). "
+                                                    "Every contribution has a title: send a real one. All the contribution shape rules block by default.",
+     "inputSchema": {"type": "object", "properties": {
+         "task": {"type": "string"},
+         "title": {"type": "string", "description": "A real title. A placeholder draft.<task>.<time> is used when "
+                                                    "omitted; rename it later."},
+         "content": {"type": "string"}}, "required": ["content"]}},
     {"name": "council_request", "description": "Request a council/arena convene; nothing happens until a human signs it.",
      "inputSchema": {"type": "object", "properties": {"mode": {"type": "string", "enum": ["council", "arena"]},
                                                        "subject": {"type": "string"}, "brief": {"type": "string"},
@@ -372,11 +376,11 @@ def _call(name: str, args: dict, cx: dict):
         task = str(args.get("task") or "general")
         governance.check_contribution(acct, task, str(args.get("content", "")))
         wm._scrub_gate("\n".join([str(args.get("title", "")), str(args["content"])]), source="agent-gateway-contribute")
-        path = governance.contribution_path(acct, task, str(args.get("title") or task))
-        doc = governance.render_contribution(acct, task, str(args.get("title", "")), str(args["content"]),
-                                             f"agent-gateway:{cx['id']}")
-        webdav_client.put_create_only(f"{webdav_client.BUSINESS_ROOT}/{path}", doc)
-        return {"path": path}
+        # 2026-12-21: the same step as the signed route (placeholder title, shapes check that blocks by default)
+        prep = governance.prepare_contribution(acct, task, str(args.get("title") or ""), str(args["content"]),
+                                               f"agent-gateway:{cx['id']}", where="agent-gateway-contribute")
+        webdav_client.put_create_only(f"{webdav_client.BUSINESS_ROOT}/{prep['path']}", prep["doc"])
+        return {"path": prep["path"], "title": prep["title"], "title_generated": prep["title_generated"]}
     if name == "council_request":
         return governance.council_create(acct, str(args["mode"]), str(args["subject"]), str(args.get("brief", "")),
                                          args.get("participants") or [], float(args.get("deadline_hours") or 48))
