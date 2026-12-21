@@ -117,6 +117,16 @@ runs the relay. `serialized-rollout.sh` refuses to build (exit 4) when the pin h
 also notes a due repin and a guard that has not run for 12 h.
 State: `/var/lib/corporatetraveldc/apt-snapshot-guard/state.json` (`--status`).
 
+**Other repositories (2026-12-20):** `pin-base-images.py` moves the pin in this repository's Containerfiles only. A
+local image of another checkout (`csexec-contact`, `es-newsletter`) keeps its own `ARG APT_SNAPSHOT` default, so
+`scripts/build/refresh-repo-containers.sh` (run by every full rollout, the repin included) builds it with
+`--build-arg APT_SNAPSHOT=<this repository's pin>` from `Containerfile.web`, and refuses to build it when that pin
+cannot be read. A Postgres container of another checkout must have a row in `scripts/build/repin-pg-canary.sh`
+(`es-postgres`: database `artalk`, the blog's own config pair, and its digest-pinned image passed to the canary as
+`IMAGE`), else the scan fails. Digest-pinned images (`es-artalk`, `es-postgres`) are reported when their tag has moved
+upstream; a pin moves only by a signed change in that repository (and, for `es-postgres`, the same digest in the
+canary row: the canary refuses a row that disagrees with the quadlet).
+
 **Security updates:** move the snapshot with `pin-base-images.py --apt-snapshot now`, review, sign, rebuild. Updates are therefore deliberate events. They are not slower: stack-refresh's weekly rebuild no longer picks them up implicitly, and the refresh is one command.
 
 **Limits:**

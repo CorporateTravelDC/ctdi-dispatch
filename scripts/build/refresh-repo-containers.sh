@@ -20,6 +20,12 @@
 #   remote image  podman pull. A digest-pinned (@sha256) ref cannot move on pull: skopeo reads the tag's current
 #                 upstream digest and the run reports "pin is behind" (bumping a pin is a signed change).
 #   running unit  restarted after its image changed (built, or pulled to a new id), then waited on until active.
+#   2026-12-20    a local image whose Containerfile declares ARG APT_SNAPSHOT is built with THIS repository's current
+#                 pin (--build-arg APT_SNAPSHOT=..., read from Containerfile.web). Its own default is only a fallback
+#                 for a hand build: without the platform pin a repin rebuilt it from the build cache on an old (and
+#                 after ~7 days expired) snapshot (es-newsletter, csexec-contact). A Postgres image must have a row
+#                 in scripts/build/repin-pg-canary.sh (by its ContainerName), else the scan fails: no repin would ever
+#                 refresh it. A digest-pinned Postgres image is also pin-checked here (the canary tests the pin).
 #
 # Exit 1 if anything failed to verify, build, pull or restart.  --list prints the plan and changes nothing.
 set -uo pipefail
@@ -33,6 +39,9 @@ covered="$( { grep -E '^  "[^"]+"' "$REPO/scripts/serialized-rollout.sh" | cut -
               find "$REPO/.config/containers/systemd" -name '*.container' -not -path '*retired*' -print0 \
                 | xargs -0 grep -hm1 -E '^Image=' | sed 's/^Image=//'; } | sort -u)"
 self_real="$(realpath "$REPO")"
+# the platform's current Debian snapshot pin (the repin moves it in this repository's Containerfiles first)
+APT_PIN="$(sed -n 's/^ARG APT_SNAPSHOT=\([0-9]\{8\}T[0-9]\{6\}Z\)$/\1/p' "$REPO/Containerfile.web" 2>/dev/null | head -n 1)"
+CANARY_ROWS="$REPO/scripts/build/repin-pg-canary.sh"
 
 repos=()
 for d in "$REPOS_DIR"/*/; do
@@ -67,7 +76,15 @@ for r in "${repos[@]}"; do
     [[ -n "$img" && -z "${seen[$img]:-}" ]] || continue
     seen[$img]=1
     unit="$(basename "$q" .container).service"
-    if [[ "$img" == */postgres:* || "$img" == postgres:* ]]; then echo "   $img: Postgres, refreshed by the canary"; continue; fi
+    if [[ "$img" == */postgres:* || "$img" == postgres:* ]]; then
+      ctr="$(sed -n 's/^ContainerName=//p' "$q" | head -n 1)"; ctr="${ctr:-systemd-$(basename "$q" .container)}"
+      if [[ -f "$CANARY_ROWS" ]] && ! grep -qE "^  \"[a-z0-9_-]+\|${ctr}\|" "$CANARY_ROWS"; then
+        echo "!! $img ($ctr): no row in scripts/build/repin-pg-canary.sh, so no repin would refresh it"; fail=1; continue
+      fi
+      echo "   $img: Postgres, refreshed by the canary"
+      if [[ "$img" == *@sha256:* ]] && (( ! LIST )); then check_pin "$img"; fi
+      continue
+    fi
     if grep -qxF -- "$img" <<<"$covered"; then echo "   $img: covered by this repository's rollout"; continue; fi
     active=0; [[ "$(systemctl --user is-active "$unit" </dev/null 2>/dev/null)" == active ]] && active=1
     changed=0
@@ -85,7 +102,12 @@ for r in "${repos[@]}"; do
         mapfile -t cf < <(find "$r" -path "$r/.git" -prune -o -type f -name "Containerfile.${name}" -not -path '*retired*' -print)
       fi
       if (( ${#cf[@]} != 1 )); then echo "!! $img: ${#cf[@]} matching Containerfiles (${cf[*]:-none}); not built"; fail=1; continue; fi
-      if (( LIST )); then echo "   build $img  <- ${cf[0]#$r/}$( ((active)) && echo "  (restart $unit)")"; continue; fi
+      bargs=()
+      if grep -qE '^ARG APT_SNAPSHOT=' "${cf[0]}"; then
+        if [[ -z "$APT_PIN" ]]; then echo "!! $img: no APT_SNAPSHOT pin in $REPO/Containerfile.web; not built on a stale snapshot"; fail=1; continue; fi
+        bargs=(--build-arg "APT_SNAPSHOT=$APT_PIN")
+      fi
+      if (( LIST )); then echo "   build $img  <- ${cf[0]#$r/}${bargs[*]:+  (${bargs[*]})}$( ((active)) && echo "  (restart $unit)")"; continue; fi
       if [[ -x "$r/scripts/verify-manifest.sh" ]]; then
         if ! (cd "$r" && scripts/verify-manifest.sh >/dev/null 2>&1 </dev/null); then
           echo "!! $img: $(basename "$r")'s signed manifest does not verify (git status: $(g "$r" status --porcelain | wc -l) changed); not built from an unsigned tree"
@@ -97,7 +119,7 @@ for r in "${repos[@]}"; do
       ctx="$(dirname "${cf[0]}")"
       mkdir -p "$BUILD_LOG_DIR"; blog="$BUILD_LOG_DIR/${name}-$(date -u +%Y%m%dT%H%M%SZ).log"
       echo "$(date +%T)  build $img from ${cf[0]#$r/}  (log $blog)"
-      if nice -n 15 podman build -f "${cf[0]}" -t "$img" --label build-date="$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+      if nice -n 15 podman build -f "${cf[0]}" -t "$img" "${bargs[@]}" --label build-date="$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
            --label "service=${name}" "$ctx" >"$blog" 2>&1 </dev/null; then
         "$REPO/scripts/build/provenance.py" record --image "$img" --name "$img" --containerfile "${cf[0]}" --context "$ctx" \
           || { echo "!! $img: provenance record failed"; fail=1; continue; }

@@ -51,7 +51,9 @@
 #   scripts/safe-pg-image-update.sh test
 set -uo pipefail
 
-IMAGE="docker.io/library/postgres:16-alpine"
+# 2026-12-20: IMAGE may be set by the caller. repin-pg-canary.sh passes a digest-pinned reference for an instance
+# whose quadlet pins one (es-postgres), so the canary tests exactly the image that instance restarts on.
+: "${IMAGE:=docker.io/library/postgres:16-alpine}"
 : "${LIVE_CONTAINER:=corporatetraveldc-pgsql}"
 : "${LIVE_SERVICE:=corporatetraveldc-pgsql.service}"
 : "${CANARY_CONTAINER:=${LIVE_CONTAINER}-canary}"
