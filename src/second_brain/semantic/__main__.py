@@ -16,6 +16,8 @@ goes through, including humans and agents at a shell.
     python3 -m second_brain.semantic --terms "what does Jarvis hold on SWIM?"
     python3 -m second_brain.semantic --pilot [--councils ID,ID]
     python3 -m second_brain.semantic --council-changes ID
+    python3 -m second_brain.semantic --shapes-backtest [--since YYYY-MM-DD] [--out DIR] [--no-fetch]
+    python3 -m second_brain.semantic --shapes-shadow-report [--days N] [--out DIR]
 
 Every subcommand supports --json so an agent can consume the output as data
 instead of scraping formatted text. Human-readable is the default because the
@@ -398,6 +400,46 @@ def cmd_council_changes(args) -> int:
     return 0 if rep["b"] is not None else 1
 
 
+def cmd_shapes_backtest(args) -> int:
+    """2026-12-21b: the front-matter shapes against every contribution and note in the vault (read-only)."""
+    from second_brain.semantic import shapes_backtest as sbt
+    rep = sbt.run_backtest(since=args.since, out_dir=args.out, fetch=not args.no_fetch, max_fetch=args.max_fetch)
+    if args.json:
+        _emit(rep, True)
+        return 0
+    t = rep["totals"]
+    print(f"shapes backtest: {t['items']} items ({t['contributions']} contributions, {t['notes']} notes), "
+          f"{t['failed']} failed, {t['violations']} violation(s)")
+    print("  sources: " + ", ".join(f"{k} {v}" for k, v in rep["sources"].items()))
+    for rid, r in rep["rules"].items():
+        print(f"  {r['verdict']:5} {rid:38} failed {r['failed']:>6} of {r['checked']:>6}  "
+              f"(legacy {r['legacy']}, defects {r['defects']})")
+    print(f"  suggested (CLEAN contribution rules): CONTRIBUTION_SHAPES_BLOCKING={rep['suggested_blocking']}")
+    print(f"  wrote {rep['paths']['json']} and {rep['paths']['markdown']}")
+    return 0
+
+
+def cmd_shapes_shadow_report(args) -> int:
+    """2026-12-21b: daily contribute-time violations per rule, and the READY list."""
+    from second_brain.semantic import shapes_backtest as sbt
+    rd = sbt.shadow_report(n_days=args.days, out_dir=args.out)
+    if args.json:
+        _emit(rd, True)
+        return 0
+    print(f"shapes shadow report: {rd['evidence_days']} evidence day(s) in the last {rd['window_days']} days; "
+          f"READY needs {rd['n_days']} consecutive day(s) with 0 violations and a CLEAN or NOISY backtest")
+    for d, row in rd["daily"].items():
+        rules = ", ".join(f"{k} {n}" for k, n in row["rules"].items()) or "none"
+        print(f"  {d}: {row['checked']} checked, {row['with_violations']} with violations ({rules})")
+    for rid, r in rd["rules"].items():
+        flag = "READY" if r["ready"] else "     "
+        now = " (blocking now)" if r["blocking_now"] else ""
+        print(f"  {flag} {rid:38} streak {r['streak_days']} day(s), backtest {r['backtest']}{now}")
+    print("  READY: " + (", ".join(rd["ready"]) or "none"))
+    print(f"  CONTRIBUTION_SHAPES_BLOCKING={rd['env_value']}")
+    return 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(
         prog="python3 -m second_brain.semantic", description=__doc__,
@@ -436,13 +478,25 @@ def main() -> int:
                    help="council pilot: councils, contributions, findings and checks to pilot/councils.ttl")
     g.add_argument("--council-changes", metavar="COUNCIL_ID",
                    help="what changed between the last two runs of a council (from the pilot triples)")
+    g.add_argument("--shapes-backtest", action="store_true",
+                   help="front-matter shapes against every vault contribution and note; report to --out")
+    g.add_argument("--shapes-shadow-report", action="store_true",
+                   help="daily contribute-time violations per rule, the READY list and the blocking value")
     ap.add_argument("--councils", help="--pilot: comma list of council ids (default: every council)")
+    ap.add_argument("--since", metavar="YYYY-MM-DD", help="--shapes-backtest: only items dated on or after DATE")
+    ap.add_argument("--no-fetch", action="store_true",
+                    help="--shapes-backtest: do not read files whose text is not in the index")
+    ap.add_argument("--max-fetch", type=int, default=5000,
+                    help="--shapes-backtest: most files read over WebDAV (default 5000)")
+    ap.add_argument("--days", type=int, default=3,
+                    help="--shapes-shadow-report: consecutive clean days before a rule is READY (default 3)")
     ap.add_argument("--max-depth", type=int, default=5,
                     help="--trace/--depends-on: max traversal depth (default 5)")
     ap.add_argument("--limit", type=int, default=8, help="--search result count")
     ap.add_argument("--include-raw", action="store_true",
                     help="--search: include 00-Inbox/rss raw feed items")
-    ap.add_argument("--out", metavar="DIR", help="--export output directory")
+    ap.add_argument("--out", metavar="DIR",
+                    help="--export output directory; --shapes-backtest / --shapes-shadow-report report directory")
     ap.add_argument("--budget", type=int, default=_export.DEFAULT_BUDGET,
                     help="context-pack character budget")
     ap.add_argument("--model", help="--ask: Ollama model name")
@@ -459,6 +513,14 @@ def main() -> int:
         return cmd_pilot(args)
     if args.council_changes:
         return cmd_council_changes(args)
+    if args.shapes_backtest:
+        if args.since:
+            import re as _re
+            if not _re.fullmatch(r"\d{4}-\d{2}-\d{2}", args.since):
+                ap.error("--since takes YYYY-MM-DD")
+        return cmd_shapes_backtest(args)
+    if args.shapes_shadow_report:
+        return cmd_shapes_shadow_report(args)
     if args.resolve:
         return cmd_resolve(args)
     if args.expand:

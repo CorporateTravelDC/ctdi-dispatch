@@ -246,6 +246,16 @@ def _isolate_state_dir(monkeypatch, tmp_path):
 
 
 @pytest.fixture(autouse=True)
+def _isolate_shapes_shadow(monkeypatch, tmp_path):
+    """2026-12-21b: the contribute-time shapes check appends to a shadow log and the backtest writes its
+    report on the semantic data volume. A test writes both under tmp_path, never into
+    /var/lib/corporatetraveldc, and starts with no blocking rule."""
+    monkeypatch.setenv("SHAPES_SHADOW_DIR", str(tmp_path / "shapes-shadow"))
+    monkeypatch.setenv("SHAPES_BACKTEST_DIR", str(tmp_path / "shapes-backtest"))
+    monkeypatch.delenv("CONTRIBUTION_SHAPES_BLOCKING", raising=False)
+
+
+@pytest.fixture(autouse=True)
 def _isolate_load_baseline(monkeypatch, tmp_path):
     """2026-12-07: every load gate reads the measured baseline
     (common/load_baseline.py, scripts/load-baseline.py) at execution time. A

@@ -77,9 +77,50 @@ Contribution front matter maps to Dublin Core Terms and PROV-O:
 `metadata.validate_front_matter()`, a hand-written twin of the shapes. A test reads `shapes.ttl` and requires that
 the two agree on every property path and count.
 
-At contribute time (`POST /api/v1/workspace/contribute`) the check is non-blocking. A violation is logged (field names
-and messages, never values) and counted, and the write goes on. `CONTRIBUTION_SHAPES_BLOCKING=1` in the web
+At contribute time (`POST /api/v1/workspace/contribute`) the check is non-blocking. A violation is logged (rule ids
+and messages, never values) and counted, and the write goes on. `CONTRIBUTION_SHAPES_BLOCKING` in the web
 environment makes a violation refuse the write with 422. The operator decides when to set it.
+
+### Backtest, shadow log and progressive blocking (2026-12-21b)
+
+Each rule has an id, `<shape>.<field>.<check>` (for example `contribution.title.min`). The checks are `min`,
+`max`, `pattern`, `length`, `hash`, `datetime`, `date` and `draft` (`metadata.RULES`, 22 rules).
+
+- `CONTRIBUTION_SHAPES_BLOCKING` accepts `all` (or `1`, the old form), or a comma list of rule ids. Only a
+  violation of a listed rule refuses the write. The other rules stay log-only. Empty or `0` blocks nothing. An
+  unknown id is ignored and logged. The web process reads the value at each request.
+- The shadow log: each checked contribution adds one line to
+  `/var/lib/corporatetraveldc/semantic/shapes-shadow/<UTC day>.jsonl`. The line holds the time, the failed rule
+  ids and the rule ids that refused the write. It never holds a value, a title or a path.
+- `python3 -m second_brain.semantic --shapes-backtest [--since YYYY-MM-DD] [--out DIR] [--no-fetch]` checks every
+  contribution and note in the vault. It reads the vault index with one SELECT. It reads a file over WebDAV
+  (GET only) when the index has no text for it. It writes `shapes-backtest.json` and `shapes-backtest.md` to
+  `/var/lib/corporatetraveldc/semantic/shapes-backtest/`.
+- `python3 -m second_brain.semantic --shapes-shadow-report [--days N]` prints the daily violations for each rule,
+  the READY list and the exact `CONTRIBUTION_SHAPES_BLOCKING` value.
+
+The verdict of a rule in the backtest:
+
+| Verdict | When | What to do |
+|---|---|---|
+| CLEAN | no item fails the rule | it can block at once |
+| NOISY | every failure is LEGACY (see below) | keep it log-only until the shadow report shows it READY |
+| REAL | one or more failures are defects | review the defects before it blocks |
+
+A failure is LEGACY when the first matching line applies, else it is a defect:
+
+1. A required field is missing, and the item has no front matter at all (the route always writes front matter).
+2. A required field is missing, and the item is dated before 2026-10-05 (all contribution fields arrived then).
+3. The title is empty. The route allows an empty title (its default is `""`).
+4. A date check fails on a recognised older format: date only, no seconds, no zone, an offset, a space
+   separator, a slash date or an epoch number.
+
+A contribution rule is READY when the shadow log has N consecutive evidence days (default 3) with 0 violations
+of the rule, and the backtest marks it CLEAN or NOISY. An evidence day is a UTC day with one or more checked
+contributions. A day with no contribution neither counts nor breaks the run.
+
+Rollout: run the backtest. Block the CLEAN rules. Keep a 3-day shadow for the others. Block each rule when it is
+READY.
 
 ## Stages 3 and 4: taxonomy and thesaurus in the export
 
@@ -189,7 +230,9 @@ on every Turtle file.
 
 | Flag | Where | Default | Effect |
 |---|---|---|---|
-| `CONTRIBUTION_SHAPES_BLOCKING` | web | 0 | 1 refuses a contribution whose front matter breaks the shape |
+| `CONTRIBUTION_SHAPES_BLOCKING` | web | 0 | `all` (or `1`) or a comma list of rule ids: a violation of a listed rule refuses the contribution (422) |
+| `SHAPES_SHADOW_DIR` | web, semantic CLI | `/var/lib/corporatetraveldc/semantic/shapes-shadow` | the shadow log directory |
+| `SHAPES_BACKTEST_DIR` | semantic CLI | `/var/lib/corporatetraveldc/semantic/shapes-backtest` | the backtest report directory |
 | `SEMANTIC_EXPORT_DAILY` | semantic compile | 1 | write the merged export after each compile |
 | `SEMANTIC_PILOT` | semantic compile | 1 | run the council pilot after each compile |
 | `SEMANTIC_PILOT_COUNCILS` | semantic compile | empty (every council) | comma list of council ids |

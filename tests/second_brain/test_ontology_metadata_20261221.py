@@ -115,8 +115,10 @@ def test_contribute_route_checks_without_blocking_by_default():
     src = (REPO / "src/web/main.py").read_text(encoding="utf-8")
     block = src.split("async def workspace_contribute_route", 1)[1].split("\n@app.", 1)[0]
     assert "check_contribution_doc(doc, content=body.content)" in block
-    assert 'os.getenv("CONTRIBUTION_SHAPES_BLOCKING", "0").strip() == "1"' in block
+    # 2026-12-21b: per-rule blocking (CONTRIBUTION_SHAPES_BLOCKING read by metadata.blocking_rules at each call)
+    assert "_meta.blocking_violations(_violations)" in block
     assert block.index("check_contribution_doc") < block.index("put_create_only")
+    assert block.index("blocking_violations") < block.index("put_create_only")
 
 
 def test_record_counts_and_never_logs_values(caplog):
