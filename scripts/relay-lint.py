@@ -108,6 +108,15 @@ def git_add_intent_to_add(n, line, code, ctx):
 
 
 @rule
+def python_c_in_relay(n, line, code, ctx):
+    # DDA-025, amended 2026-12-21 (operator): agents may use `python3 -c` in their own tool calls, but nothing handed
+    # to the operator uses it. `-c` quoting broke in phone pastes and half-ran (10-03, three times).
+    if re.search(r"\bpython3?\s+(-[A-Za-z]*\s+)*-c\b", code):
+        return ("`python3 -c` in a relay (its quoting breaks in a phone paste and half-runs)",
+                "use a `python3 - <<'EOF'` heredoc or a script file")
+
+
+@rule
 def banned(n, line, code, ctx):
     # standing rules: never kill screen sessions (2026-10-08); no passphrase-caching agents (2026-10-08).
     if re.search(r"\bscreen\s+-(X|S\s+\S+\s+-X)\s+quit\b|\bpkill\b[^\n]*\bscreen\b|\bkillall\s+screen\b", code):

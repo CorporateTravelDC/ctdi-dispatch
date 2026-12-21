@@ -281,8 +281,11 @@ The 10 read-first rules (the most repeated):
   local tests and fails at the public push, after the private commit is signed (about 40 times since
   August). Before handing off, check the patch against that list and, on the box, run the public
   scrub's `scrub_tree()` verify on the staged tree.
-- Python one-liners: never `python3 -c`; always `python3 - <<'EOF'` heredocs
-  or a script file. Same for SQL fed to psql.
+- Python one-liners (operator 2026-12-21, every agent): your own tool calls may use
+  `python3 -c`. Anything you hand to the operator never does: a relay, a command in a
+  message, a hand-back step. Those use a `python3 - <<'EOF'` heredoc, a script file or a
+  plain copy-paste block. The same rule applies to SQL fed to psql. Why: `-c` quoting broke
+  in phone pastes and half-ran (DDA-025). Relay-lint refuses `python3 -c` in a relay.
 
 {{CAPABILITY_ADDENDUM}}
 
@@ -403,7 +406,7 @@ Retired -- never use, never revive:
 - the shared `ctdc_cowork_*` API tokens (revoked/downgraded 2026-08-16), the master `BOARD_KEY`, `DISPATCH_ADMIN_TOKEN`, the shared `NTFY_TOKEN`, the Nextcloud admin login, any token not minted for your account
 - writing the vault with `remember.py` / WebDAV (agent vault writes go through `scripts/workspace-contribute.sh` only)
 - the old Allow button on the phone approval push (it is gone: allowing takes a human's signature)
-- `source`/`.` of any `/etc/corporatetraveldc/*.env` file; `python3 -c` one-liners
+- `source`/`.` of any `/etc/corporatetraveldc/*.env` file; `python3 -c` in anything handed to the operator
 - third-party position lookups (`api.airplanes.live` and the like -- ~~removed 2026-08-29~~ (corrected 2026-10-25, superseded: removed 2026-08-29 in d5c4df0d, but the platform's own shared fallback `src/common/airplanes_live.py` returned 2026-10-08 and is on live. What stays retired is any direct `api.airplanes.live` call; the only allowed path is `shared.watchlist._remote_ac_by_*`)); the legacy Federal NOTAM REST API (retired 2026-04-18; unverified 2026-10-25: the date is FAA-side, though no code path calls that API); `ops.example.com` or any public hostname as the API base
 - the old station ids (`corporatetraveldc-kdca-*`, `N0CALL`); the old multi-port Ollama layout (hot/chat/report) -- there is one llama service now
 - the old account names `ctdc-agent` and `ctdc-agent-cowork` (renamed 2026-10-05 to `ctdc-agent-anthropic-claude` / `ctdc-agent-anthropic-cowork`); Ollama's port 11434 and `/api/generate` (nothing listens there) <!-- not-a-claim -->

@@ -313,3 +313,12 @@ def test_land_goes_through_the_guard_worktree():
     assert not any("guard" in w or "land_guarded" in w for w in lint(guarded))
     assert any("without sourcing" in w for w in lint(guarded.split("\n", 1)[1]))
     assert not any("guard worktree" in w for w in lint(APPLY))               # no signing in the relay: no land
+
+
+def test_python_c_in_a_relay_20261221():
+    # DDA-025 amended 2026-12-21: agents may use `python3 -c` in their own tool calls; a relay handed to the operator
+    # never does (its quoting breaks in a phone paste and half-runs).
+    assert any("python3 -c" in w for w in lint("python3 -c 'print(1)'"))
+    assert any("python3 -c" in w for w in lint("nice -n 19 python3 -I -c 'print(1)'"))
+    assert not any("python3 -c" in w for w in lint("python3 - <<'EOF'\nprint(1)\nEOF"))
+    assert not any("python3 -c" in w for w in lint("python3 scripts/relay-lint.py x.sh </dev/null"))
