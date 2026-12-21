@@ -1300,8 +1300,13 @@ def _acarsdrama_headers() -> dict:
     }
 
 def _airframes_headers() -> dict:
+    # Fixed 2026-12-21: this sent an X-Airframes token header, which airframes.io
+    # does not document (docs.airframes.io/api/authentication accepts
+    # Authorization: Bearer or X-API-Key), so the runner tier ran keyless.
+    # airframes.io requires a key on every request from 2026-12-23.
     return {
-        "X-Airframes-Token": AIRFRAMES_TOKEN,
+        "Authorization": f"Bearer {AIRFRAMES_TOKEN}",
+        "X-API-Key": AIRFRAMES_TOKEN,
         "Accept": "application/json",
     }
 
