@@ -94,6 +94,8 @@ Refreshing is a deliberate event: `scripts/build/pin-base-images.py --refresh [n
 | ingest | `ca-certificates`, `gnupg` | the gate; TLS to the SWIM brokers | `ca-certificates` is already in the base image; kept explicit |
 | docgen | `gnupg`, `libreoffice-writer`, `libreoffice-impress` | the gate; document → PDF | yes |
 | runner, watchers | none | — | — |
+| whisper (2026-12-21) | build: `cmake`, `make`, `gcc`, `g++`; runtime: `libgomp1` | builds `whisper-server` from source; OpenMP at run time | yes (runtime); the build stage does not reach the image |
+| rss-bridge (2026-12-21) | `nginx`, `php-fpm` (8.4) and `php-curl`, `php-intl`, `php-mbstring`, `php-memcached`, `php-sqlite3`, `php-xml`, `php-zip`, `ca-certificates`, `nss-plugin-pem`; build: `patchelf` | upstream RSS-Bridge's own runtime, moved from bookworm to trixie | yes |
 
 **Mechanism:** each image runs `printf 'APT::Snapshot "%s";' "$APT_SNAPSHOT" > /etc/apt/apt.conf.d/50snapshot` before `apt-get update`, with ~~`ARG APT_SNAPSHOT=20261007T000000Z`~~ (superseded; corrected 2026-10-25: ~~`ARG APT_SNAPSHOT=20261022T051934Z`~~ in all seven Debian-based Containerfiles since the 2026-10-22 rebase, commit 7bdb1290; corrected 2026-11-18: `ARG APT_SNAPSHOT=20261118T160000Z` in all eight Debian-based Containerfiles, after the 20261030T010607Z pin's Release files expired and broke the 11-18 rollout build). apt then reads `snapshot.debian.org/archive/debian/<timestamp>` (and `debian-security`), whose signed Release files apt verifies with the base image's Debian keyring. The same base digest plus the same snapshot should yield the same package versions: a snapshot is the archive as it was at that instant, and apt verifies its signed Release files. This is a property of the snapshot service that this deployment relies on, not one it re-checks. The SBOM records what was actually installed. Versions are not pinned by hand, because the snapshot fixes them all consistently, dependencies included.
 
@@ -144,6 +146,9 @@ canary row: the canary refuses a row that disagrees with the quadlet).
 | Debian packages | snapshot.debian.org | snapshot ~~`20261007T000000Z`~~ (superseded; corrected 2026-10-25: `20261022T051934Z`) | via apt's signed Release files | at build | `--apt-snapshot` |
 | PyPI files | pypi.org | per lock | sha256 per file in the lock | at build (pip) | `lock-python.py` |
 | npm packages | registry.npmjs.org | `package-lock.json` | sha512 integrity per package | at build (`npm ci`) | `npm install` locally, review the lock diff |
+| whisper.cpp source (2026-12-21) | GitHub archive of commit `96ec4d9823e9d0211944172da35f9f29134af990` (release v1.9.6) | v1.9.6 | yes, sha256 in `Containerfile.whisper` (`ADD --checksum`) | at build; the build also checks the archive's top folder names that commit | move the commit and the hash together in a signed change |
+| RSS-Bridge source (2026-12-21) | GitHub archive of commit `996f95b0e3538fa02123b27d1caeda4cceab7596` (release 2026-12-19) | 2026-12-19 | yes, sha256 in `Containerfile.rss-bridge` | at build; top folder checked as above | same |
+| libcurl-impersonate (2026-12-21) | lexiforest/curl-impersonate release archives (arm64, amd64) | v1.2.5 | yes, sha256 (`ADD --checksum`) and upstream's sha512 | at build | with the RSS-Bridge Dockerfile's own version |
 
 Nothing is downloaded at build time outside these paths: the policy check scans every Containerfile and install script for `curl`, `wget`, `ADD <url>` and stray `pip install`. Three retired proof-of-concept installers (`install/install*.sh`, `install/install-windows.ps1`) still contain `curl | sh` and unpinned installs. They are listed as named, dated exceptions in `build/policy.toml`: kept for history, not a supported build path.
 
@@ -320,6 +325,18 @@ So:
 Production keeps compiling bytecode, because skipping it moves compilation to every container start. That trade-off has not been decided. Even the identical result came from one builder, not independent ones, so it is not a Level 4 demonstration.
 
 ## Third-party images
+
+**Rebuilt locally on trixie (operator 2026-12-21).** Two third-party images ran old distribution bases, their 2026-12-21
+upstream builds included: whisper.cpp (`ghcr.io/ggml-org/whisper.cpp:main-arm64`, Ubuntu 22.04) and RSS-Bridge
+(`docker.io/rssbridge/rss-bridge:latest`, Debian 12). Each is now built here like every other local image: a
+digest-pinned `debian:trixie-slim`, apt from the platform's `APT_SNAPSHOT` pin (a value that is not a snapshot timestamp
+refuses the build), and the upstream source fetched as the GitHub archive of a pinned commit with its sha256, whose top
+folder the build checks. `Containerfile.whisper` builds `whisper-server` with CMake for the CPU (no CUDA,
+`GGML_NATIVE=OFF`); `Containerfile.rss-bridge` reproduces the upstream Dockerfile (nginx + php-fpm, libcurl-impersonate
+preload) on PHP 8.4. Coverage: RSS-Bridge is a `local` row in `scripts/serialized-rollout.sh`; whisper is an office unit
+(started by `office-skeleton-ctl.py start-enabled`, never by a stack script), so `scripts/build/refresh-dormant-images.sh`
+builds it from its `Image=localhost/corporatetraveldc-whisper:latest` line at every full rollout and repin. Tests:
+`tests/scripts/test_trixie_rebase_whisper_rssbridge_20261221.py`.
 
 ~~16 images (nginx ×5 units, Postgres ×2, Nextcloud, ntfy, Open WebUI, Proton Mail Bridge, RSS-Bridge, nine SDR-feeder images)~~ ~~(corrected 2026-10-15 from the live quadlets: 15 distinct third-party images across 20 units: nginx ×5 units, Postgres ×2, Nextcloud, ntfy (pinned `v2.25.0`), Open WebUI, Proton Mail Bridge, RSS-Bridge, and eight SDR-feeder images)~~ (corrected 2026-10-25 from the live top-level quadlets, 2026-10-26 02:07Z: 16 distinct third-party images across 22 units: nginx ×5 units, Postgres ×3 (platform, demo, Nextcloud), Nextcloud, ntfy (pinned `v2.25.0`), Open WebUI, Proton Mail Bridge, RSS-Bridge, and nine SDR images: the ADS-B aggregator, five feeders, the VDL2 decoder, the ACARS router and the ACARS hub; the disabled office skeletons pin four more) run from tags:
 

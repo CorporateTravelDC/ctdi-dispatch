@@ -16,6 +16,9 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 QUADLETS = ROOT / ".config/containers/systemd"
 PIN = "http://100.x.x.x:2586"
+# 2026-12-21: third-party software built locally on trixie (its upstream image ran an old base). Its image name is
+# local, but it runs no platform code and never pushes to ntfy, so it carries no NTFY_URL.
+THIRD_PARTY_LOCAL = {"rss-bridge"}
 
 
 def _first_party_units():
@@ -23,9 +26,17 @@ def _first_party_units():
     for f in sorted(QUADLETS.glob("*.container")):
         s = f.read_text()
         m = re.search(r"^Image=localhost/corporatetraveldc-([a-z0-9-]+):", s, re.M)
-        if m and not m.group(1).startswith("demo"):     # the demo never pushes to production ntfy
-            out.append((f.name, s))
+        if m and not m.group(1).startswith("demo") and m.group(1) not in THIRD_PARTY_LOCAL:
+            out.append((f.name, s))                     # the demo never pushes to production ntfy
     return out
+
+
+def test_third_party_local_builds_run_no_platform_code():
+    for name in THIRD_PARTY_LOCAL:
+        s = (QUADLETS / f"{name}.container").read_text()
+        assert re.search(rf"^Image=localhost/corporatetraveldc-{name}:", s, re.M), name
+        assert not re.search(r"^Environment=NTFY|^EnvironmentFile=", s, re.M), name
+        assert (ROOT / f"Containerfile.{name}").is_file() and "COPY src" not in (ROOT / f"Containerfile.{name}").read_text()
 
 
 def test_there_are_first_party_units():

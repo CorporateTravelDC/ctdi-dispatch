@@ -1,11 +1,15 @@
 # corporatetraveldc-whisper -- whisper.cpp server: local speech-to-text for the content-creator and
 # independent-journalist verticals (VERTICAL-SKELETONS.md). Audio never leaves the box.
 # ENABLED (operator 2026-11-27), started after boot by corporatetraveldc-office-enabled.timer like FreshRSS;
-# no [Install], not a stack unit, pinned, no AutoUpdate.
+# no [Install], not a stack unit, built locally (trixie, 2026-12-21), no AutoUpdate.
 #
-# Image: ggml-org publishes only moving tags (`main-arm64` is the arm64 build), so it is pinned by digest
-# (resolved read-only 2026-11-27; re-resolved 2026-12-15 for the repin, image built 2026-12-15T04:24Z, after the repin's
-# pin check found the old pin no longer served by the tag). Re-resolve on purpose, never by refresh.
+# Image: built locally from Containerfile.whisper since 2026-12-21 (operator: rebase on Debian 13 trixie, like every
+# image we build). The upstream ghcr.io/ggml-org/whisper.cpp:main-arm64 image runs Ubuntu 22.04 (jammy), the 2026-12-21
+# build of the tag included, so re-resolving its digest could not fix it. The local image is whisper.cpp v1.9.6
+# (commit 96ec4d98, archive sha256 pinned), built with CMake for the CPU on a digest-pinned debian:trixie-slim with apt
+# from the platform's Debian snapshot pin. It is pinned by its Containerfile, not by a tag: every repin rebuilds it
+# (scripts/build/refresh-dormant-images.sh finds Containerfile.whisper from this Image= line). The command line, port,
+# model mount, user (the container's root) and load limits below are unchanged.
 # Model: ggml-base.en.bin (147,964,211 bytes, sha256 a03779c8...c6d002, from huggingface.co/ggerganov/whisper.cpp),
 # downloaded once by the relay into the model volume and checked; mounted read-only here.
 #
@@ -16,7 +20,7 @@
 Description=corporatetraveldc -- whisper.cpp server (local transcription; enabled, office stack)
 
 [Container]
-Image=ghcr.io/ggml-org/whisper.cpp:main-arm64@sha256:63e81983c9f8c020c7d89cd8c28627b9d8c94a1f1499df7eaf30ab402feb592f
+Image=localhost/corporatetraveldc-whisper:latest
 ContainerName=corporatetraveldc-whisper
 Network=office-web.network
 PublishPort=100.x.x.x:8107:8080

@@ -54,6 +54,10 @@ UNITS = {
 }
 ENABLED = ("corporatetraveldc-pgsql-office", "corporatetraveldc-freshrss", "corporatetraveldc-whisper")
 NO_SECRETS = {"corporatetraveldc-whisper"}          # stateless, no credential, tailnet-only
+# 2026-12-21 (operator: every image on Debian 13 trixie): whisper is built locally from Containerfile.whisper (pinned
+# base digest, APT_SNAPSHOT pin, pinned upstream commit + sha256), so its quadlet names the local image, not a registry
+# tag. tests/scripts/test_trixie_rebase_whisper_rssbridge_20261221.py holds the Containerfile pins.
+LOCAL_BUILD = {"corporatetraveldc-whisper": ("localhost/corporatetraveldc-whisper:latest", "Containerfile.whisper")}
 STARTER = ("corporatetraveldc-office-enabled.service", "corporatetraveldc-office-enabled.timer")
 BACKEND = {"corporatetraveldc-pgsql-office", "corporatetraveldc-valkey-office"}
 TAILNET = "100.x.x.x"
@@ -98,6 +102,11 @@ def test_no_install_section_and_no_boot_hooks(unit):
 def test_image_is_pinned_and_never_auto_updates(unit):
     q = SKEL / f"{unit}.container"
     (image,) = keys(q, "Image")
+    if unit in LOCAL_BUILD:
+        want, cf = LOCAL_BUILD[unit]
+        assert image == want and (REPO / cf).is_file(), (image, cf)
+        assert not keys(q, "AutoUpdate"), "a locally built office image changes only by a signed rebuild"
+        return
     assert image.startswith(("docker.io/", "ghcr.io/")) and not image.startswith("localhost/")
     image, _, digest = image.partition("@")
     assert not digest or re.fullmatch(r"sha256:[0-9a-f]{64}", digest), digest
@@ -119,14 +128,14 @@ def test_pins_are_the_verified_tags():
         "corporatetraveldc-umami": "ghcr.io/umami-software/umami:3.5.0@sha256:b4d5eb12d9ee8503ef9c70538c7fd2babd037ae660c5fbef39c728dc8f4ed398",
         "corporatetraveldc-firefly-importer": "docker.io/fireflyiii/data-importer:version-2.3.5@sha256:382dc6d4e71e21ad4117406e043bf4a221820e9a67b9f0e43725881f345b61dc",
         "corporatetraveldc-freshrss": "docker.io/freshrss/freshrss:1.31.0@sha256:97d4bd1ac3a00eaa7ff9b759d98490e149e6d4fa9619c982c345268f1921a660",
-        "corporatetraveldc-whisper": "ghcr.io/ggml-org/whisper.cpp:main-arm64@sha256:63e81983c9f8c020c7d89cd8c28627b9d8c94a1f1499df7eaf30ab402feb592f",
+        "corporatetraveldc-whisper": "localhost/corporatetraveldc-whisper:latest",   # 2026-12-21: built on trixie
         "corporatetraveldc-twenty": "docker.io/twentycrm/twenty:v2.64.1@sha256:8e4ed75db13d96d1e378e1ee508a66ba22fe2ba11a6d5777a74b377b52ede29c",
         "corporatetraveldc-twenty-worker": "docker.io/twentycrm/twenty:v2.64.1@sha256:8e4ed75db13d96d1e378e1ee508a66ba22fe2ba11a6d5777a74b377b52ede29c",
     }
 
 
 def test_moving_tags_are_pinned_by_digest():
-    for unit in ("corporatetraveldc-whisper", "corporatetraveldc-umami", "corporatetraveldc-twenty",
+    for unit in ("corporatetraveldc-umami", "corporatetraveldc-twenty",
                  "corporatetraveldc-twenty-worker", "corporatetraveldc-freshrss", "corporatetraveldc-firefly-importer"):
         assert "@sha256:" in keys(SKEL / f"{unit}.container", "Image")[0], unit
 

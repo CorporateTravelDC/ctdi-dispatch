@@ -121,6 +121,9 @@ ROLLOUT=(
   # (operator: demo off by default; specs in .config/containers/systemd/retired-20261210/).
   "amtrak-tracker|local|localhost/corporatetraveldc-amtrak-tracker:latest|$REPO|Containerfile.amtrak-tracker|60"
   "corporatetraveldc-acars-watcher|local|localhost/corporatetraveldc-acars-watcher:latest|$REPO/src/acars_watcher|Containerfile|60"
+  # 2026-12-21 (operator: every image on Debian 13 trixie): RSS-Bridge is built here from its pinned upstream commit
+  # (the upstream image runs bookworm); it was an ext row pulling docker.io/rssbridge/rss-bridge:latest.
+  "rss-bridge|local|localhost/corporatetraveldc-rss-bridge:latest|$REPO|Containerfile.rss-bridge|30"
   # --- build-only images (no unit)
   "image:corporatetraveldc-docgen|build|localhost/corporatetraveldc-docgen:latest|$REPO|Containerfile.docgen|0"
   # --- externals: pull = update check
@@ -130,7 +133,6 @@ ROLLOUT=(
   "nextcloud-db|ext|docker.io/library/postgres:16-alpine|||60"
   "nextcloud-app|ext|docker.io/library/nextcloud:stable-apache|||120"
   "ntfy|ext|docker.io/binwiederhier/ntfy:v2.25.0|||30"
-  "rss-bridge|ext|docker.io/rssbridge/rss-bridge:latest|||30"
   "openwebui|ext|ghcr.io/open-webui/open-webui:main|||120"
   "corporatetraveldc-protonbridge|ext|docker.io/schklom/protonmail-bridge:latest-arm64|||60"
   "corporatetraveldc-ultrafeeder|ext|ghcr.io/sdr-enthusiasts/docker-adsb-ultrafeeder:latest|||90"

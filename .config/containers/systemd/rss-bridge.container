@@ -17,6 +17,14 @@
 # -- this is operator/dept feed-configuration tooling, not a public
 # service, and RSS-Bridge's own admin/config surface has no auth of its
 # own by default.
+#
+# 2026-12-21 (operator: rebase on Debian 13 trixie, like every image we build): built locally from
+# Containerfile.rss-bridge. docker.io/rssbridge/rss-bridge:latest runs Debian 12 (bookworm), today's upstream build
+# included. The local image is RSS-Bridge 2026-12-19 (commit 996f95b0, archive sha256 pinned) on a digest-pinned
+# debian:trixie-slim with apt from the platform's Debian snapshot pin: upstream's own nginx + php-fpm runtime and
+# libcurl-impersonate preload, on PHP 8.4. Same port (80, published on 3001), same /app/whitelist.txt mount.
+# It is a local row in scripts/serialized-rollout.sh, so every full rollout and every repin rebuilds it.
+# AutoUpdate is local, as on every other local image: a registry check of a localhost/ image cannot succeed.
 
 [Unit]
 Description=RSS-Bridge -- self-hosted RSS generation for Rumble/no-RSS blogs
@@ -28,7 +36,7 @@ Memory=256m
 # No additional swap beyond the RAM cap -- forces a clean OOM-kill
 # instead of swap-thrashing (zram) if the container leaks past Memory=.
 PodmanArgs=--memory-swap=256m
-Image=docker.io/rssbridge/rss-bridge:latest
+Image=localhost/corporatetraveldc-rss-bridge:latest
 ContainerName=rss-bridge
 PublishPort=100.x.x.x:3001:80
 # Data dir under the corporatetraveldc user's own home, not /var/lib --
@@ -39,7 +47,7 @@ PublishPort=100.x.x.x:3001:80
 # self-contained path this user already owns outright.
 Volume=/home/corporatetraveldc/.local/share/rss-bridge/whitelist.txt:/app/whitelist.txt:z
 NoNewPrivileges=true
-AutoUpdate=registry
+AutoUpdate=local
 
 [Service]
 # 2026-08-06: dedicated slice, separate from app.slice (where the

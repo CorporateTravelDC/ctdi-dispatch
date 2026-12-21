@@ -185,7 +185,7 @@
 
 | New service | Image (checked 2026-11-27) | RAM | Licence | PostgreSQL |
 |---|---|---|---|---|
-| whisper.cpp server | `ghcr.io/ggml-org/whisper.cpp` (amd64 + arm64). Only moving tags are published, so **pin the arm64 digest**. The old `ggerganov/` name has no arm64 manifest. | `base.en` model ~300-500 MB while transcribing; cap 768m, `Nice=10`, `CPUQuota=200%` | MIT | none (stateless) |
+| whisper.cpp server | ~~`ghcr.io/ggml-org/whisper.cpp` (amd64 + arm64). Only moving tags are published, so **pin the arm64 digest**. The old `ggerganov/` name has no arm64 manifest.~~ (corrected 2026-12-21: the upstream image runs Ubuntu 22.04, so the unit now runs `localhost/corporatetraveldc-whisper:latest`, built from `Containerfile.whisper`: whisper.cpp v1.9.6, commit `96ec4d98`, on Debian 13 trixie) | `base.en` model ~300-500 MB while transcribing; cap 768m, `Nice=10`, `CPUQuota=200%` | MIT | none (stateless) |
 | FreshRSS | `freshrss/freshrss:1.31.0` (a security release, 2026-11-23); official arm64 builds | ~100-150 MB, cap 192m | AGPL-3.0 | supported |
 
 **Budget:** whisper 768 + FreshRSS 192 + Umami 256 + Firefly 384 = 1,600m.
@@ -263,7 +263,7 @@
 | `corporatetraveldc-umami` | `ghcr.io/umami-software/umami:3.5.0` | cmo, content-creator | 8104 | 256m | office-db + office-web |
 | `corporatetraveldc-firefly-importer` | `fireflyiii/data-importer:<exact v2.x>` | cpa, gig-worker (and cfo) | 8105 | 192m | office-web (Firefly's API only) |
 | `corporatetraveldc-freshrss` | `freshrss/freshrss:1.31.0` | content-creator, independent-journalist | 8106 | 192m | office-db + office-web (egress for feeds) |
-| `corporatetraveldc-whisper` | `ghcr.io/ggml-org/whisper.cpp@sha256:<arm64 digest at enable>` | content-creator, independent-journalist | 8107 | 768m, `Nice=10`, `CPUQuota=200%` | office-web only; no egress after the model download |
+| `corporatetraveldc-whisper` | ~~`ghcr.io/ggml-org/whisper.cpp@sha256:<arm64 digest at enable>`~~ (corrected 2026-12-21: `localhost/corporatetraveldc-whisper:latest` from `Containerfile.whisper`, trixie) | content-creator, independent-journalist | 8107 | 768m, `Nice=10`, `CPUQuota=200%` | office-web only; no egress after the model download |
 | `corporatetraveldc-twenty` (optional) | `twentycrm/twenty:<exact at enable>` (server + worker) | cmo | 8108 | 1280m combined | office-db + office-web; Redis is `valkey-office` |
 
 That is four new containers plus one optional; everything else is the shared office core or a Nextcloud app.

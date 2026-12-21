@@ -1,0 +1,59 @@
+# Containerfile.whisper -- whisper.cpp v1.9.6 server (whisper-server), built from source on Debian 13 (trixie) for the
+# corporatetraveldc-whisper office unit (office-skeletons/corporatetraveldc-whisper.container; VERTICAL-SKELETONS.md).
+#
+# Why (operator 2026-12-21): the upstream image ghcr.io/ggml-org/whisper.cpp:main-arm64 is built on Ubuntu 22.04
+# (jammy), the tag rebuilt on 2026-12-21 included, so re-resolving the tag cannot move it. Every image we build is
+# on trixie with apt from the platform's dated Debian snapshot; this one now is too.
+#
+# Source: the v1.9.6 release (GitHub "latest release", published 2026-11-23), tag object 00c1630c, commit
+# 96ec4d9823e9d0211944172da35f9f29134af990. Resolved 2026-12-21 with `git ls-remote --tags` (the peeled v1.9.6^{})
+# and checked against the releases API's target_commitish. The build fetches the GitHub archive OF THAT COMMIT (the
+# URL names the commit, not the tag, so a moved tag changes nothing), sha256 pinned (two downloads, same hash; the
+# archive's embedded commit id read back with `git get-tar-commit-id`), and checks that the tree is that commit's
+# top folder. MIT.
+# Build: CMake, CPU only (no CUDA, Vulkan or BLAS), GGML_NATIVE=OFF like upstream's own image (a portable arm64 or
+# amd64 binary, never -mcpu=native), static whisper/ggml libraries so the runtime stage needs only libgomp1 (OpenMP).
+# Runtime: the same path, user, port and arguments the quadlet already uses: /app/build/bin/whisper-server, run as the
+# container's root (as the upstream image), listening on 8080 in the container; the quadlet passes the model, host,
+# port and thread count. No ffmpeg: the quadlet does not pass --convert, so the server never calls it.
+# debian:trixie-slim ships no CA bundle, so apt cannot verify snapshot.debian.org over HTTPS (ra10, 12-04); the bundle
+# comes from the pinned python base every other image uses (a named stage, so pin-base-images.py refreshes it).
+# APT_SNAPSHOT is the platform pin (pin-base-images.py --apt-snapshot moves it with every other Containerfile); a value
+# that cannot be read as a snapshot timestamp refuses the build instead of reaching the live mirror.
+FROM docker.io/library/python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7 AS cacerts
+
+FROM docker.io/library/debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS build
+COPY --from=cacerts /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+ARG APT_SNAPSHOT=20261217T220000Z
+RUN printf '%s' "${APT_SNAPSHOT}" | grep -Eqx '[0-9]{8}T[0-9]{6}Z' || { echo "refusing to build: APT_SNAPSHOT '${APT_SNAPSHOT}' is not a snapshot timestamp" >&2; exit 1; } \
+ && printf 'APT::Snapshot "%s";\nAcquire::https::CaInfo "/etc/ssl/certs/ca-certificates.crt";\n' "${APT_SNAPSHOT}" > /etc/apt/apt.conf.d/50snapshot \
+ && apt-get update -qq \
+ && apt-get install -y --no-install-recommends ca-certificates cmake make gcc g++ \
+ && rm -rf /var/lib/apt/lists/*
+ADD --checksum=sha256:4d46e659151f31535b3947e322a58b0c604d3cbe93dfb284294e989a19d25ad7 https://github.com/ggml-org/whisper.cpp/archive/96ec4d9823e9d0211944172da35f9f29134af990.tar.gz /tmp/whisper.tar.gz
+RUN test "$(tar -tzf /tmp/whisper.tar.gz | head -n 1)" = "whisper.cpp-96ec4d9823e9d0211944172da35f9f29134af990/" \
+ && tar -xzf /tmp/whisper.tar.gz -C /tmp \
+ && cmake -S /tmp/whisper.cpp-96ec4d9823e9d0211944172da35f9f29134af990 -B /tmp/build -DCMAKE_BUILD_TYPE=Release \
+      -DBUILD_SHARED_LIBS=OFF -DGGML_NATIVE=OFF -DGGML_CUDA=OFF -DGGML_VULKAN=OFF -DGGML_BLAS=OFF \
+      -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_EXAMPLES=ON -DWHISPER_BUILD_SERVER=ON \
+      -DWHISPER_SDL2=OFF -DWHISPER_CURL=OFF -DWHISPER_COMMON_FFMPEG=OFF \
+ && cmake --build /tmp/build -j2 --target whisper-server \
+ && install -D -m 0755 /tmp/build/bin/whisper-server /out/app/build/bin/whisper-server
+
+FROM docker.io/library/debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
+LABEL org.opencontainers.image.title="corporatetraveldc-whisper" \
+      org.opencontainers.image.version="1.9.6" \
+      org.opencontainers.image.revision="96ec4d9823e9d0211944172da35f9f29134af990" \
+      org.opencontainers.image.description="whisper.cpp v1.9.6 whisper-server on Debian trixie (office unit corporatetraveldc-whisper)"
+COPY --from=cacerts /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+ARG APT_SNAPSHOT=20261217T220000Z
+RUN printf '%s' "${APT_SNAPSHOT}" | grep -Eqx '[0-9]{8}T[0-9]{6}Z' || { echo "refusing to build: APT_SNAPSHOT '${APT_SNAPSHOT}' is not a snapshot timestamp" >&2; exit 1; } \
+ && printf 'APT::Snapshot "%s";\nAcquire::https::CaInfo "/etc/ssl/certs/ca-certificates.crt";\n' "${APT_SNAPSHOT}" > /etc/apt/apt.conf.d/50snapshot \
+ && apt-get update -qq \
+ && apt-get install -y --no-install-recommends libgomp1 \
+ && rm -rf /var/lib/apt/lists/*
+COPY --from=build /out/app /app
+WORKDIR /app
+ENV PATH=/app/build/bin:$PATH
+EXPOSE 8080
+ENTRYPOINT ["/app/build/bin/whisper-server"]

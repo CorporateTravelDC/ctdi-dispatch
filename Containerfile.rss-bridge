@@ -1,0 +1,88 @@
+# Containerfile.rss-bridge -- RSS-Bridge 2026-12-19 on Debian 13 (trixie): nginx + php-fpm 8.4, for rss-bridge.container
+# (Intel tile feeds, second-brain-rss). Built locally from source at a pinned commit.
+#
+# Why (operator 2026-12-21): docker.io/rssbridge/rss-bridge:latest is built on Debian 12 (bookworm), today's upstream
+# build included. Every image we build is on trixie with apt from the platform's dated Debian snapshot; this one now is
+# too, and it no longer changes underneath a moving tag.
+#
+# Source: the 2026-12-19 release (GitHub "latest release", published 2026-12-19T21:22Z), a lightweight tag on commit
+# 996f95b0e3538fa02123b27d1caeda4cceab7596. Resolved 2026-12-21 with `git ls-remote --tags` and the GitHub refs API
+# (refs/tags/2026-12-19 -> that commit). The build fetches the GitHub archive OF THAT COMMIT (the URL names the commit,
+# so a moved tag changes nothing), sha256 pinned (two downloads, same hash; the archive's embedded commit id read back
+# with `git get-tar-commit-id`), and checks that the tree is that commit's top folder. Public Domain (Unlicense).
+# Runtime: the upstream Dockerfile at that commit, moved from bookworm's PHP 8.2 to trixie's PHP 8.4:
+#   - the same packages (nginx, php-fpm and the php-curl/intl/mbstring/memcached/sqlite3/xml/zip modules,
+#     ca-certificates, nss-plugin-pem), with `apt-get upgrade` for the base image's own packages, all from the snapshot;
+#   - the same three config files from config/ (nginx site, php-fpm pool, php.ini) and the same entrypoint
+#     (docker-entrypoint.sh: nginx, then php-fpm in the foreground), with every 8.2 path and binary moved to 8.4; the
+#     build refuses if any 8.2 reference is left;
+#   - the same libcurl-impersonate v1.2.5 preload (LD_PRELOAD, CURL_IMPERSONATE=chrome142): upstream's own release
+#     archives, sha256 pinned here and upstream's sha512 checked too, soname set with patchelf in a build stage; only
+#     the shared library reaches the runtime image (upstream keeps the static archives as well);
+#   - port 80, root /app, /app/whitelist.txt (the quadlet mounts the operator's whitelist there), /app/cache owned by
+#     www-data; nginx and php-fpm masters run as the container's root and the workers as www-data, as upstream.
+# PHP floor: the build refuses a php8.4-fpm older than 8.4.29-1~deb13u1, the trixie-security build in the 2026-12-17
+# pin (upstream refuses a PHP older than its own security fix in the same way). An older one means the security suite
+# was not used.
+# debian:trixie-slim ships no CA bundle, so apt cannot verify snapshot.debian.org over HTTPS (ra10, 12-04); the bundle
+# comes from the pinned python base every other image uses (a named stage, so pin-base-images.py refreshes it).
+# APT_SNAPSHOT is the platform pin (pin-base-images.py --apt-snapshot moves it with every other Containerfile); a value
+# that cannot be read as a snapshot timestamp refuses the build instead of reaching the live mirror.
+FROM docker.io/library/python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7 AS cacerts
+
+FROM docker.io/library/debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS build
+COPY --from=cacerts /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+ARG APT_SNAPSHOT=20261217T220000Z
+RUN printf '%s' "${APT_SNAPSHOT}" | grep -Eqx '[0-9]{8}T[0-9]{6}Z' || { echo "refusing to build: APT_SNAPSHOT '${APT_SNAPSHOT}' is not a snapshot timestamp" >&2; exit 1; } \
+ && printf 'APT::Snapshot "%s";\nAcquire::https::CaInfo "/etc/ssl/certs/ca-certificates.crt";\n' "${APT_SNAPSHOT}" > /etc/apt/apt.conf.d/50snapshot \
+ && apt-get update -qq \
+ && apt-get install -y --no-install-recommends ca-certificates patchelf \
+ && rm -rf /var/lib/apt/lists/*
+ADD --checksum=sha256:88f4b91dbbdb8c7b191f9a2a563c42ecd3d41981efade23233623894201d4230 https://github.com/RSS-Bridge/rss-bridge/archive/996f95b0e3538fa02123b27d1caeda4cceab7596.tar.gz /tmp/rss-bridge.tar.gz
+ADD --checksum=sha256:a7c4fc4aad556a7b44b9896432d170380c64651feaa9cc44a773f8233efc79d2 https://github.com/lexiforest/curl-impersonate/releases/download/v1.2.5/libcurl-impersonate-v1.2.5.aarch64-linux-gnu.tar.gz /tmp/impersonate-arm64.tar.gz
+ADD --checksum=sha256:e2f08198cd7a7cd873ff7138cd50e2fc5b96fe750d1504b66ccbfae49f46bf7c https://github.com/lexiforest/curl-impersonate/releases/download/v1.2.5/libcurl-impersonate-v1.2.5.x86_64-linux-gnu.tar.gz /tmp/impersonate-amd64.tar.gz
+RUN test "$(tar -tzf /tmp/rss-bridge.tar.gz | head -n 1)" = "rss-bridge-996f95b0e3538fa02123b27d1caeda4cceab7596/" \
+ && mkdir -p /out/app /out/impersonate \
+ && tar -xzf /tmp/rss-bridge.tar.gz -C /out/app --strip-components=1 \
+ && sed -i -e 's#php8\.2-fpm#php8.4-fpm#g' -e 's#php-fpm8\.2#php-fpm8.4#g' /out/app/config/nginx.conf /out/app/docker-entrypoint.sh \
+ && if grep -n '8\.2' /out/app/config/nginx.conf /out/app/docker-entrypoint.sh; then echo "refusing to build: a PHP 8.2 reference is left" >&2; exit 1; fi \
+ && printf '%s  %s\n' \
+      cd340819d27c03e6833e746c1de181aa828f5986f4152fe0d55d5ea1b0a7c5328db129f9146d6369d2c2e20facd7c0a67e32cc916dddc74d1557106f89636dd0 /tmp/impersonate-arm64.tar.gz \
+      816e7d08110f2f5a6e7e2364e7c1d9ec0cc371e9b5024e0239db937379f057bb40ec80e56d0c49cdaf80b7f560888511c1bda5516b850a6d54c46a2eccc94dc6 /tmp/impersonate-amd64.tar.gz \
+    | sha512sum -c - \
+ && arch="$(dpkg --print-architecture)" \
+ && case "$arch" in arm64|amd64) ;; *) echo "refusing to build: no libcurl-impersonate archive for $arch" >&2; exit 1;; esac \
+ && tar -xzf "/tmp/impersonate-${arch}.tar.gz" -C /out/impersonate \
+      libcurl-impersonate.so libcurl-impersonate.so.4 libcurl-impersonate.so.4.8.0 \
+ && patchelf --set-soname libcurl.so.4 /out/impersonate/libcurl-impersonate.so
+
+FROM docker.io/library/debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
+LABEL org.opencontainers.image.title="corporatetraveldc-rss-bridge" \
+      org.opencontainers.image.version="2026-12-19" \
+      org.opencontainers.image.revision="996f95b0e3538fa02123b27d1caeda4cceab7596" \
+      org.opencontainers.image.description="RSS-Bridge 2026-12-19 on Debian trixie (nginx + php-fpm 8.4)"
+COPY --from=cacerts /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+ARG APT_SNAPSHOT=20261217T220000Z
+ARG DEBIAN_FRONTEND=noninteractive
+RUN printf '%s' "${APT_SNAPSHOT}" | grep -Eqx '[0-9]{8}T[0-9]{6}Z' || { echo "refusing to build: APT_SNAPSHOT '${APT_SNAPSHOT}' is not a snapshot timestamp" >&2; exit 1; } \
+ && printf 'APT::Snapshot "%s";\nAcquire::https::CaInfo "/etc/ssl/certs/ca-certificates.crt";\n' "${APT_SNAPSHOT}" > /etc/apt/apt.conf.d/50snapshot \
+ && apt-get update -qq \
+ && apt-get install -y --no-install-recommends ca-certificates nginx nss-plugin-pem php-curl php-fpm php-intl \
+      php-mbstring php-memcached php-sqlite3 php-xml php-zip \
+ && apt-get upgrade -y \
+ && dpkg --compare-versions "$(dpkg-query --showformat='${Version}' --show php8.4-fpm)" ge 8.4.29-1~deb13u1 \
+ && rm -rf /var/lib/apt/lists/*
+COPY --from=build /out/impersonate /usr/local/lib/curl-impersonate
+ENV LD_PRELOAD=/usr/local/lib/curl-impersonate/libcurl-impersonate.so
+ENV CURL_IMPERSONATE=chrome142
+# logs go to stdout / stderr (as upstream)
+RUN ln -sfT /dev/stderr /var/log/nginx/error.log \
+ && ln -sfT /dev/stdout /var/log/nginx/access.log \
+ && chown -R --no-dereference www-data:adm /var/log/nginx/
+COPY --from=build --chown=www-data:www-data /out/app /app
+RUN cp /app/config/nginx.conf /etc/nginx/sites-available/default \
+ && cp /app/config/php-fpm.conf /etc/php/8.4/fpm/pool.d/rss-bridge.conf \
+ && cp /app/config/php.ini /etc/php/8.4/fpm/conf.d/90-rss-bridge.ini \
+ && chmod 0755 /app/docker-entrypoint.sh
+EXPOSE 80
+ENTRYPOINT ["/app/docker-entrypoint.sh"]

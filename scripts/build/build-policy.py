@@ -189,7 +189,11 @@ def check_downloads(root: Path, policy: dict) -> list[tuple[str, str]]:
         for no, ln in lines:
             if re.match(r"^\s*(echo|log|printf|info|ok|warn|die|Write-\w+)\b", ln):
                 continue  # help text that mentions a command, not a fetch
-            fetch = (is_cf and re.search(r"\b(curl|wget)\b", ln)) or \
+            # 2026-12-21: in a Containerfile, curl/wget count as a fetch in COMMAND position only (line start or after
+            # whitespace, ; & | ( or a backquote, followed by whitespace, a separator or the end). A package name
+            # (php-curl), a library (libcurl) or a URL path segment (.../curl-impersonate/...) is not a command;
+            # Containerfile.rss-bridge has all three, and its ADD lines are checked by --checksum below.
+            fetch = (is_cf and re.search(r"(?:^|[\s;&|(`])(curl|wget)(?=$|[\s;&|)])", ln)) or \
                 re.search(r"\bwget\b(?!.*--spider)", ln) or \
                 re.search(r"\bcurl\b.*(\s-[a-zA-Z]*[oO]\b|--output|--remote-name|>\s*\S|\|)", ln) or \
                 re.search(r"\b(Invoke-WebRequest|iwr)\b", ln)
