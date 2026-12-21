@@ -318,7 +318,7 @@ The coverage test (`tests/docs/test_glossary.py`) requires every all-caps word u
 
 - General computing term with its standard meaning. API, AWS, CDN, CLI, CNAME, CPU, DAV, DIY, DNS, DRM, GPU, GUI, HTTP, HTTPS, ISO, JSON, LAN, OOM, PDF, PIN, QUIC, RAM, RFC, SIGTERM, SQL, SSD, SSH, TCP, TLS, TOC, UDP, UID, URI, URL, USB, USB-C, VPN.
 - Ordinary English word written in capitals for emphasis, a heading or a status. ACCOUNT, AGENT, AGENTS, ALERTS, ALL, AND, CLIENTS, DATA, DEFAULT, DEMO, DONE, DOWN, DRAFT, EDGE, ENABLED, FAIL, FAILED, FILE, FIXED, HELD, HOLD, HOME, HOST, KEY, LIVE, MATCH, MODE, NAME, NOT, ONE, ONLY, PARTIAL, PASS, POLICY, PROMPT, REAL, REQUEST, RESTORE, RETIRED, SINGLE, SKILL, STARTED, STATUS, SYSTEM, TEXT, UNIT.
-- SQL, HTTP or Containerfile keyword quoted from code. ATTRS, CHECK, CMD, COPY, CREATE, DELETE, DESC, FROM, GET, HEAD, INDEX, LIMIT, NULL, ORDER, POST, PUT, READ, SELECT, TABLE, UPDATE, WHERE.
+- SQL, HTTP or Containerfile keyword quoted from code. ARG, ATTRS, CHECK, CMD, COPY, CREATE, DELETE, DESC, FROM, GET, HEAD, INDEX, LIMIT, NULL, ORDER, POST, PUT, READ, SELECT, TABLE, UPDATE, WHERE.
 - Name of a file, variable, placeholder or UI label, not a term. ALLOW, CLAUDE, CTUID, CURRENT, GLOBE, LIVE-ETC, PGDATA, README, SEQ, SLUG, VERIFY.
 - ICAO airport location code: a place name, not vocabulary. EDDF, EDDM, EGLL, EHAM, KATL, KBOS, KDEN, KDFW, KIAH, KJFK, KLAS, KLAX, KORD, KSEA, KSFO, LEMD, LLBG, OEJN, OMDB.
 - IATA airport location code: a place name, not vocabulary. ORD.
