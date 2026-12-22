@@ -1,0 +1,14 @@
+[Unit]
+Description=LADD intake import: settle, checks, scripts/import-ladd.sh, ntfy result (operator 2026-12-22)
+Documentation=file:///opt/corporatetraveldc/private/ctdi-dispatch-internal/docs/LADD_CUI_HANDLING.md
+# Started only by corporatetraveldc-ladd-intake.path (or ladd-intake-watch.sh --clear). No [Install] section.
+
+[Service]
+Type=oneshot
+Slice=production.slice
+Nice=10
+WorkingDirectory=/opt/corporatetraveldc/private/ctdi-dispatch-internal
+# The run settles the copy (up to 30 min), waits for load (up to 2 h), and the import itself waits for the poller
+# container (up to 4 h, LADD_CTR_WAIT_S) and for load again. 8 h covers all of them; a timeout sets the hold.
+TimeoutStartSec=8h
+ExecStart=/opt/corporatetraveldc/private/ctdi-dispatch-internal/scripts/ladd-intake-watch.sh

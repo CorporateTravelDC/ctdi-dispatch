@@ -1,0 +1,16 @@
+[Unit]
+Description=LADD intake watcher: run the import when files land in the RAM intake (operator 2026-12-22)
+Documentation=file:///opt/corporatetraveldc/private/ctdi-dispatch-internal/docs/LADD_CUI_HANDLING.md
+# No Requires= or Wants= on the service: [Path] Unit= binds it, and a dependency would start the import every time
+# this path unit starts (boot, restart). docs/BOOT_STORM_TIMER_REQUIRES.md.
+
+[Path]
+# PathChanged (edge), not DirectoryNotEmpty (level): after a refused or held run the files stay in the intake, and a
+# level trigger would start the service again at once, in a loop. Changes while the service runs start nothing.
+PathChanged=/run/user/%U/ladd-intake
+MakeDirectory=yes
+DirectoryMode=0700
+Unit=corporatetraveldc-ladd-intake.service
+
+[Install]
+WantedBy=paths.target

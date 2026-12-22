@@ -260,5 +260,7 @@ PY
   "$REPO_DIR/scripts/relay-wait-load.sh"
   sudo fstrim -av </dev/null || true
 fi
+# 2026-12-22: a run that gets here clears the intake watcher's hold (scripts/ladd-intake-watch.sh), whoever started it
+rm -f "${LADD_INTAKE_HOLD:-$HOME/.local/state/ctdc/ladd-intake.hold}"
 echo "-- LADD_* left in ~: $(find "$HOME" -maxdepth 1 -name 'LADD_*' | wc -l); intake: $(ls -A "$INTAKE" 2>/dev/null | wc -l) file(s)"
 echo "import-ladd.sh complete -- delete the phone copies yourself"

@@ -230,6 +230,10 @@ KINDS: dict[tuple[str, str], Rule] = {
     ("platform_ops", "agent_lapse_escalate"): _S(first=4, identity=("stage", "episode")),
     # a device's release key locked by scripts/device-release-gate.py (no response, or a refused signature)
     ("platform_ops", "device_release_locked"): _S(first=1, identity=("host",)),
+    # 2026-12-22 (operator): the LADD intake watcher (scripts/ladd-intake-watch.sh), counts only; one push per run
+    ("platform_ops", "ladd_intake_ok"): _S(first=3, identity=("state", "run")),
+    ("platform_ops", "ladd_intake_fail"): _S(first=4, identity=("state", "run")),
+    ("platform_ops", "ladd_intake_wait"): _S(first=3, identity=("state", "run")),
     # cloud-agent link keeper (common.gateway_hold): once per target (hold end, grant end, week, quiet episode)
     ("platform_ops", "gateway_hold_ending"): _S(first=3, identity=("slug", "key")),
     ("platform_ops", "gateway_relink_due"): _S(first=4, identity=("slug", "key")),
