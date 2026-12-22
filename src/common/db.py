@@ -2851,13 +2851,14 @@ def upsert_watchlist_entry(entry: dict) -> None:
                  auto_remove_at, added_at, added_by, notes,
                  last_event_at, last_event_summary, hex_id, registration,
                  subsection, show_national, show_regional, days_active,
-                 sister_flight, alert_topic)
+                 sister_flight, alert_topic, milestone_sources)
             VALUES (:id, :entry_type, :tier, :identifier, :origin,
                     :destination, :route_name, :scheduled_departure,
                     :scheduled_arrival, :auto_remove_at, :added_at,
                     :added_by, :notes, :last_event_at, :last_event_summary,
                     :hex_id, :registration, :subsection, :show_national,
-                    :show_regional, :days_active, :sister_flight, :alert_topic)
+                    :show_regional, :days_active, :sister_flight, :alert_topic,
+                    :milestone_sources)
             ON CONFLICT(id) DO UPDATE SET
                 identifier=excluded.identifier,
                 origin=excluded.origin,
@@ -2875,7 +2876,9 @@ def upsert_watchlist_entry(entry: dict) -> None:
                 days_active=excluded.days_active,
                 sister_flight=excluded.sister_flight,
                 alert_topic=CASE WHEN excluded.tier = 'permanent' THEN excluded.alert_topic
-                                 ELSE watchlist_entries.alert_topic END
+                                 ELSE watchlist_entries.alert_topic END,
+                milestone_sources=COALESCE(excluded.milestone_sources,
+                                           watchlist_entries.milestone_sources)
         """, {
             "id": entry["id"],
             "entry_type": entry["entry_type"],
@@ -2900,7 +2903,19 @@ def upsert_watchlist_entry(entry: dict) -> None:
             "days_active": days_active_json,
             "sister_flight": entry.get("sister_flight"),
             "alert_topic": entry.get("alert_topic"),
+            # 2026-12-21 (pg_schema/0108): per-watch milestone source filter, stored as
+            # common.milestone_sources.encode() text ("tbfm,tfms" or "all"). None = not given:
+            # a refresh (same id, no value) keeps the stored filter; "all" resets it.
+            "milestone_sources": _encode_milestone_sources(entry.get("milestone_sources")),
         })
+
+
+def _encode_milestone_sources(value) -> str | None:
+    """None stays None (keep what is stored); a list or text is validated and encoded."""
+    if value is None:
+        return None
+    from common import milestone_sources
+    return milestone_sources.encode(milestone_sources.normalize(value))
 
 
 def set_watchlist_identity(entry_id: str, hex_id: str | None = None,
@@ -3032,6 +3047,10 @@ def get_watchlist_entries(entry_type: str | None = None,
                 e["show_national"] = bool(e["show_national"])
             if "show_regional" in e and e["show_regional"] is not None:
                 e["show_regional"] = bool(e["show_regional"])
+            # 2026-12-21: the milestone source filter reads back as a list, or None for every source.
+            if "milestone_sources" in e:
+                from common import milestone_sources as _ms
+                e["milestone_sources"] = _ms.decode(e["milestone_sources"])
         return entries
 
 
@@ -6477,6 +6496,15 @@ def init_db_v51() -> None:
             c.execute("ALTER TABLE watchlist_entries ADD COLUMN alert_topic TEXT")
     if cols:
         seed_atc_callsign_links()
+
+
+def init_db_v54() -> None:
+    """Apply v54 schema -- watchlist_entries.milestone_sources, the per-watch milestone
+    source filter (SQLite twin of pg_schema/0108; common/milestone_sources.py)."""
+    with conn() as c:
+        wcols = {r[1] for r in c.execute("PRAGMA table_info(watchlist_entries)")}
+        if wcols and "milestone_sources" not in wcols:
+            c.execute("ALTER TABLE watchlist_entries ADD COLUMN milestone_sources TEXT")
 
 
 def init_db_v52() -> None:

@@ -307,6 +307,21 @@ is the add-time plan check; the derived-departure fallback is still unverified.)
 `auto_remove_at` defaults to 6 hours past scheduled arrival if omitted, or
 24 hours from add-time if no arrival estimate exists yet.
 
+`milestone_sources` (optional, 2026-12-21) is a list of the source families
+whose milestone pushes the watch takes: `tbfm`, `tfms`, `fdps`, `stdds`,
+`tfdm`, `acars`, `adsb`, `schedule`. Omit it, or send `["all"]`, for every
+source. An unknown value is a 400. A later POST of the same watch without
+the field keeps the stored value, and `["all"]` resets it. The batch add takes
+the same field per entry. Only milestone pushes are filtered: OOOI phases,
+departure and arrival messages, approaches, the landed push and TBFM sequence
+and ETA pushes. The event is still written to the watch history, and the OOOI
+phase and watch ETA do not change. Identity queueing and binding, expiry,
+tail changes, cancellations, diversions, EDCTs and TMIs are never filtered.
+Family and sector topics (for example `fdps-alerts`) are not per-watch
+pushes and are not changed. TBFM never asserts OOOI, so `["tbfm"]` gives no
+OUT, OFF, ON or IN push. `GET /api/v1/watchlist` reads the field back as a
+list, or `null` for every source. Code: `src/common/milestone_sources.py`.
+
 **Response**: `201` with the created watchlist entry, including
 `fdps_confirmed` (whether FAA's own live flight-plan feed currently shows
 this flight as filed) and `ontime_history_14d` (14-day on-time performance

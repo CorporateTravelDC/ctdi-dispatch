@@ -228,6 +228,18 @@ its whole response. A stale/ambiguous current-leg check is a reason to leave
 the watch incomplete and blocked on identity, not invent or forcibly lock one. A client/server error is not
 success. The personal action token does not grant deletion or batch addition.
 
+Milestone sources (2026-12-21, operator). When the request asks for milestone
+pushes from one source only, add `"milestone_sources": ["tbfm"]` to the add
+payload. Allowed values: `tbfm`, `tfms`, `fdps`, `stdds`, `tfdm`, `acars`,
+`adsb`, `schedule`, or `["all"]` to reset. Omit it for every source. A refresh
+of the same watch keeps the stored value. The filter stops only milestone
+pushes (OOOI, departure, arrival, approach, landed, TBFM sequence and ETA). The
+event still goes to the watch history. Identity queueing, binding, expiry,
+cancellations and diversions are never filtered. TBFM never asserts OOOI, so a
+TBFM-only watch gets no OUT, OFF, ON or IN push, and a TBFM meter-fix time
+names its fix and is never an arrival time. Report the `milestone_sources`
+value that the 201 response gives back.
+
 ## Step 3 — gate, baggage and ETA when requested
 
 Read `GET /api/v1/flights/<ident>/assignments?origin=<origin>&destination=<dest>&date=<UTC-departure-date>`

@@ -130,7 +130,8 @@ _WATCH_CATEGORY = {"flight": "aircraft", "train": "rail", "vessel": "vessel"}
 # (identity, OOOI, SWIM/FIDS status, event summaries, notes) is nulled.
 _WITHHELD_KEEP = {"id", "entry_type", "tier", "identifier", "origin", "destination", "route_name",
                   "scheduled_departure", "scheduled_arrival", "auto_remove_at", "added_at", "added_by",
-                  "subsection", "show_national", "show_regional", "days_active"}
+                  "subsection", "show_national", "show_regional", "days_active",
+                  "milestone_sources"}   # a push setting, not a tracking field (2026-12-21)
 
 @router.get("")
 async def list_watchlist_entries(
@@ -351,6 +352,19 @@ class FlightWatchlistRequest(BaseModel):
     # declared so a body carrying it is answered with `ignored_fields: ["tail"]`
     # instead of being dropped silently.
     tail: Optional[str] = None
+    # 2026-12-21 (operator): the source families whose MILESTONE pushes this watch takes, for
+    # example ["tbfm"] (common.milestone_sources.FAMILIES). Omitted = every source on a new watch,
+    # and the stored value kept on a refresh (a POST of the same id); ["all"] resets it.
+    # Identity queueing, binding, expiry, cancellations and diversions are never filtered.
+    milestone_sources: Optional[List[str]] = None
+
+
+def _milestone_sources_or_400(value) -> list[str] | None:
+    from common import milestone_sources
+    try:
+        return milestone_sources.normalize(value)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
 
 
 @router.post("/flights", status_code=201)
@@ -362,6 +376,7 @@ async def add_flight_watchlist(
     ident = body.identifier.strip().upper()
     if not ident:
         raise HTTPException(400, "identifier is required")
+    wanted_sources = _milestone_sources_or_400(body.milestone_sources)
 
     entry_id = _make_id("flight", ident, body.scheduled_departure)
     now = _now_iso()
@@ -558,6 +573,8 @@ async def add_flight_watchlist(
         "registration": resolved_registration,
         "last_event_at": None,
         "last_event_summary": None,
+        # None = not given (a refresh keeps the stored filter); [] never reaches here
+        "milestone_sources": (wanted_sources or ["all"]) if body.milestone_sources is not None else None,
     }
     db.upsert_watchlist_entry(entry)
     if fdps_identity:
@@ -637,6 +654,8 @@ async def add_flight_watchlist(
         )
 
     response = dict(entry)
+    # the filter as stored (a refresh with no value keeps the earlier one); None = every source
+    response["milestone_sources"] = _stored_milestone_sources(entry_id)
     response["identity_state"] = identity_state
     if identity_state == pending_identity.PENDING:
         response["queued_at"] = entry["added_at"]
@@ -674,6 +693,14 @@ async def add_flight_watchlist(
             response["ontime_history_14d"] = {"insufficient_data": True}
 
     return JSONResponse(response, status_code=201)
+
+
+def _stored_milestone_sources(entry_id: str) -> list[str] | None:
+    try:
+        e = next((x for x in db.get_watchlist_entries(entry_type="flight") if x["id"] == entry_id), None)
+    except Exception:
+        return None
+    return (e or {}).get("milestone_sources")
 
 
 # ── POST /api/v1/watchlist/trains ─────────────────────────────────────────────
@@ -951,6 +978,7 @@ class FlightBatchItem(BaseModel):
     hex_id: Optional[str] = None  # see FlightWatchlistRequest, 2026-07-22
     registration: Optional[str] = None
     tail: Optional[str] = None  # ignored, never stored (2026-10-18), see FlightWatchlistRequest
+    milestone_sources: Optional[List[str]] = None  # 2026-12-21, see FlightWatchlistRequest
 
 
 class FlightBatchRequest(BaseModel):
@@ -972,6 +1000,12 @@ async def add_flight_watchlist_batch(
         ident = item.identifier.strip().upper()
         if not ident:
             errors.append("empty identifier skipped")
+            continue
+        try:
+            from common import milestone_sources as _ms
+            item_sources = _ms.normalize(item.milestone_sources)
+        except ValueError as exc:
+            errors.append(f"{ident}: {exc}")
             continue
         entry_id = _make_id("flight", ident, item.scheduled_departure)
         # 2026-10-13: same registration=None gap as the single add --
@@ -1001,6 +1035,7 @@ async def add_flight_watchlist_batch(
             "registration": item_reg,
             "last_event_at": None,
             "last_event_summary": None,
+            "milestone_sources": (item_sources or ["all"]) if item.milestone_sources is not None else None,
         }
         # 2026-11-29: the batch add checks the operating carrier too (it checked
         # nothing before). The link is learned the same way as the single add, so
@@ -1008,7 +1043,8 @@ async def add_flight_watchlist_batch(
         op_cs, op_rel = _batch_operating(entry, ident)
         try:
             db.upsert_watchlist_entry(entry)
-            added.append({**entry, "operating_callsign": op_cs, "operating_relation": op_rel})
+            added.append({**entry, "operating_callsign": op_cs, "operating_relation": op_rel,
+                          "milestone_sources": _stored_milestone_sources(entry_id)})
         except Exception as e:
             errors.append(f"{ident}: {e}")
 

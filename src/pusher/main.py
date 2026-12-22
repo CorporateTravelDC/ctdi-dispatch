@@ -818,6 +818,16 @@ def push_flight_watchlist_landings() -> int:
             oooi_phase=entry.get("oooi_phase"),
             oooi_phase_updated_at=entry.get("oooi_phase_updated_at"),
         )
+        # 2026-12-21 (operator): a watch with milestone_sources takes the landed push only when
+        # the confirming source is in its list (common.milestone_sources). TBFM never asserts a
+        # landing, so a TBFM-only watch gets no landed push from here.
+        if result and entry.get("milestone_sources"):
+            from common import milestone_sources
+            landed_src = "acars" if result == "landed_acars" else \
+                milestone_sources.family(entry.get("oooi_source"))
+            if not milestone_sources.allows(entry, landed_src):
+                log.info("pusher: %s landed (%s) suppressed by milestone_sources", callsign, landed_src)
+                continue
         # PERIODIC api by design -- see the _landing_dedup_* comment block.
         if result and _landing_dedup_for(result).should_push_periodic(callsign, content_hash("landed")):
             message = f"✈️ {callsign} has landed."

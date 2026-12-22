@@ -179,6 +179,19 @@ doubling backoff.
 | drone | `drone-alerts` (operator 2026-10-16; was the train branch) | `dispatch` |
 | flight, permanent record with `"alert_topic": "bellwether-alerts"` (2026-10-20) | `bellwether-alerts` | nothing (no `dispatch` copy) |
 
+**Milestone sources (2026-12-21, operator).** A flight watch can carry
+`milestone_sources` (add or batch-add body, for example `["tbfm"]`; stored in
+`watchlist_entries.milestone_sources`, pg_schema/0108). `watchlist_event_hit`
+then sends a MILESTONE push only when its source is in the list
+(`common/milestone_sources.py`: OOOI phases, departure and arrival messages,
+approaches, local-range sightings, TBFM sequence and ETA), and the pusher's
+landed push does the same. A filtered push is still written to
+`watchlist_history` with `ntfy_fired=2` and a `milestone_filter` detail. The
+phase, the authority gate and the watch ETA do not change. Identity pushes,
+expiry, tail changes, cancellations, diversions, EDCTs and TMIs are never
+filtered. Omitted = every source; a refresh keeps the stored value; `["all"]`
+resets it.
+
 **Bellwether set (2026-10-20, operator).** `watchlists/permanent_flights.json`
 carries BA293 and 46 more bellwethers (inbound/outbound route pairs: LHR, DXB,
 MUC, CDG, DOH, FCO/ADD, HND to IAD; HND-ORD; ICN-DFW; HND-LAX; DEL-EWR; DEL-SFO

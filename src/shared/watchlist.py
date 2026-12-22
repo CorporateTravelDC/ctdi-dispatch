@@ -806,6 +806,33 @@ def watchlist_event_hit(entry_id: str, event_summary: str,
         return
 
     event_type = event_detail.get("watchlist_trigger", "status_change")
+    # 2026-12-21 (operator): a flight watch with milestone_sources (for example ["tbfm"]) takes
+    # milestone pushes from those sources only (common.milestone_sources). Decided BEFORE the
+    # push policy, so a suppressed push never becomes the policy's "last value sent". The event
+    # is still recorded (ntfy_fired=2); the phase, authority gate and watch ETA are not touched.
+    # Identity queueing, binding, expiry, tail changes, cancellations and diversions are not
+    # milestones and are never filtered.
+    if entry.get("entry_type") == "flight" and entry.get("milestone_sources"):
+        from common import milestone_sources
+        blocked = milestone_sources.suppressed(entry, event_type, event_detail)
+        if blocked:
+            log.info("milestone_sources: %s %s from %s suppressed (watch takes %s) -- history only",
+                     entry_id, event_type, blocked,
+                     ",".join(milestone_sources.decode(entry.get("milestone_sources")) or []))
+            db.insert_watchlist_history(
+                entry_id=entry_id,
+                entry_type=entry["entry_type"],
+                identifier=entry["identifier"],
+                event_type=event_type,
+                event_summary=event_summary,
+                event_detail={**event_detail, "milestone_filter": {
+                    "source": blocked,
+                    "allowed": milestone_sources.decode(entry.get("milestone_sources"))}},
+                fired_at=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                ntfy_fired=2,
+                ntfy_priority=priority,
+            )
+            return
     # 2026-11-04 (push parity lock): every watch push is decided by
     # common.push_policy at its vertical's parity (aviation is the benchmark).
     # The legacy content-hash dedup still guards kinds the registry does not
