@@ -46,6 +46,9 @@ def get(key: str, default: str = "") -> str:
 
 _CONTAINER_HOST = "host.containers.internal"
 BOX_ADDRESS = "100.x.x.x"
+# Operator address rule (2026-11-04): ntfy runs in its own container, so every call to it goes INTO another container
+# and uses the box's tailnet address, hard-set. Never an alias. tests/containers/test_ntfy_url_hardset.py holds this.
+NTFY_HARDSET_URL = "http://100.x.x.x:2586"
 
 
 def _in_container() -> bool:
@@ -56,8 +59,12 @@ def ntfy_url() -> str:
     # 2026-12-13: dispatch.env carries the container form (host.containers.internal), and host scripts that load it
     # through with-dispatch-env.sh (the backup's sync gate) could not resolve it: every backup push since 11-29 was
     # dropped, including "weekly signature needed". On the host the box's own address is used instead.
-    url = get("NTFY_URL", f"http://{BOX_ADDRESS}:2586")
-    if _CONTAINER_HOST in url and not _in_container():
+    # 2026-12-21: the same swap inside a container too. ntfy is always another container, and the address rule says
+    # "into one" is 100.x.x.x, hard-set. The alias resolves only with pasta --map-gw, so a unit that lost its own
+    # NTFY_URL pin and fell back to dispatch.env would push to an alias the rule forbids. Any other explicit address
+    # (a test harness, a loopback set on purpose) is left as given.
+    url = get("NTFY_URL", NTFY_HARDSET_URL)
+    if _CONTAINER_HOST in url:
         url = url.replace(_CONTAINER_HOST, BOX_ADDRESS)
     return url
 
