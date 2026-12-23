@@ -673,6 +673,16 @@ def main(force: bool = False) -> None:
             SKILL_NAME, len(scopes), total_scored, total_new, total_pushed, total_seen,
         )
 
+        # 2026-12-22: the Events page. Detect events in the stored items (every scope type) and keep their
+        # mentions for a year (common/event_series.py). A failure here never fails the OSINT pass.
+        try:
+            from common import event_series
+            ev = event_series.run_pass()
+            log.info("%s: events — %d items read, %d new mentions, %d new series",
+                     SKILL_NAME, ev["items"], ev["mentions"], ev["series"])
+        except Exception as exc:
+            log.warning("%s: event series pass failed (OSINT pass unaffected): %s", SKILL_NAME, exc)
+
     except Exception as exc:
         log.error("%s: unhandled error: %s", SKILL_NAME, exc)
         raise

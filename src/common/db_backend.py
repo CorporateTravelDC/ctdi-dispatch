@@ -186,6 +186,8 @@ PG_TABLES: frozenset[str] = frozenset({
     "baseline_series", "baseline_anomalies", "baseline_runs",
     # 2026-12-14: actual takeoffs and landings from TFMS, the collapse tripwire's departure count (pg_schema/0107)
     "flight_movements",
+    # 2026-12-22: events detected from the intel feeds (pg_schema/0109)
+    "event_series", "event_editions", "event_mentions",
     "demo_archive_days",
     # 2026-11-24: created by 0085-0089 without being registered here, so test_pg_migrate's table-set check
     # failed on the operator's scratch schema (it skips without one). The only reader of this set is

@@ -6512,6 +6512,32 @@ def init_db_v51() -> None:
         seed_atc_callsign_links()
 
 
+def init_db_v55() -> None:
+    """Apply v55 schema -- event_series, event_editions and event_mentions, the events detected from the intel
+    feeds (SQLite twin of pg_schema/0109; common/event_series.py)."""
+    with conn() as c:
+        c.executescript("""
+            CREATE TABLE IF NOT EXISTS event_series (
+                id INTEGER PRIMARY KEY, series_key TEXT NOT NULL UNIQUE, name TEXT NOT NULL,
+                origin TEXT NOT NULL DEFAULT 'detected' CHECK (origin IN ('operator', 'detected')),
+                scope_id INTEGER, genre TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'active',
+                created_at REAL NOT NULL, updated_at REAL NOT NULL);
+            CREATE TABLE IF NOT EXISTS event_editions (
+                id INTEGER PRIMARY KEY, series_id INTEGER NOT NULL, edition_year INTEGER NOT NULL,
+                start_date TEXT, end_date TEXT, first_seen REAL NOT NULL, last_seen REAL NOT NULL,
+                UNIQUE (series_id, edition_year));
+            CREATE TABLE IF NOT EXISTS event_mentions (
+                id INTEGER PRIMARY KEY, edition_id INTEGER NOT NULL, series_id INTEGER NOT NULL,
+                source_kind TEXT NOT NULL, source_ref TEXT, title TEXT NOT NULL, url TEXT NOT NULL, outlet TEXT,
+                published_at REAL, ingested_at REAL NOT NULL, stage TEXT NOT NULL DEFAULT 'mention',
+                score INTEGER NOT NULL DEFAULT 0, local INTEGER NOT NULL DEFAULT 0,
+                highlight INTEGER NOT NULL DEFAULT 0, highlight_reason TEXT NOT NULL DEFAULT '',
+                content_hash TEXT NOT NULL, UNIQUE (edition_id, content_hash));
+            CREATE INDEX IF NOT EXISTS idx_event_mentions_series ON event_mentions(series_id);
+            CREATE INDEX IF NOT EXISTS idx_event_mentions_ingested ON event_mentions(ingested_at);
+        """)
+
+
 def init_db_v54() -> None:
     """Apply v54 schema -- watchlist_entries.milestone_sources, the per-watch milestone
     source filter (SQLite twin of pg_schema/0108; common/milestone_sources.py)."""

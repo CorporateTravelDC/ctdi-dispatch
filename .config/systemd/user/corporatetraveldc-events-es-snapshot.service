@@ -1,0 +1,8 @@
+[Unit]
+Description=Corporate Travel DC -- Events page copied list: article front matter and News Desk picks from the Executive Standard repo (read only) into /var/lib/corporatetraveldc/events/es-snapshot.json
+
+[Service]
+Type=oneshot
+Nice=19
+TimeoutStartSec=120
+ExecStart=/usr/bin/python3 /opt/corporatetraveldc/private/ctdi-dispatch-internal/scripts/events/es-snapshot.py

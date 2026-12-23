@@ -15,6 +15,7 @@ import OverviewView from './components/OverviewView.jsx'
 import NtfyFeedView from './components/NtfyFeedView.jsx'
 import IntelView from './components/IntelView.jsx'
 import EventIntelView from './components/EventIntelView.jsx'
+import EventsPage from './components/EventsPage.jsx'
 import GraphView from './components/GraphView.jsx'
 import WeatherView from './components/WeatherView.jsx'
 import { useLayerConfig } from './hooks/useLayerConfig.js'
@@ -216,7 +217,8 @@ export default function App() {
             <Route path="/brief" element={<BriefView />} />
             <Route path="/feed" element={<NtfyFeedView />} />
             <Route path="/intel" element={<IntelView />} />
-            <Route path="/events" element={<EventIntelView />} />
+            <Route path="/events" element={<EventsPage />} />
+            <Route path="/events/feed" element={<EventIntelView />} />
             <Route path="/graph" element={<GraphView />} />
             <Route path="/admin" element={tailnet === true ? <AdminView /> : <OverviewView liveState={liveState} />} />
           </Routes>

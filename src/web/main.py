@@ -1834,6 +1834,23 @@ async def osint_feed(
     return JSONResponse({"items": items, "count": len(items)})
 
 
+@app.get("/api/v1/events")
+async def events_tiles(
+    series_id: Optional[int] = Query(default=None, ge=1),
+    local: bool = Query(default=False),
+    q: str = Query(default="", max_length=80),
+    limit: int = Query(default=60, ge=1, le=200),
+    tier: Tier = Depends(require_tier(Tier.T1)),
+) -> JSONResponse:
+    """The Events page (2026-12-22): one tile per event series, detected from every intel feed plus the operator's
+    event scopes (common/event_series.py). Each tile has its editions, a lifecycle timeline, MoM / QoQ / YoY mention
+    counts, highlights, RSS grabs, related intel and our own adjacent articles. T1, like the OSINT feed it is
+    built from. series_id returns one tile (every mention is in its rss_grabs, newest 5 only)."""
+    from common import event_series
+    tiles = event_series.tiles_from_db(local_only=local, q=q, limit=limit, series_id=series_id)
+    return JSONResponse({"tiles": tiles, "count": len(tiles), "generated_at": time.time()})
+
+
 # 2026-08-12: second-brain knowledge graph (src/second_brain/knowledge_graph/
 # build_graph.py). Served from the shared data volume, NOT the repo path
 # baked into this container's image at build time -- see that module's

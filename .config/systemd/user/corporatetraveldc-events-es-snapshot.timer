@@ -1,0 +1,10 @@
+[Unit]
+Description=Events page copied list, daily at 14:00 UTC (after the News Desk proposal at 13:30 UTC)
+
+[Timer]
+OnCalendar=*-*-* 14:00:00 UTC
+RandomizedDelaySec=10min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

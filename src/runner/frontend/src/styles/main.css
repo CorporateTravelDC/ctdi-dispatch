@@ -2922,3 +2922,21 @@ body::before {
 .nasi-sites { margin: 0; color: #9fb3c8; }
 .nasi-h { margin: 4px 0 0; font-size: 0.68rem; letter-spacing: .06em; color: #9fb3c8; text-transform: uppercase; }
 @media (max-width: 600px) { .nasi-body { max-height: 40vh; } .nasi-box { font-size: 0.66rem; } }
+
+/* ── Events page (2026-12-22): one tile per event series ───────────────── */
+.evt-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr)); gap: 12px; }
+.evt-tile { display: flex; flex-direction: column; gap: 6px; padding: 12px; border: 1px solid var(--border); }
+.evt-tile-hl { border-color: var(--border-2); }
+.evt-tile-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; }
+.evt-tile-head h3 { margin: 0; font-size: 1rem; flex: 1 1 100%; }
+.evt-chip { font-size: 0.72rem; letter-spacing: 0.04em; text-transform: uppercase; padding: 1px 6px;
+            border: 1px solid var(--border-2); border-radius: 3px; }
+.evt-chip-op { border-style: dashed; }
+.evt-timeline { margin: 0; padding-left: 1.1em; font-size: 0.85rem; }
+.evt-tl-date { font-variant-numeric: tabular-nums; color: var(--muted); }
+.evt-trends { margin: 0; font-size: 0.8rem; font-variant-numeric: tabular-nums; color: var(--muted); }
+.evt-links { font-size: 0.82rem; }
+.evt-links ul { margin: 2px 0 0; padding-left: 1.1em; }
+.evt-links-label { text-transform: uppercase; letter-spacing: 0.05em; font-size: 0.7rem; color: var(--muted); }
+.evt-links-why { color: var(--muted); }
+.evt-filter { font-size: 0.85rem; }
