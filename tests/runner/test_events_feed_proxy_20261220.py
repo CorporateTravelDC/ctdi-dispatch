@@ -46,4 +46,4 @@ def test_an_untrusted_caller_gets_no_token_for_the_feed():
 def test_the_view_shows_a_failed_call_instead_of_an_empty_feed():
     assert "throw new Error(`HTTP ${r.status}`)" in VIEW
     assert "setError(" in VIEW and 'role="alert"' in VIEW
-    assert "setItems(prev => prev ?? [])" in VIEW                       # the last good items stay
+    assert "if (!res.error) next[res.k] = res.items" in VIEW            # a failed panel keeps its last good items (2026-12-22)

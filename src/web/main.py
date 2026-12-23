@@ -1772,6 +1772,19 @@ class OsintScopeRequest(BaseModel):
     genre:          str = ""
 
 
+_OSINT_SCOPE_TYPE_RE = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
+
+
+def _osint_scope_types(raw: Optional[str]) -> Optional[list[str]]:
+    """A comma list of scope types -> a list ([] when absent). None when it is not valid."""
+    if raw is None or not raw.strip():
+        return []
+    names = [n.strip() for n in raw.split(",") if n.strip()]
+    if len(names) > 10 or not all(_OSINT_SCOPE_TYPE_RE.match(n) for n in names):
+        return None
+    return names
+
+
 @app.get("/api/v1/osint/feed")
 async def osint_feed(
     scope_id: Optional[int] = Query(default=None),
@@ -1780,6 +1793,11 @@ async def osint_feed(
     # limit=-1/0 through, which SQLite's LIMIT clause treats as "no cap"
     # -- an unbounded table dump instead of the intended page size.
     limit: int = Query(default=50, ge=1, le=200),
+    # 2026-12-22: per-panel reads for the runner Events tile. A comma list of scope types
+    # to keep or to leave out, and an age limit in days on the item's published time.
+    scope_type: Optional[str] = Query(default=None, max_length=200),
+    exclude_scope_type: Optional[str] = Query(default=None, max_length=200),
+    max_age_days: Optional[int] = Query(default=None, ge=1, le=3650),
     tier: Tier = Depends(require_tier(Tier.T1)),
 ) -> JSONResponse:
     """Recent OSINT items, newest first. Filter by scope_id and/or min_score.
@@ -1788,7 +1806,15 @@ async def osint_feed(
     T1 -- an inconsistent gap, since the actual monitored content (subject/
     EP-relevant narrative items) is more sensitive than the scope
     configuration that was already gated. Matched to the same T1 level."""
-    items = db.osint_get_feed(scope_id=scope_id, min_score=min_score, limit=limit)
+    keep = _osint_scope_types(scope_type)
+    drop = _osint_scope_types(exclude_scope_type)
+    if keep is None or drop is None:
+        return JSONResponse({"detail": "scope_type and exclude_scope_type take a comma list of"
+                                       " lower-case names (letters, digits, underscores), at most 10"},
+                            status_code=422)
+    items = db.osint_get_feed(scope_id=scope_id, min_score=min_score, limit=limit,
+                              scope_types=keep or None, exclude_scope_types=drop or None,
+                              max_age_s=(max_age_days * 86400) if max_age_days else None)
 
     # 2026-08-12: cross-outlet story clustering -- annotate each item with
     # how many distinct outlets in THIS returned batch share its story_key

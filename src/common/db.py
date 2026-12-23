@@ -4214,25 +4214,39 @@ def osint_item_exists(content_hash: str) -> bool:
 
 
 def osint_get_feed(scope_id: int | None = None, min_score: int = 0,
-                   limit: int = 50) -> list[dict]:
-    """Return recent OSINT items, newest first. Optionally filtered by scope."""
+                   limit: int = 50, scope_types: list[str] | None = None,
+                   exclude_scope_types: list[str] | None = None,
+                   max_age_s: float | None = None) -> list[dict]:
+    """Return recent OSINT items, newest first. Optionally filtered by scope.
+
+    2026-12-22: scope_types / exclude_scope_types filter on the scope's type, and
+    max_age_s drops items published (else ingested) longer ago than that. The runner
+    Events tile asks once per panel with these, so the two busy scopes no longer fill
+    the one shared page and leave the events and market panels nearly empty."""
+    import time as _time
+    where = ["i.score>=?"]
+    args: list = [min_score]
+    if scope_id is not None:
+        where.append("i.scope_id=?")
+        args.append(scope_id)
+    if scope_types:
+        where.append("s.scope_type IN (" + ",".join("?" * len(scope_types)) + ")")
+        args.extend(scope_types)
+    if exclude_scope_types:
+        where.append("s.scope_type NOT IN (" + ",".join("?" * len(exclude_scope_types)) + ")")
+        args.extend(exclude_scope_types)
+    if max_age_s is not None:
+        where.append("COALESCE(i.published_at, i.ingested_at)>=?")
+        args.append(_time.time() - max_age_s)
+    args.append(limit)
     with conn() as c:
-        if scope_id is not None:
-            rows = c.execute(
-                """SELECT i.*, s.label AS scope_label, s.scope_type AS scope_type
-                   FROM osint_items i JOIN osint_scopes s ON s.id=i.scope_id
-                   WHERE i.scope_id=? AND i.score>=?
-                   ORDER BY i.ingested_at DESC LIMIT ?""",
-                (scope_id, min_score, limit),
-            ).fetchall()
-        else:
-            rows = c.execute(
-                """SELECT i.*, s.label AS scope_label, s.scope_type AS scope_type
-                   FROM osint_items i JOIN osint_scopes s ON s.id=i.scope_id
-                   WHERE i.score>=?
-                   ORDER BY i.ingested_at DESC LIMIT ?""",
-                (min_score, limit),
-            ).fetchall()
+        rows = c.execute(
+            "SELECT i.*, s.label AS scope_label, s.scope_type AS scope_type"
+            " FROM osint_items i JOIN osint_scopes s ON s.id=i.scope_id"
+            " WHERE " + " AND ".join(where) +
+            " ORDER BY i.ingested_at DESC LIMIT ?",
+            tuple(args),
+        ).fetchall()
     return [dict(r) for r in rows]
 
 

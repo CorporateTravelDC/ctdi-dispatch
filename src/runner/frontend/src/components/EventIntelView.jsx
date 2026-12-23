@@ -147,35 +147,57 @@ function OsintPanel({ label, items, loading, emptyText, highlight }) {
 // ── Root view ─────────────────────────────────────────────────────────────
 const POLL_MS = 60_000
 const MIN_SCORE = 4 // MEDIUM+ -- matches ep_advance_brief.py / second_brain_daily.py
+const PANEL_LIMIT = 60
+// 2026-12-22: an event item older than this is about a past occurrence (one matched item was from 2024).
+const EVENT_MAX_AGE_DAYS = 60
+const csv = set => [...set].join(',')
+
+// 2026-12-22: one read per panel. A single newest-first page of 150 was filled by the two busy scopes
+// (general research and geopolitical) in about a day, so the events panel showed 2 items and market 10 of 43.
+export const PANEL_QUERIES = {
+  ep:  `scope_type=${csv(EP_TYPES)}`,
+  evt: `scope_type=${csv(EVT_TYPES)}&max_age_days=${EVENT_MAX_AGE_DAYS}`,
+  mkt: `scope_type=${csv(MKT_TYPES)}`,
+  gen: `exclude_scope_type=${csv(new Set([...EP_TYPES, ...EVT_TYPES, ...MKT_TYPES]))}`,
+}
+
+export function panelUrl(key) {
+  return `/api/dispatch/api/v1/osint/feed?min_score=${MIN_SCORE}&limit=${PANEL_LIMIT}&${PANEL_QUERIES[key]}`
+}
 
 export default function EventIntelView() {
-  const [items, setItems] = useState(null)
+  // grouped: { ep, evt, mkt, gen } once the first round answers; null while loading.
+  const [grouped, setGrouped] = useState(null)
   // 2026-12-20: a refused or failed call is shown, not hidden. From 2026-08-24 every call got 403 and the old catch
   // turned it into an empty feed, so the tile looked "broken" with no reason given.
   const [error, setError] = useState(null)
 
   const load = useCallback(async () => {
-    try {
-      const r = await fetch(`/api/dispatch/api/v1/osint/feed?min_score=${MIN_SCORE}&limit=150`)
-      if (!r.ok) throw new Error(`HTTP ${r.status}`)
-      const d = await r.json()
-      setItems(Array.isArray(d.items) ? d.items : [])
-      setError(null)
-    } catch (e) {
-      setItems(prev => prev ?? [])
-      setError(e && e.message ? e.message : 'unreachable')
-    }
+    const keys = Object.keys(PANEL_QUERIES)
+    const results = await Promise.all(keys.map(async k => {
+      try {
+        const r = await fetch(panelUrl(k))
+        if (!r.ok) throw new Error(`HTTP ${r.status}`)
+        const d = await r.json()
+        return { k, items: Array.isArray(d.items) ? d.items : [] }
+      } catch (e) {
+        return { k, error: e && e.message ? e.message : 'unreachable' }
+      }
+    }))
+    // A panel whose call failed keeps its last good items.
+    setGrouped(prev => {
+      const next = { ep: [], evt: [], mkt: [], gen: [], ...(prev || {}) }
+      results.forEach(res => { if (!res.error) next[res.k] = res.items })
+      return next
+    })
+    const failed = results.filter(res => res.error)
+    setError(failed.length ? failed.map(res => `${res.k}: ${res.error}`).join(', ') : null)
   }, [])
 
   useVisibilityAwareInterval(load, POLL_MS)
 
-  const grouped = useMemo(() => {
-    const g = { ep: [], evt: [], mkt: [], gen: [] }
-    ;(items || []).forEach(i => g[groupKey(i.scope_type)].push(i))
-    return g
-  }, [items])
-
-  const loading = items === null
+  const loading = grouped === null
+  const g = grouped || { ep: [], evt: [], mkt: [], gen: [] }
 
   return (
     <div className="panel-view signals-view">
@@ -207,26 +229,26 @@ export default function EventIntelView() {
       <div className="sig-grid tfr-grid">
         <OsintPanel
           label="EP / SECURITY"
-          items={grouped.ep}
+          items={g.ep}
           loading={loading}
           emptyText="No EP/security OSINT items"
           highlight
         />
         <OsintPanel
           label="EVENTS"
-          items={grouped.evt}
+          items={g.evt}
           loading={loading}
           emptyText="No event intel (COS26, conference sweep) today"
         />
         <OsintPanel
           label="MARKET / BRAND"
-          items={grouped.mkt}
+          items={g.mkt}
           loading={loading}
           emptyText="No market/brand intelligence items"
         />
         <OsintPanel
           label="GENERAL"
-          items={grouped.gen}
+          items={g.gen}
           loading={loading}
           emptyText="No general OSINT items"
         />
