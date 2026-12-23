@@ -234,6 +234,11 @@ KINDS: dict[tuple[str, str], Rule] = {
     ("platform_ops", "ladd_intake_ok"): _S(first=3, identity=("state", "run")),
     ("platform_ops", "ladd_intake_fail"): _S(first=4, identity=("state", "run")),
     ("platform_ops", "ladd_intake_wait"): _S(first=3, identity=("state", "run")),
+    # 2026-12-23 (operator): the off-box backup sync held for a signature (scripts/backup/sync_gate.py push_if_due):
+    # p4, one per 12 h slot of the hold (the slot is the identity, so each slot pushes once); p5 after 24 h passes
+    # as hot. And the heads-up about 24 h before a signature lapses, once per signature.
+    ("platform_ops", "backup_sync_held"): _S(first=4, identity=("state", "since", "slot")),
+    ("platform_ops", "backup_sync_lapsing"): _S(first=4, identity=("state", "part", "id")),
     # cloud-agent link keeper (common.gateway_hold): once per target (hold end, grant end, week, quiet episode)
     ("platform_ops", "gateway_hold_ending"): _S(first=3, identity=("slug", "key")),
     ("platform_ops", "gateway_relink_due"): _S(first=4, identity=("slug", "key")),

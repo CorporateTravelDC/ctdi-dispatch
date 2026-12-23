@@ -499,9 +499,12 @@ if [[ "$SYNC" == 1 && -n "$BACKUP_TARGET" && "$SYNC_GATE" == 1 ]]; then
   # The automated sync's gate (operator 2026-12-03, scripts/backup/sync_gate.py `gate`): liveness (no lockdown,
   # tailnet Running, network up, operator not inert) + a manual ALLOW within 30 days + a signed approval within 7.
   # Anything short of that is LOCAL ONLY: the archive is complete on the stick, nothing on the target is changed or
-  # deleted. A missing signature is asked for at most once a day (never during a liveness hold).
+  # deleted. A missing signature is pushed every 12 h, held through the quiet windows (sync_gate.py push_if_due;
+  # never during a liveness hold); the request itself never expires (2026-12-23).
   if gate_out="$($SYNC_GATE_CMD gate </dev/null 2>&1)"; then
     log "sync gate: ${gate_out}"
+    # 2026-12-23 (operator): about 24 h before a signature lapses, one daytime heads-up push (sync_gate.py headsup)
+    log "$($SYNC_GATE_CMD headsup </dev/null 2>&1 || echo 'heads-up check failed')"
   else
     SYNC=0
     held_code="$(sed -n 's/^held \([a-z0-9-]*\):.*/\1/p' <<< "$gate_out" | head -1)"; held_code="${held_code:-gate-unreadable}"

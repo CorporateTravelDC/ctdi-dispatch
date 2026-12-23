@@ -546,3 +546,19 @@ encrypted Borg repository, like `/etc/corporatetraveldc`.
 Proton Drive (rclone) stays the single off-site copy for now. Planned by end of 2026 (unverified 2026-10-25: a plan, not observable from code or live state): the spare Raspberry Pi 5
 (8 GB) as a NAS host holding a second, independent copy of the Borg repository (offline/parallel), so recovery
 no longer depends on one NVMe plus one provider.
+
+## The weekly sync signature and its push (operator 2026-12-23)
+
+The off-box sync needs a signed `backup-sync` approval within 7 days and a manual ALLOW within 30
+(`scripts/backup/sync_gate.py`). Sign both with `bash /srv/ctdc-ea/rss`.
+
+- **The request never expires.** It waits until it is signed, denied or withdrawn, and each run reuses the one
+  pending request.
+- **The push repeats every 12 hours while the sync is held.** It goes to `ops-health` as the registered kind
+  `backup_sync_held`, at priority 4, and at priority 5 when the sync has been held for more than 24 hours.
+- **Quiet windows.** A push that falls due between 21:00 and 22:00, or between 05:00 and 06:00, America/New_York
+  local time, is held. The first run after the window sends it, so no push is dropped.
+- **Heads-up.** About 24 hours before a signature lapses, one push (`backup_sync_lapsing`) goes out at a daytime
+  ET hour. Sign then, and the sync is never held.
+- **Why.** On 12-21 and 12-22 the 4-hour request lapsed overnight twice. The run asked again once a day at most,
+  and the push went out unregistered. The sync stayed held for two days with nothing left to sign.

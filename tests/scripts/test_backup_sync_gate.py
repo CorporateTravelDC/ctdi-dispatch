@@ -47,10 +47,13 @@ def _resolve(g, rid, action="allow"):
     return gov.resolve_signed(rid, action, "op", sig)
 
 
-def test_backup_sync_is_a_registered_approval_kind_with_a_bounded_request_ttl():
-    assert "backup-sync" in gov.APPROVAL_KINDS
-    assert gov.approval_ttl("backup-sync") == 4 * 3600
-    assert max(gov.MAX_TTL_S.values()) <= 4 * 3600            # the platform-wide cap holds
+def test_backup_sync_is_a_registered_approval_kind_whose_request_never_expires(monkeypatch):
+    """2026-12-23 (operator): the request waits until it is signed, denied or withdrawn (the only such kind)."""
+    assert "backup-sync" in gov.APPROVAL_KINDS and "backup-sync" in gov.NO_EXPIRY_KINDS
+    assert gov.approval_ttl("backup-sync") == gov.NO_EXPIRY_TTL_S >= 10 * 365 * 86400 - 1
+    monkeypatch.setenv("APPROVAL_TTL_BACKUP_SYNC_S", "600")
+    assert gov.approval_ttl("backup-sync") == gov.NO_EXPIRY_TTL_S        # no configuration can shorten it
+    assert max(v for k, v in gov.MAX_TTL_S.items() if k not in gov.NO_EXPIRY_KINDS) <= 4 * 3600   # others keep the cap
 
 
 def test_no_signature_means_held_and_one_request_is_pending_at_a_time(gate):
@@ -58,7 +61,7 @@ def test_no_signature_means_held_and_one_request_is_pending_at_a_time(gate):
     a = sync_gate.request("proton:ctdi-backup")
     b = sync_gate.request("proton:ctdi-backup")
     assert a["new"] and not b["new"] and a["id"] == b["id"]       # no second request while one waits
-    assert len(gate["pushes"]) == 1 and "approve.sh allow" in gate["pushes"][0]["message"]
+    assert gate["pushes"] == []                                    # the interactive signer is at the terminal
     assert sync_gate.check() is None                               # pending is not allowed
 
 
@@ -149,19 +152,8 @@ def test_a_weekly_signature_alone_is_not_enough_and_liveness_beats_any_signature
     assert not ok and code == "liveness" and "lockdown" in text   # signed or not: LOCAL ONLY in a lockdown
 
 
-def test_the_unattended_run_asks_at_most_once_a_day(gate):
-    first = sync_gate.request(unattended=True)
-    assert first["new"]
-    with db.conn() as c:                                          # the request lapses unsigned
-        c.execute("UPDATE approval_requests SET status = 'expired' WHERE id = ?", (first["id"],))
-    again = sync_gate.request(unattended=True)
-    assert again.get("quiet") and len(gate["pushes"]) == 1
-    later = sync_gate.request(unattended=True, now=time.time() + 21 * 3600)
-    assert later["new"] and len(gate["pushes"]) == 2
-    assert sync_gate.request(manual=True)["new"]                  # the interactive signer is never throttled
-
-
 def test_the_backup_uses_the_full_gate_and_says_local_only():
     sh = (ROOT / "scripts/backup/ctdi-backup.sh").read_text()
     assert '$SYNC_GATE_CMD gate' in sh and "LOCAL ONLY" in sh and '\\"local_only\\": true' in sh
     assert "request --unattended" in sh and 'held_code" != liveness' in sh
+    assert "$SYNC_GATE_CMD headsup" in sh                         # 2026-12-23: the heads-up while the gate is open

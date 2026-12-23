@@ -220,10 +220,15 @@ APPROVAL_TTL_POLICY = {
     # so the gate never fired. Default 1800 s (the operator is usually mobile and sees it via ntfy);
     # derived like a council: COUNCIL_TTL_FRACTION of the remaining time, clamped to the bounds.
     "board-gate": (1800, 300, 7200),
-    # (operator 2026-11-22): the weekly backup-sync gate. The request waits up to 4 h (the cap every kind keeps);
-    # an unsigned one simply expires and the next held night asks again. The 7-day validity of an ALLOWED one
-    # is sync_gate.GATE_DAYS, not this TTL.
-    "backup-sync": (14400, 3600, 14400),
+    # (operator 2026-11-22): the weekly backup-sync gate. The 7-day validity of an ALLOWED one is
+    # sync_gate.GATE_DAYS, not this TTL.
+    # 2026-12-23 (operator): the request NEVER expires; it waits until it is signed, denied or withdrawn. The only
+    # kind in NO_EXPIRY_KINDS. Why: on 12-21 and 12-22 the 4 h request lapsed overnight twice, the unattended run
+    # re-asked once a day at most, and the sync stayed held for two days with nothing left to sign. The exemption
+    # from invariant 2 (docs/AGENT_TRUST_MODEL.md) is narrow: an allow only opens the encrypted Borg -> Proton sync
+    # for 7 days (nothing deleted), the request is raised by the box itself, one is pending at a time
+    # (sync_gate.request reuses it), and the signature still needs a human approver key over the exact request.
+    "backup-sync": (315360000, 315360000, 315360000),
     # (operator 2026-11-27): a captive-portal release (config/dns-leak-watch, return hold). Short like withheld-pass:
     # the operator asks for it while looking at the device; an unsigned request expires and the hold stays.
     "captive-portal-release": (600, 120, 1800),
@@ -233,6 +238,12 @@ APPROVAL_TTL_POLICY = {
     # request waits 10 min by default, 30 at most. The session's own length is in the request (<= 4 h).
     "radio-tx": (600, 120, 1800),
 }
+# 2026-12-23 (operator): kinds whose request waits until it is resolved. Their TTL is 10 years, written as an ordinary
+# integer expires_at, so the signed canonical text and expiry-on-read keep working unchanged. Every other kind keeps
+# the 4 h platform cap (MAX_BOUNDED_TTL_S), held by tests.
+NO_EXPIRY_KINDS = frozenset({"backup-sync"})
+NO_EXPIRY_TTL_S = 315360000          # 10 years
+MAX_BOUNDED_TTL_S = 14400
 COUNCIL_TTL_FRACTION = 0.10         # of the council's deadline
 COUNCIL_CLOSE_TTL_FRACTION = 0.25   # of the council's remaining time
 MAX_TTL_S = {k: v[2] for k, v in APPROVAL_TTL_POLICY.items()}

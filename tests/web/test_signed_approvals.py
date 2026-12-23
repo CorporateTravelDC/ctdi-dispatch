@@ -395,7 +395,9 @@ def test_ttl_policy_per_kind_and_clamped(monkeypatch):
     monkeypatch.setenv("APPROVAL_TTL_CONNECTOR_HOLD_S", "1")
     assert gov.approval_ttl("connector-hold") == 300
     assert all(v[1] <= v[0] <= v[2] for v in gov.APPROVAL_TTL_POLICY.values())
-    assert max(gov.MAX_TTL_S.values()) <= 4 * 3600                       # nothing waits 24 h any more
+    # nothing waits 24 h any more -- except the operator's one no-expiry kind (2026-12-23, backup-sync)
+    assert gov.NO_EXPIRY_KINDS == frozenset({"backup-sync"})
+    assert max(v for k, v in gov.MAX_TTL_S.items() if k not in gov.NO_EXPIRY_KINDS) <= gov.MAX_BOUNDED_TTL_S == 4 * 3600
 
 
 # -- board-gate (operator 2026-10-16) -------------------------------------------
