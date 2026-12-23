@@ -158,7 +158,13 @@ def mirror_out(state: dict, today: str) -> list[dict]:
             name = _SAFE.sub("-", f.relative_to(HANDOFF / label).as_posix()) if label != "research-intake" \
                 else _SAFE.sub("-", f.relative_to(INTAKE).as_posix())
             dest = f"{OUT_ROOT}/{today}/{_SAFE.sub('-', label)}/{Path(name).stem}.md"
-            doc = (f"# Mirror: {rel}\n\n- Source: `/srv/ctdc-handoff/{rel}`\n- Origin account: {origin}\n"
+            # 2026-12-23: the vault copy carries a front-matter title -- the source's own title, heading or first
+            # sentence (common.frontmatter.derive_title), else "Mirror: <path>". The sha256 stays the source's.
+            from common import frontmatter as _fmt
+            src_title, _gen = _fmt.derive_title(text, task=label, fallback=False, hint=Path(name).stem)
+            fm_head = ("---\ntitle: " + json.dumps(src_title or f"Mirror: {rel}", ensure_ascii=False)
+                       + ("\ntitle_generated: true" if (_gen or not src_title) else "") + "\nsource_sha256: " + h + "\n---\n\n")
+            doc = fm_head + (f"# Mirror: {rel}\n\n- Source: `/srv/ctdc-handoff/{rel}`\n- Origin account: {origin}\n"
                    f"- sha256 of the source file: `{h}`\n- Mirrored: {_now():%Y-%m-%dT%H:%MZ} by {SKILL}\n"
                    + (f"- Withheld: {withheld} registration-shaped token(s); the sha256 is of the source.\n"
                       if withheld else "")

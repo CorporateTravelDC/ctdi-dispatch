@@ -2,8 +2,9 @@
 title, and every contribution shape rule blocks by default.
 
 - CONTRIBUTION_SHAPES_BLOCKING unset or empty means all; "0" or "none" (or a narrower list) overrides it.
-- A missing or blank title becomes the placeholder draft.<task>.<UTC stamp>, marked title_generated: true. It passes
-  every rule. A real title is never replaced.
+- A missing or blank title becomes the placeholder draft.<task>.<UTC stamp>, marked title_generated: true, when the
+  content has nothing to derive a title from (2026-12-23: otherwise the title comes from the content, see
+  tests/common/test_frontmatter_20261223.py). It passes every rule. A real title is never replaced.
 - Any other blocking violation is a 422 that names the rule id.
 - The signed route and the agent-gateway tool share governance.prepare_contribution.
 - The gateway tool schema keeps title optional and names the placeholder.
@@ -68,6 +69,9 @@ def test_rule_counts_unchanged():
     assert len(md.RULES) == 22 and len(md.CONTRIBUTION_RULES) == 19
 
 
+NO_TITLE_BODY = "| synthetic | table |\n"   # nothing a title can be derived from (2026-12-23)
+
+
 # ── the placeholder title ─────────────────────────────────────────────────────────────────────────
 
 def test_placeholder_format():
@@ -79,21 +83,21 @@ def test_placeholder_format():
 @pytest.mark.parametrize("title", ["", "   ", None])
 def test_missing_or_blank_title_gets_the_placeholder_and_passes_every_rule(monkeypatch, title):
     monkeypatch.delenv(md.BLOCKING_ENV, raising=False)            # the default: every rule blocks
-    prep = gov.prepare_contribution(ACCOUNT, "general", title, "synthetic body\n", "agent-gateway:example", now=NOW)
+    prep = gov.prepare_contribution(ACCOUNT, "general", title, NO_TITLE_BODY, "agent-gateway:example", now=NOW)
     assert prep["title"] == f"draft.general.{STAMP}" and prep["title_generated"] is True
     fields, _ = md.parse_front_matter(prep["doc"])
     assert fields["title"] == [f"draft.general.{STAMP}"]
     assert fields["title_generated"] == ["true"]
     assert fields["submitted_at"] == ["2026-12-23T04:26:40Z"]      # the stamp is submitted_at
-    assert md.validate_front_matter(fields, "contribution", body="synthetic body\n") == []
+    assert md.validate_front_matter(fields, "contribution", body=NO_TITLE_BODY) == []
     assert prep["path"].endswith(f"{STAMP}-draft-general-{STAMP.lower()}.md")
 
 
 def test_longest_task_placeholder_fits_the_title_length():
     task = "a" * 64
-    prep = gov.prepare_contribution(ACCOUNT, task, "", "synthetic body\n", "sig", now=NOW)
+    prep = gov.prepare_contribution(ACCOUNT, task, "", NO_TITLE_BODY, "sig", now=NOW)
     assert len(prep["title"]) <= md.TITLE_MAX
-    assert md.validate_front_matter(md.parse_front_matter(prep["doc"])[0], body="synthetic body\n") == []
+    assert md.validate_front_matter(md.parse_front_matter(prep["doc"])[0], body=NO_TITLE_BODY) == []
 
 
 def test_real_title_is_never_replaced():
@@ -148,7 +152,7 @@ def test_shadow_log_still_written_in_every_mode(monkeypatch, tmp_path):
 def _route_call(title, render=None):
     import web.main as web_main
 
-    payload = {"task": "general", "content": "synthetic body\n"}
+    payload = {"task": "general", "content": NO_TITLE_BODY}
     if title is not None:
         payload["title"] = title
     body = web_main.ContributionIn(**payload)
@@ -227,7 +231,7 @@ def test_gateway_call_writes_a_placeholder_title(monkeypatch):
     with patch.object(gov, "check_contribution", lambda *a, **k: None), \
             patch.object(web_main, "_scrub_gate", lambda *a, **k: None), \
             patch("second_brain.webdav_client.put_create_only") as put:
-        out = ag._call("workspace_contribute", {"task": "general", "content": "synthetic body\n"}, cx)
+        out = ag._call("workspace_contribute", {"task": "general", "content": NO_TITLE_BODY}, cx)
     assert out["title"].startswith("draft.general.") and out["title_generated"] is True
     assert put.call_args[0][0].endswith(out["path"]) and "title_generated: true" in put.call_args[0][1]
 
@@ -294,3 +298,11 @@ def test_rule_text_for_every_agent(rel):
                    "all 22 contribution shape rules block", "read the 422, fix the front matter",
                    "never strip the check"):
         assert phrase in text, (rel, phrase)
+
+
+def test_missing_title_is_derived_from_the_content_first(monkeypatch):
+    """2026-12-23: the placeholder is the last resort; a body with a usable sentence gives the title."""
+    monkeypatch.delenv(md.BLOCKING_ENV, raising=False)
+    prep = gov.prepare_contribution(ACCOUNT, "general", "", "synthetic body\n", "sig", now=NOW)
+    assert prep["title"] == "synthetic body" and prep["title_generated"] is True
+    assert md.validate_front_matter(md.parse_front_matter(prep["doc"])[0], body="synthetic body\n") == []

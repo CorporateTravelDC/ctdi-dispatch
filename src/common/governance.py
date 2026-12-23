@@ -660,8 +660,10 @@ def render_contribution(account: str, task: str, title: str, content: str, signa
 
 
 # 2026-12-21 (operator): every contribution has a title. A caller should send a real one. When the title is missing
-# or blank, the platform uses a placeholder, draft.<task>.<UTC stamp of submitted_at>, and marks the front matter
-# title_generated: true, so placeholders can be found and renamed later. A real title is never replaced.
+# or blank, the platform derives one and marks the front matter title_generated: true, so it can be found and
+# renamed later. A real title is never replaced. 2026-12-23 (operator): the derived title comes from the content
+# first (its heading, subject or first sentence; common.frontmatter.derive_title); the placeholder
+# draft.<task>.<UTC stamp of submitted_at> is used only when nothing usable is found.
 PLACEHOLDER_TITLE_PREFIX = "draft"
 
 
@@ -682,7 +684,15 @@ def prepare_contribution(account: str, task: str, title: str | None, content: st
     title_generated."""
     now = time.time() if now is None else now
     real = (title or "").strip()
-    final = title if real else placeholder_title(task, now)
+    if real:
+        final = title
+    else:   # 2026-12-23: derived from the content first (common.frontmatter); the placeholder is the last resort
+        try:
+            from common import frontmatter as _fmt
+            final, _ = _fmt.derive_title(content, task=task, now=now)
+        except Exception:  # noqa: BLE001
+            final = placeholder_title(task, now)
+        final = final or placeholder_title(task, now)
     generated = not real
     path = contribution_path(account, task, final, now=now)
     doc = render_contribution(account, task, final, content, signature_b64, now=now, title_generated=generated)

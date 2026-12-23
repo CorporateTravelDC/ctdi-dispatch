@@ -167,9 +167,28 @@ def mkdirs(rel_path: str) -> None:
         mkcol("/".join(acc))
 
 
-def put(rel_path: str, content: str | bytes, content_type: str = "text/markdown") -> int:
+# 2026-12-23 (operator: every file the platform writes carries the front-matter title rule): a Markdown note
+# written as text gets a title through common.frontmatter.ensure_title -- a real title is kept, a missing one is
+# derived from the note (heading, subject, first sentence; draft.<task>.<stamp> only as the last resort) and marked
+# title_generated: true. The body is never changed. Bytes are written as given (binaries, archives, verbatim copies:
+# a caller that wants the rule for bytes decodes first). ensure_title=False opts a caller out.
+def _with_title(rel_path: str, content: str | bytes, ensure_title: bool) -> str | bytes:
+    if not ensure_title or not isinstance(content, str) or not rel_path.lower().endswith(".md"):
+        return content
+    try:
+        from common import frontmatter
+    except ImportError:          # a caller without the common package on its path writes as before
+        return content
+    try:
+        return frontmatter.ensure_title(content, task=rel_path.rsplit("/", 2)[-2] if "/" in rel_path else None)
+    except Exception:            # noqa: BLE001 -- the title rule never blocks a write
+        return content
+
+
+def put(rel_path: str, content: str | bytes, content_type: str = "text/markdown", ensure_title: bool = True) -> int:
     """Write a file, creating parent folders as needed."""
     rel_path = rel_path.strip("/")
+    content = _with_title(rel_path, content, ensure_title)
     if "/" in rel_path:
         mkdirs(rel_path.rsplit("/", 1)[0])
     if isinstance(content, str):
@@ -188,11 +207,13 @@ class AlreadyExists(Exception):
     """put_create_only: the target already exists (HTTP 412)."""
 
 
-def put_create_only(rel_path: str, content: str | bytes, content_type: str = "text/markdown") -> int:
+def put_create_only(rel_path: str, content: str | bytes, content_type: str = "text/markdown",
+                    ensure_title: bool = True) -> int:
     """Create a file, never overwrite one (2026-10-04, shared workspace):
     If-None-Match: * makes the server refuse with 412 when the path exists,
-    atomically on its side -- no check-then-write race."""
+    atomically on its side -- no check-then-write race. A Markdown text note gets the title rule (see put)."""
     rel_path = rel_path.strip("/")
+    content = _with_title(rel_path, content, ensure_title)
     if "/" in rel_path:
         mkdirs(rel_path.rsplit("/", 1)[0])
     if isinstance(content, str):

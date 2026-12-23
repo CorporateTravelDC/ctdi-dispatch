@@ -265,7 +265,15 @@ def main() -> None:
                 blocked += 1
                 continue
 
-            webdav_client.put(dest, content)  # verbatim; webdav_client encodes str, passes bytes through
+            # 2026-12-23 (operator: every written note has a front-matter title): the vault copy gets the title rule
+            # (common.frontmatter.ensure_title; a real title is kept, the note's own heading or file name is used
+            # otherwise). The body is the source text unchanged, and the import decision still keys on the SOURCE
+            # hash above, so a re-import is not triggered by the added front matter.
+            from common import frontmatter as _fmt
+            vault_copy = _fmt.ensure_title(text, task=bucket, hint=relpath.rsplit("/", 1)[-1][:-3]) \
+                if relpath.lower().endswith(".md") and "\ufffd" not in text else content
+            webdav_client.put(dest, vault_copy if isinstance(vault_copy, str) else content,
+                              ensure_title=False)
             index_note(
                 conn, dest,
                 title=relpath.rsplit("/", 1)[-1][:-3],  # filename sans .md
