@@ -116,7 +116,7 @@ def after_compile() -> dict:
             wanted = {c.strip() for c in os.environ.get("SEMANTIC_PILOT_COUNCILS", "").split(",") if c.strip()}
             summary = run_pilot(wanted or None)
             out["pilot"] = {k: summary.get(k) for k in ("contributions", "findings", "checks", "sources",
-                                                        "derivations", "triples", "shape_violations")}
+                                                        "derivations", "triples", "shape_violations", "read")}
             log.info("semantic_compile_daily: council pilot: %s", out["pilot"])
         except Exception as e:  # noqa: BLE001
             out["after_compile_errors"] += 1

@@ -78,6 +78,9 @@ def index(tmp_path):
         (f"{ROOT}/general/ctdc-agent-example/20260105T100000Z-not-a-council.md", RUN1),
     ]
     conn.executemany("INSERT INTO vault_notes_fulltext (path, title, content, tags) VALUES (?, '', ?, '')", rows)
+    # 2026-12-22: the pilot selects vault_documents LEFT JOIN vault_notes_fulltext, as the live index does.
+    conn.execute("CREATE TABLE vault_documents (path TEXT PRIMARY KEY, mtime TEXT)")
+    conn.executemany("INSERT INTO vault_documents (path, mtime) VALUES (?, '')", [(r[0],) for r in rows])
     conn.commit()
     yield conn
     conn.close()

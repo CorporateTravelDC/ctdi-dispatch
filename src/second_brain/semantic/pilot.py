@@ -2,10 +2,17 @@
 second_brain.semantic.pilot -- the council pilot (pipeline stages 5 to 6, 2026-12-21): councils,
 contributions, findings and their sb:Check marks as triples of the OWL core (core.ttl).
 
-READ-ONLY against the vault. It runs one SELECT over the vault index (vault_notes_fulltext), the same
-index the semantic compile reads, for the contribution files under Series/contributions/council-*/.
-It writes one Turtle file on the shared data volume (atomic replace) and never writes the vault, the
-index or any semantic_* table.
+READ-ONLY against the vault. It runs one SELECT over the vault index for the contribution files under
+Series/contributions/council-*/ (vault_documents, with the text from vault_notes_fulltext where the index has
+it). It writes one Turtle file on the shared data volume (atomic replace, mode 0644) and never writes the
+vault, the index or any semantic_* table.
+
+2026-12-22: the index scan (index_db.scan_vault) lists every vault file in vault_documents, but only
+index_note() writes text to vault_notes_fulltext, and the workspace-contribute route never calls it. A
+SELECT on vault_notes_fulltext alone therefore found no council contribution, and the pilot held zero
+councils from its first run. A council file with no indexed text is now read over WebDAV GET (read-only,
+after the SELECT has ended), the same fallback as the shapes backtest. The summary's "read" counts say
+where each file came from, so a zero is visible in the journal.
 
 WHAT IT EXTRACTS, AND THE RULES (deterministic, no model):
   * Council       one per task council-<id>.
@@ -35,13 +42,17 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 import re
 import tempfile
+import time
 from dataclasses import dataclass, field
 
 from common import turtle_lite as tl
 from second_brain.semantic import metadata as md
+
+log = logging.getLogger(__name__)
 
 PILOT_DIR = os.environ.get("SEMANTIC_PILOT_DIR", "/var/lib/corporatetraveldc/semantic/pilot")
 PILOT_TTL = "councils.ttl"
@@ -89,6 +100,8 @@ class PilotResult:
     shape_violations: int = 0
     contributions_with_violations: int = 0
     triples: list[tuple[str, str, str]] = field(default_factory=list)
+    read: dict[str, int] = field(default_factory=lambda: {"index_rows": 0, "from_index": 0, "from_files": 0,
+                                                          "unreadable": 0, "fetch_capped": 0})
 
 
 def _cells(line: str) -> list[str]:
@@ -254,11 +267,66 @@ def extract_rows(rows, councils: set[str] | None = None, check_status: dict | No
     return res
 
 
-def extract(conn, councils: set[str] | None = None, check_status: dict | None = None) -> PilotResult:
-    """One read-only SELECT over the vault index. The LIKE pattern is a parameter (no literal % in SQL)."""
-    cur = conn.execute("SELECT path, content FROM vault_notes_fulltext WHERE path LIKE ?", (PATH_PATTERN,))
-    rows = [(r["path"], r["content"]) for r in cur.fetchall()]
-    return extract_rows(rows, councils, check_status)
+SELECT_SQL = ("SELECT d.path AS path, f.content AS content FROM vault_documents d "
+              "LEFT JOIN vault_notes_fulltext f ON f.path = d.path WHERE d.path LIKE ?")
+DEFAULT_MAX_FETCH = int(os.environ.get("SEMANTIC_PILOT_MAX_FETCH", "400"))
+
+
+def _default_getter():
+    """webdav_client.get, or None when the vault reader cannot load (e.g. NEXTCLOUD_ADMIN_USER unset)."""
+    try:
+        from second_brain import webdav_client
+        return webdav_client.get
+    except Exception as e:  # noqa: BLE001
+        log.warning("council pilot: no vault reader (%s)", type(e).__name__)
+        return None
+
+
+def extract(conn, councils: set[str] | None = None, check_status: dict | None = None, getter=None,
+            max_fetch: int = DEFAULT_MAX_FETCH, pause_s: float = 0.02) -> PilotResult:
+    """One read-only SELECT over the vault index (the LIKE pattern is a parameter, no literal % in SQL).
+    A council file whose text is not in the index is read with getter(path) -> bytes | None (default
+    webdav_client.get) after the SELECT has ended. Only paths that match a council (and the councils filter)
+    are fetched, at most max_fetch of them."""
+    from second_brain.semantic.compile import _iter_rows
+    read = {"index_rows": 0, "from_index": 0, "from_files": 0, "unreadable": 0, "fetch_capped": 0}
+    rows: list[tuple[str, str]] = []
+    missing: list[str] = []
+    for r in _iter_rows(conn, SELECT_SQL, (PATH_PATTERN,)):
+        read["index_rows"] += 1
+        path = r["path"]
+        m = _PATH_RE.search(path or "")
+        if not m or (councils and m.group("cid") not in councils):
+            continue
+        if r["content"] is None:
+            missing.append(path)
+        else:
+            rows.append((path, r["content"]))
+            read["from_index"] += 1
+    if missing:
+        getter = getter or _default_getter()
+        for i, path in enumerate(missing):
+            if getter is None:
+                read["unreadable"] += len(missing) - i
+                break
+            if i >= max_fetch:
+                read["fetch_capped"] += len(missing) - i
+                break
+            try:
+                raw = getter(path)
+            except Exception as e:  # noqa: BLE001
+                log.debug("council pilot: read failed (%s)", type(e).__name__)
+                raw = None
+            if raw is None:
+                read["unreadable"] += 1
+                continue
+            rows.append((path, raw.decode("utf-8", errors="replace") if isinstance(raw, bytes) else str(raw)))
+            read["from_files"] += 1
+            if pause_s:
+                time.sleep(pause_s)
+    res = extract_rows(rows, councils, check_status)
+    res.read = read
+    return res
 
 
 def to_turtle(res: PilotResult, version: str = "") -> str:
@@ -272,7 +340,7 @@ def summary(res: PilotResult) -> dict:
     return {"councils": res.councils, "contributions": res.contributions, "findings": res.findings,
             "checks": res.checks, "sources": res.sources, "derivations": res.derivations,
             "triples": len(set(res.triples)), "shape_violations": res.shape_violations,
-            "contributions_with_violations": res.contributions_with_violations}
+            "contributions_with_violations": res.contributions_with_violations, "read": dict(res.read)}
 
 
 def _atomic_write(path: str, text: str) -> None:
@@ -282,6 +350,7 @@ def _atomic_write(path: str, text: str) -> None:
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write(text)
+        os.chmod(tmp, 0o644)    # mkstemp makes 0600; match the other semantic files (core.ttl, shapes.ttl)
         os.replace(tmp, path)
     except BaseException:
         try:
