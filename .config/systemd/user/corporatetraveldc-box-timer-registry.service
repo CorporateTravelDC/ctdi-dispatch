@@ -1,0 +1,7 @@
+[Unit]
+Description=Corporate Travel DC -- box timer registry from live systemd state: stamped, hash-chained, an implausible change held for the operator, a normal change filed to the handoff mirror (scripts/box-timer-registry.py, 2026-12-23)
+OnFailure=corporatetraveldc-unit-failure-notify@%n.service
+[Service]
+Type=oneshot
+Nice=10
+ExecStart=/opt/corporatetraveldc/private/ctdi-dispatch-internal/scripts/with-dispatch-env.sh env PYTHONPATH=/opt/corporatetraveldc/private/ctdi-dispatch-internal/src /usr/bin/python3 -B /opt/corporatetraveldc/private/ctdi-dispatch-internal/scripts/box-timer-registry.py run

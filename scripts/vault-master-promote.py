@@ -391,18 +391,32 @@ def cmd_sentinel(cfg: dict, push: bool) -> int:
     now = time.time()
     lag_days = float(cfg.get("lag_days", 7))
     lines = []
+    lag = {}
     for p in build_plans(cfg):
         late = lagging(p, now, lag_days)
+        lag[p["name"]] = len(late)
         if late:
             oldest = min(stamp_of(e["source"]) for e in late)
             lines.append(f"{p['name']}: {len(late)} entries waiting over {lag_days:g} d (oldest {oldest[:8]})")
     reg = cfg["registry"]
     files = [f for f in list_tree(reg["folder"]) if f"/{reg['box_account']}/" in f]
     text = "\n".join(get_text(f) or "" for f in files)
+    drop = Path(reg.get("box_drop", "/srv/ctdc-handoff/box-timer-registry-from-dispatch")) / "CURRENT.md"
+    try:   # the live, stamped box registry (scripts/box-timer-registry.py) names every timer it filed
+        text += "\n" + drop.read_text(encoding="utf-8")
+    except OSError:
+        pass
     gaps = registry_gaps(box_timers(), text)
     if gaps:
         lines.append(f"registry: {len(gaps)} box timer(s) not listed ({', '.join(g.removesuffix('.timer') for g in gaps[:4])}"
                      f"{' ...' if len(gaps) > 4 else ''})")
+    try:   # the end-of-run reconcile reads the lag from here (no vault read in a hook)
+        st0 = json.loads(STATE_FILE.read_text())
+    except (OSError, ValueError):
+        st0 = {}
+    st0.update(lag=lag, lag_at=now, registry_gaps=gaps)
+    STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
+    STATE_FILE.write_text(json.dumps(st0))
     for ln in lines:
         print(ln)
     if not lines:

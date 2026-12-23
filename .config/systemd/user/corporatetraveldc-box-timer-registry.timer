@@ -1,0 +1,8 @@
+[Unit]
+Description=Box timer registry, daily at 14:25 UTC (outside the 21:00-22:00 and 05:00-06:00 ET quiet windows)
+[Timer]
+OnCalendar=*-*-* 14:25:00 UTC
+RandomizedDelaySec=5min
+Persistent=true
+[Install]
+WantedBy=timers.target

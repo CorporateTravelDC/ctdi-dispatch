@@ -242,6 +242,11 @@ KINDS: dict[tuple[str, str], Rule] = {
     # vault master sentinel (scripts/vault-master-promote.py sentinel, 2026-12-23): a master or the box's scheduled-
     # task registry is behind its filed contributions by more than 7 days; once a day, outside the quiet windows
     ("platform_ops", "vault_master_lag"): _S(first=3, identity=("state", "day")),
+    # end-of-run reconcile (common.reconcile_alert, scripts/run-reconcile.py) and the stamped box timer registry
+    # (scripts/box-timer-registry.py): one per mismatch per day, a resolved notice, a held registry change
+    ("platform_ops", "run_reconcile_mismatch"): _S(first=3, identity=("state", "key", "day")),
+    ("platform_ops", "run_reconcile_resolved"): _S(first=2, identity=("state", "key", "day")),
+    ("platform_ops", "timer_registry_held"): _S(first=4, identity=("state", "key", "day")),
     # cloud-agent link keeper (common.gateway_hold): once per target (hold end, grant end, week, quiet episode)
     ("platform_ops", "gateway_hold_ending"): _S(first=3, identity=("slug", "key")),
     ("platform_ops", "gateway_relink_due"): _S(first=4, identity=("slug", "key")),

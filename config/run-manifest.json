@@ -1,0 +1,10 @@
+{
+  "_comment": "Declarations for the end-of-run reconcile (scripts/run-reconcile.py, operator 2026-12-23). Every timer-driven user service gets the default checks: its own timer stays active. A unit listed here adds what it reads or writes, the timers it depends on, the vault masters it feeds (names from config/vault-masters.json) and cloud_lanes (the cloud-lane check runs after it). Seeded from the box registry and config/vault-masters.json; add a declaration in a signed change when a task's outputs are known.",
+  "default": {"depends_on": [], "writes": [], "feeds": []},
+  "units": {
+    "corporatetraveldc-handoff-mirror.service": {"cloud_lanes": true},
+    "corporatetraveldc-ea-mirror.service": {"writes": ["/srv/ctdc-ea/mirror/UPDATED"]},
+    "corporatetraveldc-vault-master-sentinel.service": {"depends_on": ["corporatetraveldc-handoff-mirror.timer"]},
+    "corporatetraveldc-box-timer-registry.service": {"depends_on": ["corporatetraveldc-vault-master-sentinel.timer"]}
+  }
+}
