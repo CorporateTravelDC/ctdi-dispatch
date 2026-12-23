@@ -19,6 +19,8 @@
       "feeds": "number-and-file-the-same-day rule (operator 2026-12-07), task platform-history-casebook"
     }
   ],
+  "publish_repo": "/opt/corporatetraveldc/private/executivestandard-website",
+  "_publish_comment": "A post in this repo's _md/ whose front matter cites backing: [BL-...] promotes those entries once its newest commit carries a good signature (2026-12-23). Read-only: nothing is written to that repo.",
   "registry": {
     "folder": "01-Sources/personal-notes/Series/contributions/scheduled-task-registry",
     "box_account": "ctdc-agent-anthropic-claude-ea",

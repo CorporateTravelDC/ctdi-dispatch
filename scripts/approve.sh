@@ -117,6 +117,10 @@ def explain(r):
         "liveness": (f"Liveness switch authority under an OFFLINE LOCKDOWN: {r.get('command_pattern')}.",
                      "Approve only during a compromise lockdown you started, for exactly this account and action; online, the switch needs no approval.",
                      "APPROVE: the next liveness run may make that account inert (or reactivate it) while offline, within 12 h of the lockdown start. DENY: the action stays held."),
+        # (operator 2026-12-23) scripts/vault-master-promote.py: one batch of filed entries for one vault master
+        "ledger-promote": (f"A VAULT MASTER PROMOTION: {r.get('command_pattern')}. The entries listed below are appended, verbatim, to the end of that master.",
+                           "Read the entry list below (ids and headings). Approve if they belong in the master; to leave one out, deny and run vault-master-promote.py drop --id <id>.",
+                           "APPROVE: the next sentinel run (within 3 h) appends exactly these entries; nothing in the master is edited or removed. DENY: they stay filed as contributions, out of the master, and are not asked again."),
         "sudo": ("A privileged (sudo) command on the host.", "Read the exact command below before signing.",
                  "APPROVE: that exact command may run once. DENY: it does not run."),
         # (operator 2026-10-16)

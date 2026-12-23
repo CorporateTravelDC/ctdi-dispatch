@@ -49,8 +49,40 @@ While anything lags, it pushes once a day (kind `platform_ops/vault_master_lag`,
 windows 21:00-22:00 and 05:00-06:00 America/New_York. The first run after a window sends it. The push names the
 one-command catch-up, `bash /srv/ctdc-ea/rmasters`.
 
-## Not built yet
+## Approval (ledger-promote) and publish auto-promotion (2026-12-23)
 
-The 2026-12-09 spec also proposed a `ledger-promote` approval kind (one signed request per batch) and automatic
-promotion of an entry when a signed publish cites it. Neither is built. Today the operator's `apply` run is the
-promotion, and the sentinel makes sure a gap cannot grow unseen.
+From this change, `apply` appends only **approved** entries. `apply --all` is the operator-run catch-up that appends
+every waiting entry (the first `rmasters` run used it, before this change landed).
+
+An entry is approved in one of two ways:
+
+1. **A signed `ledger-promote` request for its batch.**
+   - The sentinel raises one request per master and batch. The pattern is
+     `ledger-promote-<master>-<first 8 hex of the sha256 of the batch's sorted ids>`. The request lists every entry
+     id and its heading, so what you sign is exactly what is appended.
+   - While a request is pending, it is reused. Entries filed meanwhile wait for the next batch.
+   - The request never expires (`governance.NO_EXPIRY_KINDS`). It waits until it is signed, denied or withdrawn.
+   - While it is pending, the sentinel pushes once a day (kind `platform_ops/ledger_promote_request`, push and
+     email through `common.reconcile_alert`). A push due in 21:00-22:00 or 05:00-06:00 America/New_York is held and
+     sent after the window. When the batch is resolved, a resolved notice follows.
+   - Sign it: `scripts/approve.sh list`, then `scripts/approve.sh allow <id>` with your approver key.
+   - On allow, the next sentinel run (within 3 hours) appends exactly that batch. Each entry's marker says
+     `approval <request id>`.
+   - On deny, the entries stay filed as contributions, out of the master, and are not asked again.
+   - To leave one entry out before you sign: `vault-master-promote.py drop --id <id>`. It withdraws the open request;
+     the next sentinel run files a new one without that entry. Nothing is deleted.
+2. **A signed publish that cites the entry.**
+   - A post in the Executive Standard repo's `_md/` (`publish_repo` in `config/vault-masters.json`) whose front
+     matter has `backing: [BL-...]` and is not `draft: true` promotes the cited entries, once the newest commit of
+     that file carries a good signature (`git log --format=%G?` is G or U).
+   - Only entries that are actually waiting are promoted. Each marker says
+     `approved-by-publish <slug> <commit>`. The blog repo is only read; nothing is written there.
+
+Rules that hold either way:
+
+- Nothing is auto-approved. The sentinel writes the master only for an allowed batch or a signed publish.
+- The requester is the box (`box:vault-master-sentinel`). It is never a human approval signer, and
+  `governance.resolve_signed` refuses any requester who tries to approve its own request.
+- `vault-master-promote.py status` lists every batch, its state and its request id, the publish citations, and the
+  dropped entries.
+- `sentinel --no-push` only reports. It raises no request and writes no master.

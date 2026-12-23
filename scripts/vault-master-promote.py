@@ -10,8 +10,21 @@ waiting on a decision while the gap grew. This script is that promoter, for ever
 plus a sentinel that pushes while any master or the box's scheduled-task registry lags.
 
     scripts/with-dispatch-env.sh env PYTHONPATH=src python3 scripts/vault-master-promote.py plan    [--json]
-    scripts/with-dispatch-env.sh env PYTHONPATH=src python3 scripts/vault-master-promote.py apply   [--master NAME]
+    scripts/with-dispatch-env.sh env PYTHONPATH=src python3 scripts/vault-master-promote.py apply   [--master NAME] [--all]
     scripts/with-dispatch-env.sh env PYTHONPATH=src python3 scripts/vault-master-promote.py sentinel [--no-push]
+    scripts/with-dispatch-env.sh env PYTHONPATH=src python3 scripts/vault-master-promote.py status
+    scripts/with-dispatch-env.sh env PYTHONPATH=src python3 scripts/vault-master-promote.py drop --id BL-...
+
+APPROVAL (2026-12-23, the deferred half of the 12-09 spec). A waiting entry reaches a master in one of two ways:
+  - a signed `ledger-promote` approval for its batch: the sentinel raises one request per master and batch (pattern
+    ledger-promote-<master>-<sha8 of the batch's ids>), listing every entry id and heading, reuses it while it is
+    pending, and pushes (push + email, the quiet windows held) once a day until it is signed. The request never
+    expires (governance.NO_EXPIRY_KINDS). An allow appends exactly that batch at the next sentinel run; a deny keeps
+    the entries filed and out of the master, and they are not asked again (`drop` removes one before approving);
+  - a signed publish: a published Executive Standard post (a signed blog-repo commit, draft not true) whose front
+    matter cites `backing: [BL-...]` promotes those cited entries, marked approved-by-publish <slug> <commit>.
+  Nothing is auto-approved, and the box (the requester) can never approve its own request (governance.resolve_signed).
+  `apply` appends only approved entries; `apply --all` is the operator-run catch-up that appends every waiting entry.
 
 OPERATOR-RUN ONLY. `apply` writes the vault master with the operator's WebDAV login, so an agent account cannot run
 it (it holds no vault credential). It never edits, reorders or removes existing master text:
@@ -157,8 +170,14 @@ def _demote(entry: str) -> str:
 SECTION = {"G": "A. Guardrails", "D": "B. Development examples", "P": "C. Pitfalls"}
 
 
-def compose_block(name: str, plan: dict, splitter: str, when: str) -> str:
-    """The one block appended to a master. Every entry carries a promoted-id marker (rerun-safety)."""
+def _mark(e: dict, why: dict | None) -> str:
+    r = (why or {}).get(e["id"])
+    return f"<!-- promoted-id: {e['id']} from {e['source']}{'; ' + r if r else ''} -->"
+
+
+def compose_block(name: str, plan: dict, splitter: str, when: str, why: dict | None = None) -> str:
+    """The one block appended to a master. Every entry carries a promoted-id marker (rerun-safety) and, when given,
+    why it was promoted (approval <id> / approved-by-publish <slug> <commit> / operator catch-up)."""
     p = plan["pending"]
     head = [f"\n\n---\n\n## PROMOTED {when} -- {len(p)} entr{'y' if len(p) == 1 else 'ies'} from "
             f"{len(plan['sources'])} filed contribution{'s' if len(plan['sources']) != 1 else ''}",
@@ -170,7 +189,7 @@ def compose_block(name: str, plan: dict, splitter: str, when: str) -> str:
     lines = ["\n".join(head), ""]
     if splitter == "dated-heading":
         for e in p:
-            lines.append(f"<!-- promoted-id: {e['id']} from {e['source']} -->\n{e['text']}")
+            lines.append(f"{_mark(e, why)}\n{e['text']}")
     else:
         for letter in "GDP":
             group = [e for e in p if e["id"][0] == letter]
@@ -178,7 +197,7 @@ def compose_block(name: str, plan: dict, splitter: str, when: str) -> str:
                 continue
             lines.append(f"### {SECTION[letter]}\n")
             for e in group:
-                lines.append(f"<!-- promoted-id: {e['id']} from {e['source']} -->\n{_demote(e['text'])}")
+                lines.append(f"{_mark(e, why)}\n{_demote(e['text'])}")
     return "\n".join(lines).rstrip() + "\n"
 
 
@@ -224,6 +243,172 @@ def push_due(state: dict, now: float, quiet) -> bool:
     if quiet(now):
         return False
     return now - float(state.get("last_push", 0)) >= PUSH_EVERY_S
+
+
+# ── approvals and publish citations (pure where possible; tested) ─────────────────────────────────────────────
+LEDGER_STATE = Path(os.environ.get("LEDGER_PROMOTE_STATE",
+                                   str(Path.home() / ".local/state/ctdc/ledger-promote.json")))
+REQUESTER = "box:vault-master-sentinel"      # never a human approval signer, so it can never approve
+BL_ID_RE = re.compile(r"\bBL-\d{4}-\d{2}-\d{2}-[0-9a-f]{8}\b")
+
+
+def batch_pattern(master: str, ids: list[str]) -> str:
+    return f"ledger-promote-{master}-{hashlib.sha256(' '.join(sorted(ids)).encode()).hexdigest()[:8]}"
+
+
+def heading(text: str) -> str:
+    line = next((ln for ln in text.splitlines() if ln.strip()), "")
+    return re.sub(r"^[#*\s]+", "", line).strip()[:140]
+
+
+def lp_load(path: Path | None = None) -> dict:
+    try:
+        st = json.loads((path or LEDGER_STATE).read_text())
+    except (OSError, ValueError):
+        st = {}
+    st.setdefault("batches", {})
+    st.setdefault("dropped", [])
+    st.setdefault("published", {})
+    return st
+
+
+def lp_save(st: dict, path: Path | None = None) -> None:
+    p = path or LEDGER_STATE
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_suffix(".tmp")
+    tmp.write_text(json.dumps(st, sort_keys=True, indent=1))
+    tmp.replace(p)
+
+
+class Approvals:
+    """The governance calls the promoter needs. Tests replace it."""
+
+    def create(self, pattern: str, command: str, reasoning: str) -> str:
+        from common import governance
+        r = governance.create_approval(pattern, command, kind="ledger-promote", requester=REQUESTER,
+                                       reasoning=reasoning, ttl_seconds=governance.approval_ttl("ledger-promote"))
+        return r["id"]
+
+    def status(self, request_id: str) -> str:
+        from common import governance
+        row = governance.approval_view(request_id) or {}
+        return row.get("status", "missing")
+
+    def withdraw(self, request_id: str) -> None:
+        from common import governance
+        governance.withdraw_approval(request_id, REQUESTER)
+
+
+def refresh(st: dict, appr) -> None:
+    """Copy each open batch's request status from governance (pending, allowed, denied, withdrawn, ...)."""
+    for b in st["batches"].values():
+        if b.get("status") == "pending":
+            b["status"] = appr.status(b["request_id"])
+
+
+def _ids_in(st: dict, master: str, statuses: tuple[str, ...]) -> set[str]:
+    return {i for b in st["batches"].values() if b["master"] == master and b.get("status") in statuses
+            for i in b["ids"]}
+
+
+def raise_batch(st: dict, master: str, plan: dict, appr, now: float) -> dict | None:
+    """One request per master and batch. A pending one is reused (new entries wait for the next batch). Entries
+    already in an open, allowed or denied batch, dropped, or cited by a publish are not asked again."""
+    refresh(st, appr)
+    for pat, b in st["batches"].items():
+        if b["master"] == master and b.get("status") == "pending":
+            return {"pattern": pat, "request_id": b["request_id"], "count": len(b["ids"]), "new": False}
+    skip = (_ids_in(st, master, ("pending", "allowed", "denied", "promoted")) | set(st["dropped"])
+            | set(st["published"]))
+    new = [e for e in plan["pending"] if e["id"] not in skip]
+    if not new:
+        return None
+    ids = [e["id"] for e in new]
+    pat = batch_pattern(master, ids)
+    command = (f"vault-master-promote: append these {len(new)} filed entr{'y' if len(new) == 1 else 'ies'} "
+               f"verbatim to the end of the {master} master; nothing in it is edited or removed.\n"
+               + "\n".join(f"{e['id']}  {heading(e['text'])}  (from {e['source']})" for e in new))
+    rid = appr.create(pat, command, f"{len(new)} filed entries for {master} wait outside the master")
+    st["batches"][pat] = {"master": master, "ids": ids, "request_id": rid, "status": "pending", "created": now}
+    return {"pattern": pat, "request_id": rid, "count": len(new), "new": True}
+
+
+def approved(st: dict, master: str) -> dict[str, str]:
+    """Entry id -> why, for every entry an allowed batch or a signed publish approves and not yet promoted."""
+    out = {}
+    for b in st["batches"].values():
+        if b["master"] == master and b.get("status") == "allowed":
+            for i in b["ids"]:
+                out[i] = f"approval {b['request_id']}"
+    for i, why in st["published"].items():
+        if why.get("master", "backing-ledger") == master and not why.get("promoted"):
+            out[i] = f"approved-by-publish {why['slug']} {why['commit'][:12]}"
+    return {i: w for i, w in out.items() if i not in set(st["dropped"])}
+
+
+def mark_promoted(st: dict, master: str, ids: set[str]) -> list[str]:
+    """Record promoted ids; a batch whose ids are all in the master is closed. Returns the request ids of batches
+    that were still PENDING (the operator's catch-up promoted them first): the caller withdraws those requests."""
+    st["promoted_ids"] = sorted(set(st.get("promoted_ids", [])) | set(ids))
+    done = set(st["promoted_ids"])
+    stale = []
+    for b in st["batches"].values():
+        if b["master"] == master and b.get("status") in ("allowed", "pending") and set(b["ids"]) <= done:
+            if b["status"] == "pending":
+                stale.append(b["request_id"])
+            b["status"] = "promoted"
+    for i in ids:
+        if i in st["published"]:
+            st["published"][i]["promoted"] = True
+    return stale
+
+
+def _promoted_ids(st: dict) -> set[str]:
+    return set(st.get("promoted_ids", []))
+
+
+def front_matter_backing(text: str) -> tuple[bool, list[str]]:
+    """(published, cited BL ids) from a post's front matter: published unless `draft: true`; ids from a `backing:`
+    field, inline list or YAML list."""
+    if not text.startswith("---\n"):
+        return False, []
+    end = text.find("\n---\n", 4)
+    fm = text[4:end] if end > 0 else ""
+    if re.search(r"^draft:\s*true\b", fm, re.M):
+        return False, []
+    m = re.search(r"^backing:[ \t]*(.*)$((?:\n[ \t]+-.*)*)", fm, re.M)
+    if not m:
+        return True, []
+    return True, sorted(set(BL_ID_RE.findall(m.group(1) + m.group(2))))
+
+
+def publish_citations(repo: Path, verify) -> dict[str, dict]:
+    """Entry id -> {slug, commit} for every cited entry in a published post whose newest commit is signed.
+    verify(repo, path) -> commit hash when that file's newest commit carries a good signature, else None."""
+    out = {}
+    for f in sorted((repo / "_md").glob("*.md")):
+        try:
+            published, ids = front_matter_backing(f.read_text(encoding="utf-8"))
+        except OSError:
+            continue
+        if not (published and ids):
+            continue
+        commit = verify(repo, f)
+        if not commit:
+            continue
+        for i in ids:
+            out.setdefault(i, {"slug": f.stem, "commit": commit, "master": "backing-ledger"})
+    return out
+
+
+def git_signed_commit(repo: Path, path: Path) -> str | None:
+    """The newest commit touching path, when git reports a good signature (G, or U: good, unknown validity)."""
+    try:
+        out = subprocess.run(["git", "-C", str(repo), "log", "-1", "--format=%H %G?", "--", str(path)],
+                             capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL).stdout.split()
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return out[0] if len(out) == 2 and out[1] in ("G", "U") else None
 
 
 # ── vault I/O (operator login, at run time only) ───────────────────────────────────────────────────────────────
@@ -332,9 +517,13 @@ def cmd_plan(cfg: dict, as_json: bool, only: str | None) -> int:
     return 0
 
 
-def cmd_apply(cfg: dict, only: str | None) -> int:
+def cmd_apply(cfg: dict, only: str | None, all_entries: bool = False, st: dict | None = None) -> int:
+    """Append to each master: with all_entries (the operator-run catch-up) every waiting entry; otherwise only the
+    entries an allowed ledger-promote batch or a signed publish approves."""
     from second_brain.scrub_gate import gate
     from second_brain.index_db import get_conn, index_note
+    own = st is None
+    st = lp_load() if own else st
     when = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%MZ")
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     rc = 0
@@ -344,10 +533,16 @@ def cmd_apply(cfg: dict, only: str | None) -> int:
         old, etag = get_with_etag(m["master"])
         contribs = read_contributions(m["contributions"])
         p = plan_master(old, contribs, m["splitter"])
+        if all_entries:
+            why = {e["id"]: "operator catch-up" for e in p["pending"] if e["id"] not in set(st["dropped"])}
+        else:
+            why = approved(st, m["name"])
+        p["pending"] = [e for e in p["pending"] if e["id"] in why]
+        p["sources"] = sorted({e["source"] for e in p["pending"]})
         if not p["pending"]:
-            print(f"== {m['name']}: nothing to append (already current)")
+            print(f"== {m['name']}: nothing to append ({'already current' if all_entries else 'no approved entry waits'})")
             continue
-        block = compose_block(m["name"], p, m["splitter"], when)
+        block = compose_block(m["name"], p, m["splitter"], when, why)
         gate(block, source=f"vault-master-promote:{m['name']}")
         new = old.rstrip("\n") + "\n" + block
         assert new.startswith(old.rstrip("\n")), "existing master text would change"
@@ -363,12 +558,46 @@ def cmd_apply(cfg: dict, only: str | None) -> int:
         with get_conn() as conn:
             index_note(conn, rel(m["master"]), title=base[:-3], content=new, tags=f"{m['name']},master,promoted",
                        ingest_method="promotion")
+        for rid in mark_promoted(st, m["name"], {e["id"] for e in p["pending"]}):
+            try:   # the catch-up already appended this batch; its signature is no longer needed
+                Approvals().withdraw(rid)
+            except Exception as exc:  # noqa: BLE001
+                print(f"   (could not withdraw the now-unneeded request {rid}: {exc})")
         last = p["pending"][-1]["id"]
         print(f"== {m['name']}: appended {len(p['pending'])} entr{'y' if len(p['pending']) == 1 else 'ies'} from "
               f"{len(p['sources'])} contribution(s); last entry now {last}; pre-promotion copy {snap}")
         for u in p["unnumbered"]:
             print(f"   ? not appended, needs a number: {u}")
+    if own:
+        lp_save(st)
     return rc
+
+
+def approval_round(cfg: dict, plans: list[dict], st: dict, appr, now: float, alert=None, resolve=None,
+                   citations: dict | None = None) -> list[str]:
+    """The sentinel's approval step, without vault writes: record publish citations for waiting entries, refresh the
+    batches, raise or reuse one request per master, and push for every pending request (one a day, quiet windows
+    held, push + email); a batch no longer pending gets its resolved notice. Returns report lines."""
+    lines = []
+    waiting = {p["name"]: {e["id"] for e in p["pending"]} for p in plans}
+    for i, c in (citations or {}).items():
+        if i in waiting.get(c.get("master", "backing-ledger"), set()) and i not in st["published"]:
+            st["published"][i] = c
+    refresh(st, appr)
+    for p in plans:
+        r = raise_batch(st, p["name"], p, appr, now)
+        if r:
+            lines.append(f"{p['name']}: {r['count']} entries wait for a signed ledger-promote request "
+                         f"({'new' if r['new'] else 'pending'} {r['pattern']})")
+    for pat, b in st["batches"].items():
+        key = f"ledger-promote:{pat}"
+        if b.get("status") == "pending" and alert:
+            alert(key, f"Ledger promotion waits: {b['master']}",
+                  f"{len(b['ids'])} filed entries for {b['master']} wait for your signature. Read them: "
+                  f"scripts/approve.sh list", now=now, priority=3, kind="ledger_promote_request")
+        elif b.get("status") != "pending" and resolve:
+            resolve(key, f"{b['master']} batch {pat[-8:]}: {b.get('status')}.", now=now)
+    return lines
 
 
 def box_timers() -> list[str]:
@@ -398,6 +627,19 @@ def cmd_sentinel(cfg: dict, push: bool) -> int:
         if late:
             oldest = min(stamp_of(e["source"]) for e in late)
             lines.append(f"{p['name']}: {len(late)} entries waiting over {lag_days:g} d (oldest {oldest[:8]})")
+    if push:   # approvals: publish citations, allowed batches promoted, then one request per master and batch
+        st = lp_load()
+        repo = Path(cfg.get("publish_repo", ""))
+        cites = publish_citations(repo, git_signed_commit) if repo.is_dir() else {}
+        plans = build_plans(cfg)
+        from common import reconcile_alert
+        for ln in approval_round(cfg, plans, st, Approvals(), now, reconcile_alert.alert, reconcile_alert.resolve,
+                                 cites):
+            print(ln)          # its own push (ledger_promote_request); not part of the lag push below
+        if any(approved(st, p["name"]) for p in plans):
+            cmd_apply(cfg, None, all_entries=False, st=st)
+            approval_round(cfg, build_plans(cfg), st, Approvals(), now, None, reconcile_alert.resolve)
+        lp_save(st)
     reg = cfg["registry"]
     files = [f for f in list_tree(reg["folder"]) if f"/{reg['box_account']}/" in f]
     text = "\n".join(get_text(f) or "" for f in files)
@@ -440,18 +682,59 @@ def cmd_sentinel(cfg: dict, push: bool) -> int:
     return 1
 
 
+def cmd_status() -> int:
+    st = lp_load()
+    for pat, b in sorted(st["batches"].items(), key=lambda kv: kv[1].get("created", 0)):
+        print(f"{pat}  {b['status']:<9} {len(b['ids'])} entries  request {b['request_id']}")
+    for i, c in sorted(st["published"].items()):
+        print(f"{i}  cited by {c['slug']} ({c['commit'][:12]}){' promoted' if c.get('promoted') else ''}")
+    for i in st["dropped"]:
+        print(f"{i}  dropped")
+    if not (st["batches"] or st["published"] or st["dropped"]):
+        print("no ledger-promote batches yet")
+    return 0
+
+
+def drop(st: dict, entry_id: str, appr) -> str | None:
+    """Leave one entry out (operator). An open batch holding it is withdrawn, so the next sentinel run files a new
+    request without it. Nothing is deleted: the entry stays filed as a contribution. Returns the withdrawn pattern."""
+    if entry_id not in st["dropped"]:
+        st["dropped"].append(entry_id)
+    for pat, b in st["batches"].items():
+        if b.get("status") == "pending" and entry_id in b["ids"]:
+            appr.withdraw(b["request_id"])
+            b["status"] = "withdrawn"
+            return pat
+    return None
+
+
+def cmd_drop(entry_id: str, appr) -> int:
+    st = lp_load()
+    pat = drop(st, entry_id, appr)
+    lp_save(st)
+    print(f"{entry_id} dropped{'; withdrew ' + pat if pat else ''}. It stays filed; it is never appended.")
+    return 0
+
+
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
     pl = sub.add_parser("plan"); pl.add_argument("--json", action="store_true"); pl.add_argument("--master")
     a = sub.add_parser("apply"); a.add_argument("--master")
+    a.add_argument("--all", action="store_true", help="operator catch-up: append every waiting entry")
     s = sub.add_parser("sentinel"); s.add_argument("--no-push", action="store_true")
+    sub.add_parser("status")
+    d = sub.add_parser("drop"); d.add_argument("--id", required=True)
     args = ap.parse_args(argv)
     cfg = json.loads(CONFIG.read_text())
     if args.cmd == "plan":
         return cmd_plan(cfg, args.json, args.master)
     if args.cmd == "apply":
-        return cmd_apply(cfg, args.master)
+        return cmd_apply(cfg, args.master, all_entries=args.all)
+    if args.cmd == "status":
+        return cmd_status()
+    if args.cmd == "drop":
+        return cmd_drop(args.id, Approvals())
     return cmd_sentinel(cfg, not args.no_push)
 
 

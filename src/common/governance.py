@@ -59,7 +59,8 @@ APPROVAL_KINDS = ("sudo", "council", "council-close", "connector-link", "connect
                   "backup-sync",  # (operator 2026-11-22): weekly signed gate on the Borg -> Proton sync, scripts/backup/sync_gate.py
                   "captive-portal-release",  # (operator 2026-11-27): release a device the DNS leak watch holds after an off-tunnel episode, scripts/captive-release-gate.py
                   "device-access",  # (operator 2026-11-28): device lockdown thaw, a device unlock, a lockdown pass; scripts/device-release-gate.py
-                  "radio-tx")     # (operator 2026-11-27): one attended amateur transmit session, scripts/radio/radio_tx_gate.py
+                  "radio-tx",     # (operator 2026-11-27): one attended amateur transmit session, scripts/radio/radio_tx_gate.py
+                  "ledger-promote")  # (operator 2026-12-23): append one batch of filed entries to a vault master, scripts/vault-master-promote.py
 COUNCIL_MODES = ("council", "arena")
 COUNCIL_APPROVAL_TTL_S = 24 * 3600
 WORKSPACE_ROOT = "01-Sources/personal-notes/Series"
@@ -222,8 +223,8 @@ APPROVAL_TTL_POLICY = {
     "board-gate": (1800, 300, 7200),
     # (operator 2026-11-22): the weekly backup-sync gate. The 7-day validity of an ALLOWED one is
     # sync_gate.GATE_DAYS, not this TTL.
-    # 2026-12-23 (operator): the request NEVER expires; it waits until it is signed, denied or withdrawn. The only
-    # kind in NO_EXPIRY_KINDS. Why: on 12-21 and 12-22 the 4 h request lapsed overnight twice, the unattended run
+    # 2026-12-23 (operator): the request NEVER expires; it waits until it is signed, denied or withdrawn. One of
+    # the two NO_EXPIRY_KINDS (with ledger-promote, below). Why: on 12-21 and 12-22 the 4 h request lapsed overnight twice, the unattended run
     # re-asked once a day at most, and the sync stayed held for two days with nothing left to sign. The exemption
     # from invariant 2 (docs/AGENT_TRUST_MODEL.md) is narrow: an allow only opens the encrypted Borg -> Proton sync
     # for 7 days (nothing deleted), the request is raised by the box itself, one is pending at a time
@@ -237,11 +238,17 @@ APPROVAL_TTL_POLICY = {
     # (operator 2026-11-27): an attended transmit session. The operator is at the radio when they ask, so the
     # request waits 10 min by default, 30 at most. The session's own length is in the request (<= 4 h).
     "radio-tx": (600, 120, 1800),
+    # (operator 2026-12-23): one batch of filed contributions for an append-only vault master (the backing ledger, the
+    # casebook). Never expires, like backup-sync: a lapsed request is how the 10-21 -> 12-23 gap grew unseen. Narrow:
+    # an allow only appends that batch's listed entries, verbatim, to the end of one master (nothing edited or
+    # removed), the box raises it, one is pending per master (vault-master-promote reuses it), and the signature
+    # still needs a human approver key over the exact request.
+    "ledger-promote": (315360000, 315360000, 315360000),
 }
-# 2026-12-23 (operator): kinds whose request waits until it is resolved. Their TTL is 10 years, written as an ordinary
+# 2026-12-23 (operator): kinds whose request waits until it is resolved (backup-sync, ledger-promote). Their TTL is 10 years, written as an ordinary
 # integer expires_at, so the signed canonical text and expiry-on-read keep working unchanged. Every other kind keeps
 # the 4 h platform cap (MAX_BOUNDED_TTL_S), held by tests.
-NO_EXPIRY_KINDS = frozenset({"backup-sync"})
+NO_EXPIRY_KINDS = frozenset({"backup-sync", "ledger-promote"})
 NO_EXPIRY_TTL_S = 315360000          # 10 years
 MAX_BOUNDED_TTL_S = 14400
 COUNCIL_TTL_FRACTION = 0.10         # of the council's deadline

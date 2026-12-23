@@ -396,7 +396,7 @@ def test_ttl_policy_per_kind_and_clamped(monkeypatch):
     assert gov.approval_ttl("connector-hold") == 300
     assert all(v[1] <= v[0] <= v[2] for v in gov.APPROVAL_TTL_POLICY.values())
     # nothing waits 24 h any more -- except the operator's one no-expiry kind (2026-12-23, backup-sync)
-    assert gov.NO_EXPIRY_KINDS == frozenset({"backup-sync"})
+    assert gov.NO_EXPIRY_KINDS == frozenset({"backup-sync", "ledger-promote"})
     assert max(v for k, v in gov.MAX_TTL_S.items() if k not in gov.NO_EXPIRY_KINDS) <= gov.MAX_BOUNDED_TTL_S == 4 * 3600
 
 

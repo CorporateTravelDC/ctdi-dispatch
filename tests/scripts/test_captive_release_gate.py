@@ -79,7 +79,8 @@ def test_registered_kind_with_a_short_request_window():
     assert "captive-portal-release" in gov.APPROVAL_KINDS
     assert gov.approval_ttl("captive-portal-release") == 600
     assert gov.APPROVAL_TTL_POLICY["captive-portal-release"][2] <= 1800
-    assert max(gov.MAX_TTL_S.values()) <= 4 * 3600            # the platform-wide cap holds
+    # the platform-wide cap holds for every kind but the two that never expire (backup-sync, ledger-promote, 12-23)
+    assert max(v for k, v in gov.MAX_TTL_S.items() if k not in gov.NO_EXPIRY_KINDS) <= 4 * 3600
 
 
 def test_request_is_pending_and_reused_and_does_not_release(gate):
