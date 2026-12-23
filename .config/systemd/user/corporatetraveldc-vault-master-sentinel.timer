@@ -1,0 +1,8 @@
+[Unit]
+Description=Vault master sentinel, every 3 hours at :35 (the push goes out once a day, never inside the 21:00-22:00 or 05:00-06:00 ET quiet windows)
+[Timer]
+OnCalendar=*-*-* 00/3:35:00
+RandomizedDelaySec=5min
+Persistent=false
+[Install]
+WantedBy=timers.target

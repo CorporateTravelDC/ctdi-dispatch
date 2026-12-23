@@ -1,0 +1,9 @@
+[Unit]
+Description=Corporate Travel DC -- vault master sentinel: pushes once a day while the backing ledger, the casebook or the box's scheduled-task registry is behind its filed contributions by more than 7 days (scripts/vault-master-promote.py, 2026-12-23)
+OnFailure=corporatetraveldc-unit-failure-notify@%n.service
+[Service]
+Type=oneshot
+Nice=10
+# exit 1 = something lags (already pushed or held for a quiet window); that is a finding, not a unit failure
+SuccessExitStatus=1
+ExecStart=/opt/corporatetraveldc/private/ctdi-dispatch-internal/scripts/with-dispatch-env.sh env PYTHONPATH=/opt/corporatetraveldc/private/ctdi-dispatch-internal/src /usr/bin/python3 -B /opt/corporatetraveldc/private/ctdi-dispatch-internal/scripts/vault-master-promote.py sentinel

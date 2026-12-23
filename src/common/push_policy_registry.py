@@ -239,6 +239,9 @@ KINDS: dict[tuple[str, str], Rule] = {
     # as hot. And the heads-up about 24 h before a signature lapses, once per signature.
     ("platform_ops", "backup_sync_held"): _S(first=4, identity=("state", "since", "slot")),
     ("platform_ops", "backup_sync_lapsing"): _S(first=4, identity=("state", "part", "id")),
+    # vault master sentinel (scripts/vault-master-promote.py sentinel, 2026-12-23): a master or the box's scheduled-
+    # task registry is behind its filed contributions by more than 7 days; once a day, outside the quiet windows
+    ("platform_ops", "vault_master_lag"): _S(first=3, identity=("state", "day")),
     # cloud-agent link keeper (common.gateway_hold): once per target (hold end, grant end, week, quiet episode)
     ("platform_ops", "gateway_hold_ending"): _S(first=3, identity=("slug", "key")),
     ("platform_ops", "gateway_relink_due"): _S(first=4, identity=("slug", "key")),

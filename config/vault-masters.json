@@ -1,0 +1,27 @@
+{
+  "_comment": "Append-only vault masters that a recurring task feeds by create-only contributions (operator 2026-12-23: reconcile every scheduled task, not one). scripts/vault-master-promote.py reads this. Paths are relative to the business vault root. Adding a master here is a signed change.",
+  "lag_days": 7,
+  "masters": [
+    {
+      "name": "backing-ledger",
+      "master": "04-Syntheses/backing-ledger.md",
+      "contributions": "01-Sources/personal-notes/Series/contributions/backing-ledger",
+      "splitter": "dated-heading",
+      "id_prefix": "BL",
+      "feeds": "Cowork weekly research run (Wednesdays), task backing-ledger"
+    },
+    {
+      "name": "casebook",
+      "master": "01-Sources/personal-notes/Series/platform-history/CASEBOOK.md",
+      "contributions": "01-Sources/personal-notes/Series/contributions/platform-history-casebook",
+      "splitter": "casebook-number",
+      "id_prefix": "",
+      "feeds": "number-and-file-the-same-day rule (operator 2026-12-07), task platform-history-casebook"
+    }
+  ],
+  "registry": {
+    "folder": "01-Sources/personal-notes/Series/contributions/scheduled-task-registry",
+    "box_account": "ctdc-agent-anthropic-claude-ea",
+    "_comment": "The primary on-box operator lists the box's own timers. Every active user timer on the box must be named in that account's registry files."
+  }
+}
