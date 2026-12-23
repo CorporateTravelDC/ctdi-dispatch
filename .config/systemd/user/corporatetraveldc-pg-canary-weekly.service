@@ -1,0 +1,15 @@
+# corporatetraveldc-pg-canary-weekly.service -- the weekly forced Postgres image update (operator 2026-12-23).
+# scripts/pg-canary-weekly.sh: the heavy-work turn, the load gate, the heavy jobs paused (always resumed), then
+# scripts/build/repin-pg-canary.sh with APPLY=1 (an isolated canary per Postgres; a new image only on a clean canary,
+# the main database last). Record: ~/rollout-logs/pg-canary-weekly-*.log. Exit 1 = a canary or apply failed,
+# 75 = deferred (no turn or no load headroom in time); both fire the failure alert.
+[Unit]
+Description=Weekly forced Postgres image update through the canary (scripts/pg-canary-weekly.sh)
+OnFailure=corporatetraveldc-unit-failure-notify@%n.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/corporatetraveldc/private/ctdi-dispatch-internal/scripts/pg-canary-weekly.sh
+# the turn (3 h) + load (90 min) waits + four canaries; never cut a live apply short
+TimeoutStartSec=8h
+Nice=10

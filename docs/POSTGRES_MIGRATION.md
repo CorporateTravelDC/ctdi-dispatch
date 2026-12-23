@@ -147,6 +147,7 @@ because it trades freshness for throughput.
 | Driver | `psycopg[binary,pool]>=3.2` | ~~`requirements.txt`~~ (corrected 2026-10-25: that spec is `requirements.in:28`; the hash-locked `requirements.txt` pins `psycopg==3.3.6`, `psycopg-binary==3.3.6`, `psycopg-pool==3.3.3`, lines 1015-1087) |
 | Disk swap | `scripts/setup-disk-swap.sh` (root, btrfs) | 8 G NOCOW swapfile, priority 10 under zram's 100 |
 | Image updates | `scripts/safe-pg-image-update.sh` | the only sanctioned Postgres image change path |
+| Weekly forced update | `scripts/pg-canary-weekly.sh`, `corporatetraveldc-pg-canary-weekly.timer` (Sun 06:15Z) | 2026-12-23 (operator): every Postgres gets the canary every 7 days through `scripts/build/repin-pg-canary.sh` (APPLY=1), with the heavy-work turn, the load gate and the heavy jobs paused; record in `~/rollout-logs/pg-canary-weekly-*.log` |
 
 ### 3.5 Two instances (2026-10-16, demo/production database split)
 

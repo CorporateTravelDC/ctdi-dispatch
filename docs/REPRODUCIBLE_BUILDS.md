@@ -342,7 +342,7 @@ builds it from its `Image=localhost/corporatetraveldc-whisper:latest` line at ev
 
 - ~~13~~ (corrected 2026-10-25: 15) are `AutoUpdate=registry` (re-checked live 2026-10-15; re-counted 2026-10-26 02:07Z).
 - stack-refresh pulls them weekly, deliberately, for upstream security fixes.
-- Postgres changes only through `safe-pg-image-update.sh`.
+- Postgres changes only through `safe-pg-image-update.sh`. Since 2026-12-23 that canary also runs every Sunday 06:15Z (`corporatetraveldc-pg-canary-weekly.timer`, `scripts/pg-canary-weekly.sh`), so a Postgres image is never older than about a week when a canary passes.
 - A Nextcloud major-version jump is held.
 
 **Recorded:**

@@ -1,0 +1,16 @@
+# corporatetraveldc-pg-canary-weekly.timer -- every Sunday 06:15 UTC (01:15 ET in winter, 02:15 ET in summer).
+# Window (operator 2026-12-23, "during a maintenance window if needed"): after the nightly backup (~03:40-04:05Z) and
+# the weekly restore test (05:30Z), which both hold the heavy-work turn, so this waits behind them rather than beside
+# them; and well before the weekly external image update (Sun 04:15 ET, 09:15Z). Persistent=false: a missed Sunday is
+# not caught up on the next boot (no update storm after an outage); the next Sunday runs it.
+[Unit]
+Description=Fire corporatetraveldc-pg-canary-weekly.service every Sunday 06:15 UTC
+
+[Timer]
+OnCalendar=Sun *-*-* 06:15:00 UTC
+Persistent=false
+RandomizedDelaySec=10min
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target
