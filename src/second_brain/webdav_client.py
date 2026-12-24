@@ -180,9 +180,19 @@ def _with_title(rel_path: str, content: str | bytes, ensure_title: bool) -> str 
     except ImportError:          # a caller without the common package on its path writes as before
         return content
     try:
-        return frontmatter.ensure_title(content, task=rel_path.rsplit("/", 2)[-2] if "/" in rel_path else None)
+        content = frontmatter.ensure_title(content, task=rel_path.rsplit("/", 2)[-2] if "/" in rel_path else None)
     except Exception:            # noqa: BLE001 -- the title rule never blocks a write
         return content
+    # 2026-12-23 (operator: every note carries its front matter, so the vocabulary gaps close): the note's sb:
+    # concepts from the one governed scheme, the same rules as the semantic compile (note_concepts.py), marked
+    # concepts_inferred: true. An author's own `concepts:` is kept. FRONTMATTER_CONCEPTS=0 turns this off.
+    try:
+        from second_brain.semantic import note_concepts
+        if note_concepts.enabled():
+            content = note_concepts.ensure_concepts(content, rel_path)
+    except Exception:            # noqa: BLE001 -- the concept rule never blocks a write either
+        pass
+    return content
 
 
 def put(rel_path: str, content: str | bytes, content_type: str = "text/markdown", ensure_title: bool = True) -> int:
