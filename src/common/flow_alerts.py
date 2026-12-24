@@ -24,6 +24,9 @@ held notices are sent by the first pass after the window, never dropped. More th
 notices at once also go as one digest. The first pass with no state records what is already active and sends one
 "on" notice instead of a push per program.
 State: ~/.local/state/ctdc/flow-alerts.json (FLOW_ALERT_STATE overrides; tests use a tmp file).
+Outside record (2026-12-24, operator): each run() puts its GS/GDP starts and changes in LAST_EVENTS. The tripwire pass
+gives them to common.wayback_save after every push is sent. A later notice for the same program (a change or the end)
+cites the snapshot URLs in its detail ("outside_refs") and in its message. The first push never waits for a save.
 """
 from __future__ import annotations
 
@@ -53,6 +56,8 @@ TFMS_SOURCES = ("tfms", "swim_tfms")
 NAMES = {"GS": "Ground stop", "GDP": "Ground delay program"}
 
 SENDER = None          # tests: a callable(notice) -> bool replaces ntfy
+LAST_EVENTS: list[dict] = []   # the GS/GDP starts and changes of the last run(), for common.wayback_save
+REFS_WINDOW_S = 86400  # a later notice cites outside records of the same program from this period only
 
 
 def _status_kind(tier: str) -> str:
@@ -284,6 +289,7 @@ def _deliver(st: dict, due: list[dict], now: float) -> list[str]:
 def run(program_rows: list[dict] | None, edct_rows: list[dict] | None, now: float,
         watched: set[str]) -> list[str]:
     """One pass. program_rows None = nas_programs could not be read (nothing is called ended). Returns what went out."""
+    LAST_EVENTS.clear()
     progs = read_programs(program_rows) if program_rows is not None else None
     edct = read_edct(edct_rows, now)
     st = _load()
@@ -328,16 +334,17 @@ def run(program_rows: list[dict] | None, edct_rows: list[dict] | None, now: floa
                 kind = KIND_WATCHED_NEW if t in ap.HIGH else KIND_STATUS
                 due.append(_notice(kind, title, msg, ap.priority_for(t), k,
                                    {"program_id": p["program_id"] or k, "state": "new"}, t))
+                _event(k, "new", p["program_id"] or k)
                 if e:
                     folded.add(p["facility"])
             else:
                 why = _changed(old, p)
                 if why:
                     title, msg = _program_message(p, "changed", why, e, now)
+                    sig = hashlib.sha256(json.dumps(_sig(p), sort_keys=True).encode()).hexdigest()[:12]
                     due.append(_notice(_status_kind(t), title, msg, ap.priority_for(t), k,
-                                       {"program_id": p["program_id"] or k, "state": "changed",
-                                        "sig": hashlib.sha256(json.dumps(_sig(p), sort_keys=True).encode())
-                                        .hexdigest()[:12]}, t))
+                                       {"program_id": p["program_id"] or k, "state": "changed", "sig": sig}, t))
+                    _event(k, "changed", f"{p['program_id'] or k}:{sig}")
         for k in [k for k in st["programs"] if k not in progs]:
             old = st["programs"].pop(k)
             typ, fac = k.split(":", 1)
@@ -382,6 +389,31 @@ def run(program_rows: list[dict] | None, edct_rows: list[dict] | None, now: floa
                                f"No current EDCT program statistics for {el} as of {_fmt(now)}.", 2, el,
                                {"element": el, "episode": str(int(rec.get("since", now)))}, t))
 
+    _cite_outside_refs(due, now)
     out = _deliver(st, due, now)
     _save(st)
     return out
+
+
+def _event(key: str, state: str, ident: str) -> None:
+    """One GS/GDP start or change for common.wayback_save: its event key, its entity and the public FAA pages."""
+    from common import wayback_save
+    LAST_EVENTS.append({"event_key": f"flow:{key}:{state}:{ident}"[:200], "entity": f"flow:{key}",
+                        "urls": wayback_save.urls_for_program()})
+
+
+def _cite_outside_refs(due: list[dict], now: float) -> None:
+    """A change or an end of a program cites the snapshot URLs that earlier events of the same program got (common.
+    wayback_save, last REFS_WINDOW_S). A start cites nothing. "outside_refs" is a noise key for the push policy, so a
+    citation never changes a notice's identity. Never raises."""
+    try:
+        from common import wayback_save
+        for n in due:
+            if n.get("detail", {}).get("state") not in ("changed", "ended") or ":" not in str(n.get("entity")):
+                continue
+            refs = wayback_save.refs_for_entity(f"flow:{n['entity']}", since=now - REFS_WINDOW_S)
+            if refs:
+                n["detail"]["outside_refs"] = refs[-3:]
+                n["message"] = f"{n['message']} Public record: {refs[-1]}"
+    except Exception as e:   # noqa: BLE001
+        log.warning("flow_alerts: outside refs not read (%s)", type(e).__name__)

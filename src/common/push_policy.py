@@ -42,6 +42,8 @@ _NOISE_KEYS = frozenset({
     "gs_kt", "sog", "speed", "track", "dist", "dist_nm", "distance_nm", "minutes_out",
     "tracking_url", "acars_context", "raw", "raw_json", "message_time", "eta_label", "summary",
     "seen", "seen_pos", "rssi", "updated_at", "fetched_at", "push_policy", "watchlist_trigger",
+    # 2026-12-24: a Wayback snapshot URL cited by a later flow notice (common.wayback_save) is a reference only
+    "outside_refs",
 })
 _MINUTE_FIELDS = frozenset({"delay_min"})   # declared "times" that are already minutes, not instants
 _TS_RE = re.compile(r"^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}")

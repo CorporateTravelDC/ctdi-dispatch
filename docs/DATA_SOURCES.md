@@ -367,6 +367,43 @@ Details: `docs/CIFP_DATA.md`.
 `https://www.fly.faa.gov/adv/adv_list` and `.../adv_otherdis` for the brief's
 forecast section. It needs no credentials. It is not a feed row.
 
+### Wayback Machine Save Page Now (outbound only, opt-in, 2026-12-24)
+
+This is not a data source. It is the one outbound host that only receives.
+`src/common/wayback_save.py` asks `https://web.archive.org/save/<url>` to save
+a public FAA page when a flow event starts or changes. The events are a new
+GS or GDP, a GS or GDP change, and a GDP blanket onset. An independent third
+party then holds a public record of the page.
+
+- **Switch.** `WAYBACK_SAVE_ENABLED=1` turns it on. The code default and
+  `config/dispatch.env.example` are `0` (off). This deployment sets `1` in the
+  live `dispatch.env`.
+- **What goes out.** Only a URL on the allowlist (`ALLOWED`): exact host,
+  https only, exact path. The list holds the pages that the platform already
+  fetches:
+  - `https://nasstatus.faa.gov/api/airport-status-information` (the `nas`
+    fetcher and the ops brief),
+  - `https://www.fly.faa.gov/adv/adv_list` (the ops brief),
+  - `https://www.fly.faa.gov/adv/adv_otherdis?adv_date=MMDDYYYY&advn=N`
+    (one advisory, digits only, for a blanket).
+  No data of ours, no identifier and no token goes in the request.
+- **Path.** `shared.ssrf_guard.safe_get` with `follow_redirects=False`, the
+  User-Agent of the `nas` fetcher, and a timeout. The snapshot URL comes from
+  the `Content-Location`, `Location` or `Link` header.
+- **Limits.** One save for each URL for each event. A maximum of
+  `WAYBACK_MAX_PER_HOUR` (6) requests in an hour. A 429, a 5xx or a network
+  error starts a one-hour back-off, with no retry loop. One pass has a total
+  budget of `WAYBACK_BUDGET_S` (20 s). The rest waits for the next pass.
+- **Load.** No request while load1 is at or above the relay bar
+  (`common.load_baseline.relay_bar`) or during a LOCKDOWN.
+- **Records.** `~/.local/state/ctdc/wayback-saves.jsonl` (`WAYBACK_LEDGER`).
+  `outside_refs_for(event_key)` returns the snapshot URLs. The next flow notice
+  for the same program cites them as `outside_refs`. The first push never
+  waits for a save.
+- **Authenticated saves (optional).** If `WAYBACK_S3_ACCESS` and
+  `WAYBACK_S3_SECRET` are in `dispatch-secrets.env`, the request carries the
+  `LOW` authorization header. The operator adds them. They are not set today.
+
 ### FAA TFR list (`tfr`) and NAS status (`nas`)
 
 `https://tfr.faa.gov/tfrapi/getTfrList` and

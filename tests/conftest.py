@@ -198,6 +198,12 @@ def _isolate_alert_state_files(monkeypatch, tmp_path):
     monkeypatch.setenv("RECONCILE_ALERT_STATE", str(tmp_path / "reconcile-alerts.json"))
     monkeypatch.setenv("FLOW_ALERT_STATE", str(tmp_path / "flow-alerts.json"))
     monkeypatch.setenv("AIRPORT_PRIORITY_FILE", str(tmp_path / "airport-priority.json"))   # missing = tiers 1 + national
+    # 2026-12-24: the Wayback step (common.wayback_save) is off in every test unless the test turns it on, even when
+    # the live dispatch.env (read by common.config) turns it on, and it keeps its queue and ledger in tmp
+    for k in ("WAYBACK_SAVE_ENABLED", "WAYBACK_S3_ACCESS", "WAYBACK_S3_SECRET"):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv("WAYBACK_LEDGER", str(tmp_path / "wayback-saves.jsonl"))
+    monkeypatch.setenv("WAYBACK_STATE", str(tmp_path / "wayback-state.json"))
 
 
 @pytest.fixture(autouse=True)

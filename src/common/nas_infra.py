@@ -593,11 +593,42 @@ def _try_tmi_pushes(fresh: list[nd.Signal]) -> list[str]:
                                           kind=TMI_HIGH_KIND if tier in airport_priority.HIGH else TMI_PUSH_KIND, topic=flow_alerts.TOPIC, vertical=flow_alerts.VERTICAL,
                                           resolved_kind=TMI_END_KIND)
             else:
-                r = reconcile_alert.resolve(f"tmi:{s.key}", f"{el} blanket period over.")
+                r = reconcile_alert.resolve(f"tmi:{s.key}", f"{el} blanket period over." + _outside_ref(f"tmi:{s.key}"))
             sent.append(f"{s.trigger}:{el}:{r}")
     except Exception as e:   # noqa: BLE001 -- a push failure never stops the tripwire pass
         log.warning("nas_infra: TMI push skipped (%s)", type(e).__name__)
     return sent
+
+
+def _outside_ref(entity: str) -> str:
+    """The text " Public record: <snapshot URL>" when common.wayback_save holds one for this blanket, else "".
+    Never raises."""
+    try:
+        from common import wayback_save
+        refs = wayback_save.refs_for_entity(entity)
+        return f" Public record: {refs[-1]}" if refs else ""
+    except Exception:   # noqa: BLE001
+        return ""
+
+
+def _try_wayback(fresh: list[nd.Signal], now: float) -> dict:
+    """The outside public record (common.wayback_save, operator 2026-12-24). It runs after every push of this pass is
+    sent, so it never holds a push. It queues this pass's GS/GDP starts and changes (common.flow_alerts.LAST_EVENTS)
+    and each new GDP blanket, then sends what the gates and the time budget allow. Off unless WAYBACK_SAVE_ENABLED=1.
+    Never raises."""
+    try:
+        from common import flow_alerts, wayback_save
+        if not wayback_save.enabled():
+            return {"enabled": False}
+        events = list(flow_alerts.LAST_EVENTS)
+        for s in fresh:
+            if s.trigger == "gdp_delay_adjustment":
+                events.append({"event_key": f"tmi:{s.key}:onset", "entity": f"tmi:{s.key}",
+                               "urls": wayback_save.urls_for_blanket(s.detail.get("advisory"), s.at)})
+        return wayback_save.run_pass(events, now)
+    except Exception as e:   # noqa: BLE001 -- the tripwire pass never stops for this step
+        log.warning("nas_infra: wayback step skipped (%s)", type(e).__name__)
+        return {"error": type(e).__name__}
 
 
 def _insert_signal(c, s: nd.Signal, event_id: int | None) -> bool:
@@ -762,11 +793,13 @@ def run(now: float | None = None, push: bool = True) -> dict:
         with db.conn() as c:
             for ep in eps:
                 c.execute("UPDATE nas_infra_errors SET pushed_at = ? WHERE id = ?", (now, ep["id"]))
+    wayback = _try_wayback(fresh, now) if push else {"enabled": False}
     report = {"generated": nd.fmt_utc_et(now), "generated_epoch": now, "summary": text,
               "airac_night": nd.airac_night(now), "decision": d,
               "signals": [{"trigger": s.trigger, "key": s.key, "level": s.level, "our_feed": s.our_feed,
                            "fresh": s in fresh, "detail": s.detail} for s in signals],
               "open_event": open_ev, "pushed": pushed, "episodes_seen": len(eps), "episodes_pushed": ep_pushed,
+              "wayback": wayback,
               **{k: v for k, v in picture.items() if k != "baselines"},
               "baselines": {k: (v and {kk: round(vv, 2) for kk, vv in v.items()}) for k, v in picture["baselines"].items()}}
     try:

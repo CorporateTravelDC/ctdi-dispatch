@@ -437,6 +437,15 @@ token_prefix, remote_addr, detail`), tracked by `egress_status` /
 `COMPLIANCE_RETRY_LIMIT` (default 5). `COMPLIANCE_TARGET_URL` and
 `COMPLIANCE_TARGET_AUTH_HEADER` are secrets.
 
+### Optional outside record (Wayback Machine, 2026-12-24)
+
+Off in the code and in `config/dispatch.env.example` (`WAYBACK_SAVE_ENABLED=0`).
+This deployment turns it on. The NAS tripwire pass then sends a public FAA page
+URL to `https://web.archive.org/save/` when a GS, a GDP or a GDP blanket starts
+or changes. The URL must be on the allowlist in `src/common/wayback_save.py`.
+No platform data, identifier, token, LADD or withheld item goes out. The full
+rules are in `docs/DATA_SOURCES.md` ("Wayback Machine Save Page Now").
+
 ---
 
 ## 4. ISO/IEC 42001

@@ -135,11 +135,13 @@ def _target(url: str, allow_bases, resolver):
 
 
 def safe_get(url: str, *, headers: dict | None = None, timeout: float = 15, max_redirects: int = MAX_REDIRECTS,
-             client=None, resolver=None, allow_bases=()):
+             client=None, resolver=None, allow_bases=(), follow_redirects: bool = True):
     """GET a public URL safely: every hop is resolved once, every address checked, and the connection pinned to
     the checked address (SNI and certificate checks still use the hostname); redirects are followed by hand, at
     most MAX_REDIRECTS, each re-checked, never https -> http. Returns the final httpx.Response; raises UnsafeURL
-    or httpx errors."""
+    or httpx errors.
+    2026-12-24: follow_redirects=False returns the first response as it is, a redirect included. The caller then
+    reads its Location header and never connects to the redirect target (common.wayback_save)."""
     import httpx
     own = client is None
     c = client or httpx.Client(timeout=timeout, follow_redirects=False, trust_env=False)
@@ -148,6 +150,8 @@ def safe_get(url: str, *, headers: dict | None = None, timeout: float = 15, max_
         while True:
             purl, hh, ext = _target(url, allow_bases, resolver)
             resp = c.get(purl, headers={**(headers or {}), **hh}, extensions=ext, follow_redirects=False)
+            if not follow_redirects:
+                return resp
             nxt = _next_hop(url, resp, hops, max_redirects)
             if nxt is None:
                 return resp
