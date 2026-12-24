@@ -248,6 +248,9 @@ KINDS: dict[tuple[str, str], Rule] = {
     # end-of-run reconcile (common.reconcile_alert, scripts/run-reconcile.py) and the stamped box timer registry
     # (scripts/box-timer-registry.py): one per mismatch per day, a resolved notice, a held registry change
     ("platform_ops", "run_reconcile_mismatch"): _S(first=3, identity=("state", "key", "day")),
+    # 2026-12-24 (operator): a ground delay program blanket ("CDM DELAY ADJUSTMENT") at a DC airport or a watched
+    # airport (common.tmi_adjust, sent through common.reconcile_alert: one per advisory, quiet windows held).
+    ("platform_ops", "tmi_delay_adjustment"): _S(first=3, identity=("state", "key", "day")),
     ("platform_ops", "run_reconcile_resolved"): _S(first=2, identity=("state", "key", "day")),
     ("platform_ops", "timer_registry_held"): _S(first=4, identity=("state", "key", "day")),
     # cloud-agent link keeper (common.gateway_hold): once per target (hold end, grant end, week, quiet episode)

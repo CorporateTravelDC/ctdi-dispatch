@@ -508,6 +508,59 @@ def push_event(kind: str, event_id: int, level: str, text: str, facilities: list
 
 # ---------------------------------------------------------------------------------------------- the 10-minute run
 
+TMI_PUSH_KIND = "tmi_delay_adjustment"
+TMI_PUSH_DEFAULT_AIRPORTS = "ALL"
+
+
+def _tmi_push_airports() -> set[str] | None:
+    """Where a GDP blanket pushes (operator 2026-12-24: nationwide). NAS_TMI_PUSH_AIRPORTS defaults to ALL, which
+    returns None: every airport pushes. A comma list narrows it to those airports plus every airport on an active
+    watch; everything else is then recorded and shown on the map, not pushed."""
+    import os
+    raw = os.environ.get("NAS_TMI_PUSH_AIRPORTS", TMI_PUSH_DEFAULT_AIRPORTS).strip()
+    if not raw or raw.upper() == "ALL":
+        return None
+    out = {a.strip().upper() for a in raw.split(",") if a.strip()}
+    try:
+        from common import db
+        for w in db.get_watchlist_entries() or []:
+            for k in ("origin", "destination"):
+                v = str(w.get(k) or "").strip().upper()
+                if len(v) == 4 and v.startswith("K"):
+                    v = v[1:]
+                if v:
+                    out.add(v)
+    except Exception as e:   # noqa: BLE001
+        log.warning("nas_infra: watch airports not read for the TMI push (%s)", type(e).__name__)
+    return out
+
+
+def _try_tmi_pushes(fresh: list[nd.Signal]) -> list[str]:
+    """One push (and email) per new blanket (nationwide by default), a resolved notice when its period ends, both through
+    common.reconcile_alert (quiet windows 21:00-22:00 and 05:00-06:00 ET held, never dropped). Never raises."""
+    sent: list[str] = []
+    try:
+        mine = [s for s in fresh if s.trigger in ("gdp_delay_adjustment", "gdp_delay_adjustment_end")]
+        if not mine:
+            return sent
+        from common import reconcile_alert, tmi_adjust
+        where = _tmi_push_airports()
+        for s in mine:
+            el = str(s.detail.get("element") or "").upper()
+            if where is not None and el not in where:
+                continue
+            if s.trigger == "gdp_delay_adjustment":
+                r = reconcile_alert.alert(f"tmi:{s.key}", f"{el} GDP blanket"[:80],
+                                          tmi_adjust.summary(s.detail, nd.fmt_utc_et), priority=3,
+                                          kind=TMI_PUSH_KIND)
+            else:
+                r = reconcile_alert.resolve(f"tmi:{s.key}", f"{el} blanket period over.")
+            sent.append(f"{s.trigger}:{el}:{r}")
+    except Exception as e:   # noqa: BLE001 -- a push failure never stops the tripwire pass
+        log.warning("nas_infra: TMI push skipped (%s)", type(e).__name__)
+    return sent
+
+
 def _insert_signal(c, s: nd.Signal, event_id: int | None) -> bool:
     cur = c.execute("""INSERT INTO nas_disruption_signals (trigger, signal_key, level, at, our_feed, event_id, detail)
                        VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (trigger, signal_key) DO NOTHING""",
@@ -547,6 +600,10 @@ def collect(c, now: float, gs_report: dict | None) -> tuple[list[nd.Signal], dic
         c, "SELECT advisory_number, advisory_key, title, body, received_at FROM nas_advisories WHERE received_at >= ?",
         (now - 3 * 3600,))), [])
     sig += nd.gs_tripwire_signals(gs_report, now)
+    sig += _try("delay_adjustment", lambda: nd.delay_adjustment_signals(_rows(
+        c, "SELECT advisory_number, advisory_key, title, body, received_at FROM nas_advisories WHERE received_at >= ? "
+           "AND UPPER(title) LIKE '%CDM%' AND (UPPER(title) LIKE '%DELAY ADJUSTMENT%' OR UPPER(title) LIKE '%BLANKET%')",
+        (now - 12 * 3600,)), now), [])
     sig += _try("notams", lambda: nd.notam_signals(_rows(
         c, "SELECT notam_id, text_body, effective_start, effective_end FROM notams WHERE inserted_at >= ? "
            "AND UPPER(text_body) LIKE '%GROUND STOP%'", (now - 3 * 86400,)), now), [])
@@ -617,6 +674,8 @@ def run(now: float | None = None, push: bool = True) -> dict:
                             "WHERE closed_at IS NULL").fetchone()
         open_ev = dict(open_ev) if open_ev else None
         fresh = [s for s in signals if _insert_signal(c, s, open_ev["id"] if open_ev else None)]
+        if push:
+            pushed += _try_tmi_pushes(fresh)
         last_q = max((s.at for s in signals if s.level and not s.our_feed), default=None)
         d = nd.decide(open_ev, fresh, now, last_q)
         facilities = sorted({f for s in fresh for f in (s.detail.get("facilities") or s.detail.get("centres")

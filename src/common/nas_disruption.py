@@ -114,6 +114,28 @@ def advisory_signals(advisories: list[dict]) -> list[Signal]:
     return out
 
 
+def delay_adjustment_signals(advisories: list[dict], now: float) -> list[Signal]:
+    """Ground delay program blankets (ATCSCC "CDM DELAY ADJUSTMENT", operator 2026-12-24): rows {advisory_number,
+    advisory_key, title, body, received_at}. One gdp_delay_adjustment signal per advisory, and one
+    gdp_delay_adjustment_end when its adjustment period is over. Level None: recorded and shown on the map's national
+    list, never opens a disruption event (one airport's program is not a national disruption)."""
+    from common import tmi_adjust
+    out = []
+    for a in advisories:
+        adj = tmi_adjust.parse(a.get("title"), a.get("body"), float(a["received_at"]))
+        if not adj:
+            continue
+        key = f"adj:{adj['element']}:{a.get('advisory_key') or adj.get('advisory') or a['received_at']}"
+        detail = {k: adj.get(k) for k in ("element", "centre", "advisory", "blanket_min", "max_delta", "previous",
+                                          "new", "period_start", "period_end", "dep_scope", "condition", "comments")}
+        detail["airports"] = [adj["element"]]
+        out.append(Signal("gdp_delay_adjustment", key, None, float(a["received_at"]), "tfms", detail))
+        if adj.get("period_end") and now >= adj["period_end"]:
+            out.append(Signal("gdp_delay_adjustment_end", key, None, float(adj["period_end"]), "tfms",
+                              {"element": adj["element"], "advisory": adj.get("advisory"), "airports": [adj["element"]]}))
+    return out
+
+
 def gs_tripwire_signals(report: dict | None, now: float) -> list[Signal]:
     """Fold in the 11-18 ground-stop tripwire (its last report), never re-derive it: wide -> WATCH, equipment cluster
     -> WATCH. Keyed by its own state, so it is announced once per episode."""
