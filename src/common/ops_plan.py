@@ -14,6 +14,10 @@ parse() reads one into plain data; the rules below are pure functions over one p
   R4 no_recovery_plan       broad possible stops (R1's breadth) while the recovery section says NONE.
   R5 enroute_without_weather an active or planned en route initiative (FCA/AFP) with no weather cited for its
                             facilities, and no named non-weather cause (launch, military, volume, equipment, staffing).
+                            2026-12-24: checked against the initiative's OWN centres (a centre code in its name that
+                            the plan's en route constraints list, or config/ops-plan-initiative-facilities.json);
+                            weather cited for some other centre no longer silences it. An unmapped initiative keeps
+                            the plan-wide check.
 
 The rules only describe the plan; they never assert what happened. Thresholds are first guesses to be backtested
 (spec section 4: the false-positive count is written beside each rule after 30 days). Nothing here pushes.
@@ -21,8 +25,10 @@ The rules only describe the plan; they never assert what happened. Thresholds ar
 from __future__ import annotations
 
 import datetime as dt
+import json
 import re
 from dataclasses import dataclass, field
+from pathlib import Path
 
 BREADTH_MIN_AIRPORTS = 4          # R1/R4: at least this many airports with a possible GS/DP ...
 BREADTH_MIN_UNCAUSED = 3          # ... and at least this many with no cited cause
@@ -276,10 +282,71 @@ def volume_off_pattern(plan: Plan, prior_programs=None, at: float | None = None)
     return hits
 
 
-def enroute_without_weather(plan: Plan) -> list[Hit]:
+# 2026-12-24 (operator, Friday the 13th replay): R5 went silent whenever ANY centre in the plan cited weather. On the
+# 11-13 plans, thunderstorms cited for three east-coast centres silenced a partial route initiative in a fourth centre
+# that cited nothing. R5 now judges each initiative against its own centres.
+INITIATIVE_FACILITIES_FILE = Path(__file__).resolve().parents[2] / "config" / "ops-plan-initiative-facilities.json"
+_FACILITY_TOKEN_RX = re.compile(r"^[A-Z][A-Z0-9]{2}$")
+_CENTRE_RX = re.compile(r"^Z[A-Z]{2}$")                  # a US en route centre identifier
+_initiative_table: list[tuple[re.Pattern, list[str]]] | None = None
+
+
+def _initiative_rows() -> list[tuple[re.Pattern, list[str]]]:
+    global _initiative_table
+    if _initiative_table is None:
+        rows = []
+        try:
+            data = json.loads(INITIATIVE_FACILITIES_FILE.read_text(encoding="utf-8"))
+            for r in data.get("initiatives", []):
+                rows.append((re.compile(r["pattern"], re.I), [f.upper() for f in r.get("facilities", [])]))
+        except (OSError, ValueError, KeyError, re.error):
+            rows = []                                        # no table: every initiative keeps the plan-wide check
+        _initiative_table = rows
+    return _initiative_table
+
+
+def initiative_facilities(initiative: str, known: set[str], table=None) -> list[str]:
+    """The centres an en route initiative belongs to: a centre code inside its own name (a centre identifier, or any
+    facility the plan's en route constraints list), else the first matching row of the tracked table. [] = unmapped."""
+    name = initiative.split(":", 1)[-1].upper()
+    own = [t for t in re.split(r"[_:\-\s/]+", name)
+           if _FACILITY_TOKEN_RX.match(t) and (t in known or _CENTRE_RX.match(t))]
+    if own:
+        return own
+    for rx, facs in (_initiative_rows() if table is None else table):
+        if rx.search(name):
+            return facs
+    return []
+
+
+_INI_SUFFIX_RX = re.compile(r"^(PARTIAL|FULL|NO|ARS|RTES?|ROUTES?|\d+[A-Z]?)$")
+
+
+def narrative_cause_for(initiative: str, plans) -> str | None:
+    """The cause a plan's free-text paragraph gives for this initiative ("LAKE ERIE WEST ISSUED ... DUE TO
+    THUNDERSTORMS"), searched in the given plans (the current one and the day's earlier ones). The initiative is
+    named in the sentence when its first two name words appear together. None = no stated cause."""
+    words = [w for w in re.split(r"[_\s]+", initiative.split(":", 1)[-1].upper()) if w and not _INI_SUFFIX_RX.match(w)]
+    if len(words) < 2:
+        return None
+    phrase = " ".join(words[:2])
+    for pl in plans:
+        for sentence in re.split(r"\.\s+", " ".join(pl.lines("narrative")).upper()):
+            if phrase in re.sub(r"\s+", " ", sentence):
+                cause = WEATHER_RX.search(sentence) or NONWX_CAUSE_RX.search(sentence)
+                if cause:
+                    return cause.group(0).upper()
+    return None
+
+
+def enroute_without_weather(plan: Plan, table=None, earlier=None) -> list[Hit]:
     """R5: each active/planned en route initiative whose facilities' constraints cite no weather and no named
-    non-weather cause."""
+    non-weather cause. A mapped initiative is judged on its own centres' constraints; an unmapped one on any weather
+    in the plan (the pre-12-24 behaviour). A cause the narrative paragraph gives for the initiative, in this plan or an
+    earlier one of the same day (earlier), counts as cited."""
     cons = plan.constraints("enroute_constraints")
+    known = set(cons)
+    narrative_plans = [plan] + list(earlier or [])
     hits = []
     for name in ("enroute_active", "enroute_planned", "afp_active", "afp_planned"):
         for ln in plan.lines(name):
@@ -291,12 +358,22 @@ def enroute_without_weather(plan: Plan) -> list[Hit]:
             uw = u.replace("_", " ").replace(":", " ")
             if NONWX_CAUSE_RX.search(uw) or WEATHER_RX.search(uw):
                 continue                                   # the line names its own cause
-            cited = " ".join(cons.values())
-            if WEATHER_RX.search(cited):
-                continue                                   # some en route weather is cited in this plan
+            if narrative_cause_for(ini, narrative_plans):
+                continue                                   # the plan's own paragraph states its cause
+            facs = initiative_facilities(ini, known, table)
+            if facs:
+                cited = " ".join(cons.get(f, "") for f in facs)
+                if WEATHER_RX.search(cited) or NONWX_CAUSE_RX.search(cited.replace("_", " ")):
+                    continue                               # its own centre cites a cause
+                why = f"no cause cited for {'/'.join(facs)}"
+            else:
+                cited = " ".join(cons.values())
+                if WEATHER_RX.search(cited):
+                    continue                               # unmapped: some en route weather is cited in this plan
+                why = "no weather cited in the plan"
             hits.append(Hit("ops_plan_enroute_without_weather", f"enroute|{ini}", [],
-                            f"en route initiative {ini} with no weather cited in the plan",
-                            {"initiative": ini, "section": name}))
+                            f"en route initiative {ini} with {why}",
+                            {"initiative": ini, "section": name, "facilities": facs}))
     return hits
 
 
@@ -310,7 +387,7 @@ def evaluate(plans: list[Plan], facility_of=None, metar_supports=None, prior_pro
         if h:
             hits.append(h)
     hits += volume_off_pattern(last, prior_programs)
-    hits += enroute_without_weather(last)
+    hits += enroute_without_weather(last, earlier=plans[:-1])
     seen, out = set(), []
     for h in hits:
         if h.key not in seen:

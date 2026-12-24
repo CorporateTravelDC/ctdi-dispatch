@@ -1,0 +1,9 @@
+{
+  "_comment": "R5 (common/ops_plan.py enroute_without_weather): which centres an en route initiative belongs to, so it is checked against its OWN facility's constraints, not any weather anywhere in the plan (operator 2026-12-24). An initiative whose name already carries a centre code that the plan lists in its en route constraints is mapped without an entry here. Patterns are case-insensitive regular expressions matched against the initiative name (the part after FCAnnn:). An initiative that matches nothing keeps the plan-wide check, so nothing new fires blindly. Add a row when a recurring initiative name turns up.",
+  "initiatives": [
+    {"pattern": "LAKE_ERIE", "facilities": ["ZOB"]},
+    {"pattern": "FLORIDA_TO_NE|FL_TO_NE|NE_TO_FLORIDA", "facilities": ["ZMA", "ZJX"]},
+    {"pattern": "CARIBBEAN", "facilities": ["ZMA"]},
+    {"pattern": "^NO_AR_ATLANTIC", "facilities": ["ZMA", "ZJX"]}
+  ]
+}
