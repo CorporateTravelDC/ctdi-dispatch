@@ -205,8 +205,24 @@ def test_every_app_pins_postgresql_in_the_tracked_quadlet():
         assert env_of(SKEL / f"{unit}.container")[k] == "corporatetraveldc-pgsql-office"
     fr = env_of(SKEL / "corporatetraveldc-freshrss.container")
     assert fr["FRESHRSS_DB_TYPE"] == "pgsql"
-    assert "--db-type pgsql --db-host corporatetraveldc-pgsql-office --db-base freshrss --db-user freshrss" in fr["FRESHRSS_INSTALL"]
-    assert "--db-password $${FRESHRSS_DB_PASSWORD}" in fr["FRESHRSS_INSTALL"], "the password only as a variable"
+    assert "--db-type=pgsql --db-host=corporatetraveldc-pgsql-office --db-base=freshrss --db-user=freshrss" in fr["FRESHRSS_INSTALL"]
+    assert "--db-password=$${FRESHRSS_DB_PASSWORD}" in fr["FRESHRSS_INSTALL"], "the password only as a variable"
+
+
+def test_freshrss_install_options_are_name_equals_value_20261223():
+    """2026-12-23: FreshRSS 1.31 parses FRESHRSS_INSTALL / FRESHRSS_USER with PHP getopt. One option getopt cannot
+    pair with its value empties the whole parse ("default-user cannot be empty", 18,510 restarts). Every token is
+    therefore --name=value, or a bare flag that takes no value; never a separate value token."""
+    fr = env_of(SKEL / "corporatetraveldc-freshrss.container")
+    bare_ok = {"--api-enabled", "--allow-anonymous", "--allow-anonymous-refresh", "--allow-robots", "--disable-update"}
+    for key, required in (("FRESHRSS_INSTALL", "--default-user=admin"), ("FRESHRSS_USER", "--user=admin")):
+        tokens = fr[key].split()
+        assert required in tokens, f"{key} must carry {required}"
+        for tok in tokens:
+            assert tok.startswith("--"), f"{key}: a separate value token ({tok!r}) is not allowed; write --name=value"
+            assert "=" in tok or tok in bare_ok, f"{key}: {tok} needs =value"
+            if "password" in tok:
+                assert tok.split("=", 1)[1].startswith("$${"), f"{key}: the password only as a $${{NAME}} variable"
 
 
 def test_no_office_quadlet_lets_systemd_expand_a_container_variable():
