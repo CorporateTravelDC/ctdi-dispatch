@@ -46,6 +46,16 @@ THRESHOLDS: dict[str, float] = {
     "mit_tighten": 5.0,          # miles-in-trail tightened by at least this (p4)
     "past_grace_min": 5.0,       # an ETA this far in the past while not airborne is stale
     "heartbeat_min": 60.0,       # ops still-active reminder period
+    # 2026-12-24 (operator): nationwide flow alerts (common.flow_alerts) -- a program change worth a push, the EDCT
+    # count/delay steps per control element, the per-element gap, staleness, and the digest size
+    "program_end_move_min": 15.0,   # a GS/GDP end time moved by at least this
+    "program_delay_step_min": 15.0, # a GDP average delay moved by at least this
+    "edct_count_step": 15.0,        # EDCT flights at an element rose by at least this since its last push
+    "edct_avg_step_min": 15.0,      # average EDCT delay rose by at least this
+    "edct_max_step_min": 30.0,      # maximum EDCT delay rose by at least this
+    "edct_min_gap_min": 30.0,       # at most one rising push per element in this period
+    "edct_stale_min": 180.0,        # statistics older than this = no current EDCTs at the element
+    "flow_digest_over": 6.0,        # more notices than this due at once -> one digest push
 }
 
 VERTICALS: dict[str, dict] = {
@@ -56,7 +66,7 @@ VERTICALS: dict[str, dict] = {
     "maritime": {"parity": "at-parity", "entry_type": "vessel", "topics": ("vessel-alerts",)},
     "uas": {"parity": "at-parity", "entry_type": "drone", "topics": ("drone-alerts",)},
     "weather": {"parity": "at-parity", "topics": ("weather", "wx-alerts", "itws", "nws")},
-    "nas": {"parity": "at-parity", "topics": ("cps", "nas", "tfms", "tbfm", "nasinfra-alerts")},
+    "nas": {"parity": "at-parity", "topics": ("cps", "nas", "tfms", "tbfm", "nasinfra-alerts", "tfms-alerts")},
     "vip_tfr": {"parity": "at-parity", "topics": ("tfr-alert", "vip-tfr")},
     "platform_ops": {"parity": "at-parity", "topics": ("ops-health", "ops", "integrity")},
     "approvals": {"parity": "defined-break", "topics": ("approval-gate",),
@@ -204,11 +214,25 @@ KINDS: dict[tuple[str, str], Rule] = {
     # ── maritime ─────────────────────────────────────────────────────────────
     ("maritime", "vessel_position"): _S(note="position only, like ADS-B: never a milestone"),
     # ── NAS programs (wired in P2: ntfy_push callers pass kind=) ─────────────
-    ("nas", "program_new"): _M(identity=("program_id",), note="new GS/GDP/AFP on a watched "
-                                                              "origin/destination/route Center"),
+    ("nas", "program_new"): _M(identity=("program_id",), note="new GS/GDP at a watched origin or destination "
+                                                              "(common.flow_alerts)"),
     ("nas", "program_mit"): Rule("change", identity=("program_id",), times=(),
                                  extractor="mit_value", threshold="mit_tighten", first=3),
     ("nas", "program_status"): _SG(sub=("program_id",)),
+    # 2026-12-24 (operator): nationwide flow alerts (common.flow_alerts) on tfms-alerts. program_new = a watched
+    # airport's new GS/GDP; program_status = every change and end, and the nationwide tier's start (p3). EDCTs are
+    # counted per control element, never per flight: a start, each rise past its step, the end.
+    # The airport's tier (common.airport_priority) picks the kind: dc_metro / learned use the *_high kinds (p4).
+    ("nas", "program_status_high"): _SG(first=4, sub=("program_id",)),
+    ("nas", "edct_element_high"): _S(first=4, identity=("element", "episode", "step")),
+    ("nas", "edct_element"): _S(first=3, identity=("element", "episode", "step")),
+    ("nas", "edct_element_end"): _S(first=2, identity=("element", "episode")),
+    ("nas", "flow_digest"): _S(first=3, identity=("digest",)),
+    # a ground delay program blanket ("CDM DELAY ADJUSTMENT", common.tmi_adjust), sent through common.reconcile_alert
+    # on the same topic: one per advisory, quiet windows held, and its end
+    ("nas", "tmi_delay_adjustment"): _S(first=3, identity=("state", "key", "day")),
+    ("nas", "tmi_delay_adjustment_high"): _S(first=4, identity=("state", "key", "day")),
+    ("nas", "tmi_delay_adjustment_end"): _S(first=2, identity=("state", "key", "day")),
     # ── approvals / security (defined break) ─────────────────────────────────
     ("approvals", "*"): Rule("approval"),
     # ── platform ops ─────────────────────────────────────────────────────────
@@ -248,9 +272,6 @@ KINDS: dict[tuple[str, str], Rule] = {
     # end-of-run reconcile (common.reconcile_alert, scripts/run-reconcile.py) and the stamped box timer registry
     # (scripts/box-timer-registry.py): one per mismatch per day, a resolved notice, a held registry change
     ("platform_ops", "run_reconcile_mismatch"): _S(first=3, identity=("state", "key", "day")),
-    # 2026-12-24 (operator): a ground delay program blanket ("CDM DELAY ADJUSTMENT") at a DC airport or a watched
-    # airport (common.tmi_adjust, sent through common.reconcile_alert: one per advisory, quiet windows held).
-    ("platform_ops", "tmi_delay_adjustment"): _S(first=3, identity=("state", "key", "day")),
     ("platform_ops", "run_reconcile_resolved"): _S(first=2, identity=("state", "key", "day")),
     ("platform_ops", "timer_registry_held"): _S(first=4, identity=("state", "key", "day")),
     # cloud-agent link keeper (common.gateway_hold): once per target (hold end, grant end, week, quiet episode)

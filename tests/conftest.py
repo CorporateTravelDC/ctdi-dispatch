@@ -191,6 +191,16 @@ def _block_real_ntfy_sends(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _isolate_alert_state_files(monkeypatch, tmp_path):
+    """2026-12-24: the NAS tripwire pass keeps push state in ~/.local/state/ctdc (reconcile-alerts.json,
+    flow-alerts.json) and reads the airport tiers there (airport-priority.json). A test run as the operator must never
+    seed, change or read the live files, so each test gets its own; a test that sets the variable itself still wins."""
+    monkeypatch.setenv("RECONCILE_ALERT_STATE", str(tmp_path / "reconcile-alerts.json"))
+    monkeypatch.setenv("FLOW_ALERT_STATE", str(tmp_path / "flow-alerts.json"))
+    monkeypatch.setenv("AIRPORT_PRIORITY_FILE", str(tmp_path / "airport-priority.json"))   # missing = tiers 1 + national
+
+
+@pytest.fixture(autouse=True)
 def _isolate_default_db_path(monkeypatch, tmp_path):
     """Every test gets an isolated DB file by default. db._db_path() never
     resolves to the real corporatetraveldc.db unless a test explicitly

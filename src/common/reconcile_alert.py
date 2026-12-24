@@ -66,8 +66,9 @@ def _send(n: dict) -> bool:
     if sender:
         return bool(sender(n))
     from common import ntfy_push
-    return bool(ntfy_push.send(topic="ops-health", title=n["title"][:80], message=n["message"][:200],
-                               priority=n.get("priority", 3), email=True, kind=n["kind"], vertical="platform_ops",
+    return bool(ntfy_push.send(topic=n.get("topic") or "ops-health", title=n["title"][:80], message=n["message"][:200],
+                               priority=n.get("priority", 3), email=True, kind=n["kind"],
+                               vertical=n.get("vertical") or "platform_ops",
                                detail={"state": n["kind"], "key": n["key"], "day": n["day"]}))
 
 
@@ -77,8 +78,11 @@ def _deliver(st: dict, n: dict, now: float) -> None:
 
 
 def alert(key: str, title: str, message: str, now: float | None = None, priority: int = 3,
-          kind: str = KIND_MISMATCH) -> str:
-    """Returns 'sent', 'held' or 'repeat'."""
+          kind: str = KIND_MISMATCH, topic: str | None = None, vertical: str | None = None,
+          resolved_kind: str | None = None) -> str:
+    """Returns 'sent', 'held' or 'repeat'. topic/vertical (default ops-health / platform_ops) and resolved_kind
+    (default run_reconcile_resolved) are kept with the key, so its resolved notice goes the same way (2026-12-24: the
+    GDP blanket goes to the TFMS flow alerts)."""
     now = time.time() if now is None else now
     st = _load()
     flush(now, st)
@@ -88,8 +92,11 @@ def alert(key: str, title: str, message: str, now: float | None = None, priority
         rec["repeats"] = rec.get("repeats", 0) + 1
         _save(st)
         return "repeat"
-    n = {"key": key, "title": title, "message": message, "priority": priority, "kind": kind, "day": day}
-    st["open"][key] = {"day": day, "since": (rec or {}).get("since", now), "title": title, "repeats": 0}
+    route = {k: v for k, v in (("topic", topic), ("vertical", vertical)) if v}
+    n = {"key": key, "title": title, "message": message, "priority": priority, "kind": kind, "day": day, **route}
+    st["open"][key] = {"day": day, "since": (rec or {}).get("since", now), "title": title, "repeats": 0, **route}
+    if resolved_kind:
+        st["open"][key]["resolved_kind"] = resolved_kind
     before = len(st.get("held", []))
     _deliver(st, n, now)
     _save(st)
@@ -103,10 +110,12 @@ def resolve(key: str, message: str = "", now: float | None = None) -> str:
     rec = st.get("open", {}).pop(key, None)
     if not rec:
         return "none"
-    st["held"] = [h for h in st.get("held", []) if not (h["key"] == key and h["kind"] != KIND_RESOLVED)]
+    done = rec.get("resolved_kind") or KIND_RESOLVED
+    st["held"] = [h for h in st.get("held", []) if not (h["key"] == key and h["kind"] != done)]
     n = {"key": key, "title": f"Resolved: {rec.get('title', key)}"[:80],
-         "message": (message or f"{key} passes again.")[:200], "priority": 2, "kind": KIND_RESOLVED,
-         "day": _day(now)}
+         "message": (message or f"{key} passes again.")[:200], "priority": 2,
+         "kind": rec.get("resolved_kind") or KIND_RESOLVED, "day": _day(now),
+         **{k: rec[k] for k in ("topic", "vertical") if rec.get(k)}}
     _deliver(st, n, now)
     _save(st)
     return "resolved"

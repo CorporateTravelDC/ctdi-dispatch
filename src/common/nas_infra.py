@@ -509,6 +509,8 @@ def push_event(kind: str, event_id: int, level: str, text: str, facilities: list
 # ---------------------------------------------------------------------------------------------- the 10-minute run
 
 TMI_PUSH_KIND = "tmi_delay_adjustment"
+TMI_END_KIND = "tmi_delay_adjustment_end"
+TMI_HIGH_KIND = "tmi_delay_adjustment_high"    # a dc_metro or learned airport (common.airport_priority)
 TMI_PUSH_DEFAULT_AIRPORTS = "ALL"
 
 
@@ -520,7 +522,12 @@ def _tmi_push_airports() -> set[str] | None:
     raw = os.environ.get("NAS_TMI_PUSH_AIRPORTS", TMI_PUSH_DEFAULT_AIRPORTS).strip()
     if not raw or raw.upper() == "ALL":
         return None
-    out = {a.strip().upper() for a in raw.split(",") if a.strip()}
+    return {a.strip().upper() for a in raw.split(",") if a.strip()} | watched_airports()
+
+
+def watched_airports() -> set[str]:
+    """The origin and destination of every active watch, FAA 3-letter form ("KQAA" -> "QAA"). Empty on a read error."""
+    out: set[str] = set()
     try:
         from common import db
         for w in db.get_watchlist_entries() or []:
@@ -531,28 +538,60 @@ def _tmi_push_airports() -> set[str] | None:
                 if v:
                     out.add(v)
     except Exception as e:   # noqa: BLE001
-        log.warning("nas_infra: watch airports not read for the TMI push (%s)", type(e).__name__)
+        log.warning("nas_infra: watch airports not read (%s)", type(e).__name__)
     return out
+
+
+def _try_flow_pushes(now: float) -> list[str]:
+    """Nationwide GS / GDP / EDCT flow alerts (common.flow_alerts, operator 2026-12-24), on their own connection so a
+    read error can never touch the tripwire's own transaction. Never raises."""
+    try:
+        from common import db, flow_alerts
+        progs = edct = None
+        try:
+            with db.conn() as c:
+                progs = _rows(c, "SELECT program_id, type, facility, source, raw_json, fetched_at FROM nas_programs "
+                                 "WHERE active = 1 AND type IN ('GS', 'GDP')")
+        except Exception as e:   # noqa: BLE001
+            log.warning("nas_infra: flow alerts: programs not read (%s)", type(e).__name__)
+        try:
+            with db.conn() as c:
+                edct = _rows(c, "SELECT elem_name, parameters_type, tmi_state, affected_flights, avg_delay_after_min, "
+                                "max_delay_after_min, cumulative_end_time, event_end_time, last_seen "
+                                "FROM tfms_param_delay_stats WHERE tmi_state = 'ACTUAL'")
+        except Exception as e:   # noqa: BLE001 -- the SWIM tables are created by the ingest, not here
+            log.warning("nas_infra: flow alerts: EDCT statistics not read (%s)", type(e).__name__)
+        if progs is None and edct is None:
+            return []
+        return flow_alerts.run(progs, edct, now, watched_airports())
+    except Exception as e:   # noqa: BLE001 -- a push failure never stops the tripwire pass
+        log.warning("nas_infra: flow alerts skipped (%s)", type(e).__name__)
+        return []
 
 
 def _try_tmi_pushes(fresh: list[nd.Signal]) -> list[str]:
     """One push (and email) per new blanket (nationwide by default), a resolved notice when its period ends, both through
-    common.reconcile_alert (quiet windows 21:00-22:00 and 05:00-06:00 ET held, never dropped). Never raises."""
+    common.reconcile_alert (quiet windows 21:00-22:00 and 05:00-06:00 ET held, never dropped) to the TFMS flow alerts
+    topic (common.flow_alerts.TOPIC, vertical nas; operator 2026-12-24). Never raises."""
     sent: list[str] = []
     try:
         mine = [s for s in fresh if s.trigger in ("gdp_delay_adjustment", "gdp_delay_adjustment_end")]
         if not mine:
             return sent
-        from common import reconcile_alert, tmi_adjust
+        from common import airport_priority, flow_alerts, reconcile_alert, tmi_adjust
         where = _tmi_push_airports()
+        watched = watched_airports()
         for s in mine:
             el = str(s.detail.get("element") or "").upper()
             if where is not None and el not in where:
                 continue
             if s.trigger == "gdp_delay_adjustment":
+                tier = airport_priority.tier_for(el, watched)
                 r = reconcile_alert.alert(f"tmi:{s.key}", f"{el} GDP blanket"[:80],
-                                          tmi_adjust.summary(s.detail, nd.fmt_utc_et), priority=3,
-                                          kind=TMI_PUSH_KIND)
+                                          tmi_adjust.summary(s.detail, nd.fmt_utc_et),
+                                          priority=airport_priority.priority_for(tier),
+                                          kind=TMI_HIGH_KIND if tier in airport_priority.HIGH else TMI_PUSH_KIND, topic=flow_alerts.TOPIC, vertical=flow_alerts.VERTICAL,
+                                          resolved_kind=TMI_END_KIND)
             else:
                 r = reconcile_alert.resolve(f"tmi:{s.key}", f"{el} blanket period over.")
             sent.append(f"{s.trigger}:{el}:{r}")
@@ -713,6 +752,8 @@ def run(now: float | None = None, push: bool = True) -> dict:
         if s.trigger == "eram_status" and not s.our_feed:
             record_episode("eram_status", s.detail["centre"], s.detail["field"], s.detail["state"], s.at,
                            {"no_baseline": s.detail.get("no_baseline")})
+    if push:
+        pushed += _try_flow_pushes(now)
     ep_pushed = 0
     for ep in eps:
         if push and push_episode(ep):

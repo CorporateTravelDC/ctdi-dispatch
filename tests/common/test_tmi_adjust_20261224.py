@@ -84,6 +84,9 @@ def test_run_pushes_nationwide_once_each_then_resolves(monkeypatch, tmp_path):
     monkeypatch.setattr(nas_infra, "read_load_tier", lambda: 0)
     monkeypatch.setattr(nas_infra, "_send", lambda *a, **k: True)
     monkeypatch.setattr(ra, "in_quiet_window", lambda now: False)
+    from common import flow_alerts, platform_sentinels as ps
+    monkeypatch.setattr(ps, "write_report", lambda *a, **k: None)      # never the live report file
+    monkeypatch.setattr(flow_alerts, "SENDER", lambda n: True)
     nas_infra.store_advisory("0901", "QZZ", TITLE, BODY, T - 60)
     nas_infra.store_advisory("0903", "QZY", TITLE.replace("901 QAA/QZZ", "903 QBB/QZY"),
                              BODY.replace("CTL ELEMENT: QAA", "CTL ELEMENT: QBB"), T - 60)
@@ -95,7 +98,8 @@ def test_run_pushes_nationwide_once_each_then_resolves(monkeypatch, tmp_path):
     nas_infra.run(now=T + 600)
     assert len([n for n in sent if n["kind"] == nas_infra.TMI_PUSH_KIND]) == 2               # once per advisory
     nas_infra.run(now=T + 4 * 3600)
-    assert [n for n in sent if n["kind"] == ra.KIND_RESOLVED and "QAA" in n["title"]]
+    ends = [n for n in sent if n["kind"] == nas_infra.TMI_END_KIND and "QAA" in n["title"]]
+    assert ends and all(n.get("topic") == "tfms-alerts" and n.get("vertical") == "nas" for n in tmi + ends)
     with db.conn() as c:
         n = c.execute("SELECT COUNT(*) FROM nas_disruption_signals WHERE trigger = 'gdp_delay_adjustment'").fetchone()[0]
     assert n == 2                                                   # both recorded for the map, both pushed
@@ -114,4 +118,7 @@ def test_a_push_list_narrows_the_nationwide_default(monkeypatch):
 
 def test_push_kind_registered():
     from common import push_policy_registry as reg
-    assert reg.resolve("platform_ops", nas_infra.TMI_PUSH_KIND) is not None
+    assert reg.resolve("nas", nas_infra.TMI_PUSH_KIND) is not None          # 12-24: on the TFMS flow alerts
+    assert reg.resolve("nas", nas_infra.TMI_END_KIND) is not None
+    assert reg.resolve("nas", nas_infra.TMI_HIGH_KIND) is not None
+    assert reg.resolve("platform_ops", nas_infra.TMI_PUSH_KIND) is None
