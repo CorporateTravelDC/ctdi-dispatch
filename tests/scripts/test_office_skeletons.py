@@ -80,7 +80,17 @@ def keys(path: Path, key: str) -> list[str]:
 
 
 def env_of(path: Path) -> dict[str, str]:
-    return dict(v.split("=", 1) for v in keys(path, "Environment"))
+    """Environment= read the way systemd reads it (2026-12-24): a line holds space-separated assignments, and a
+    value with spaces survives only inside quotes. An unquoted FRESHRSS_INSTALL therefore yields its first word
+    alone, which is exactly what the container received during the 12-02..12-24 crash loop."""
+    import shlex
+    out: dict[str, str] = {}
+    for line in keys(path, "Environment"):
+        for assign in shlex.split(line):
+            if "=" in assign:
+                k, v = assign.split("=", 1)
+                out[k] = v
+    return out
 
 
 # ------------------------------------------------------------------ quadlets
@@ -210,9 +220,8 @@ def test_every_app_pins_postgresql_in_the_tracked_quadlet():
 
 
 def test_freshrss_install_options_are_name_equals_value_20261223():
-    """2026-12-23: FreshRSS 1.31 parses FRESHRSS_INSTALL / FRESHRSS_USER with PHP getopt. One option getopt cannot
-    pair with its value empties the whole parse ("default-user cannot be empty", 18,510 restarts). Every token is
-    therefore --name=value, or a bare flag that takes no value; never a separate value token."""
+    """2026-12-23: every token is --name=value, or a bare flag that takes no value. (The 12-23 reason, a PHP getopt
+    parse failure, was wrong: rfreshrss 12-24 measured that both forms parse. The form is kept as a house style.)"""
     fr = env_of(SKEL / "corporatetraveldc-freshrss.container")
     bare_ok = {"--api-enabled", "--allow-anonymous", "--allow-anonymous-refresh", "--allow-robots", "--disable-update"}
     for key, required in (("FRESHRSS_INSTALL", "--default-user=admin"), ("FRESHRSS_USER", "--user=admin")):
@@ -223,6 +232,32 @@ def test_freshrss_install_options_are_name_equals_value_20261223():
             assert "=" in tok or tok in bare_ok, f"{key}: {tok} needs =value"
             if "password" in tok:
                 assert tok.split("=", 1)[1].startswith("$${"), f"{key}: the password only as a $${{NAME}} variable"
+
+
+def test_freshrss_install_reaches_the_container_as_one_assignment_20261224():
+    """2026-12-24: the crash-loop cause. systemd splits an unquoted Environment= value at spaces, so the container got
+    FRESHRSS_INSTALL=--api-enabled and nothing else ("default-user cannot be empty", about 18,500 restarts).
+    Each multi-word assignment must be quoted so systemd keeps it whole."""
+    import shlex
+    q = SKEL / "corporatetraveldc-freshrss.container"
+    for key, must in (("FRESHRSS_INSTALL", ("--default-user=admin", "--db-type=pgsql", "--db-password=$${")),
+                      ("FRESHRSS_USER", ("--user=admin", "--password=$${"))):
+        lines = [l for l in keys(q, "Environment") if key + "=" in l]
+        assert len(lines) == 1, f"{key}: exactly one Environment= line"
+        assigns = shlex.split(lines[0])
+        assert len(assigns) == 1 and assigns[0].startswith(key + "="), \
+            f"{key}: systemd would read {len(assigns)} assignments from this line; quote the whole assignment"
+        value = assigns[0].split("=", 1)[1]
+        for m in must:
+            assert m in value, f"{key} must carry {m} after systemd's word split"
+
+
+def test_env_of_reads_an_unquoted_multiword_value_as_systemd_does(tmp_path):
+    """The reader used by these tests must model systemd's split, or it would hide the 12-24 bug again."""
+    f = tmp_path / "example.container"
+    f.write_text("[Container]\nEnvironment=EXAMPLE_ARGS=--one --two=2\nEnvironment=\"EXAMPLE_QUOTED=--one --two=2\"\n")
+    env = env_of(f)
+    assert env["EXAMPLE_ARGS"] == "--one" and env["EXAMPLE_QUOTED"] == "--one --two=2"
 
 
 def test_no_office_quadlet_lets_systemd_expand_a_container_variable():

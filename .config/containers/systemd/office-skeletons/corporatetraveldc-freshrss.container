@@ -34,13 +34,15 @@ Environment=FRESHRSS_DB_TYPE=pgsql
 Environment=FRESHRSS_DB_HOST=corporatetraveldc-pgsql-office
 Environment=FRESHRSS_DB_BASE=freshrss
 Environment=FRESHRSS_DB_USER=freshrss
-# 2026-12-23: every option is written --name=value (a bare flag only for --api-enabled). The 12-20..12-23 crash loop
-# (18,510 restarts) failed in do-install.php with "default-user cannot be empty" although --default-user was in
-# the arguments. FreshRSS 1.31 parses them with PHP getopt, which drops the whole parse when it cannot pair one
-# option with its value; the = form leaves nothing to pair. Relay rfreshrss step 1 measured both forms in a
-# throwaway container from this image before this line landed (its log holds the result).
-Environment=FRESHRSS_INSTALL=--api-enabled --base-url=http://100.x.x.x:8106 --default-user=admin --language=en --db-type=pgsql --db-host=corporatetraveldc-pgsql-office --db-base=freshrss --db-user=freshrss --db-password=$${FRESHRSS_DB_PASSWORD}
-Environment=FRESHRSS_USER=--user=admin --language=en --password=$${FRESHRSS_ADMIN_PASSWORD}
+# 2026-12-24: the two assignments below are QUOTED. Unquoted, systemd's Environment= splits the value at every space,
+# so the container received only FRESHRSS_INSTALL=--api-enabled and FRESHRSS_USER=--user=admin: --default-user never
+# arrived, and do-install.php failed with "default-user cannot be empty" (12-02 to 12-24, about 18,500 restarts;
+# FreshRSS never installed, so the data volume was empty). Measured: `quadlet -dryrun -user` on this file passes
+# 1 word to podman unquoted and all 9 words quoted; relay rfreshrss step 1 repeats that check before it lands.
+# The 12-23 note blaming PHP getopt was wrong: both the space form and the --name=value form parse (rfreshrss
+# 12-24 04:14Z, isolated container). The --name=value form is kept; it is harmless and already tested.
+Environment="FRESHRSS_INSTALL=--api-enabled --base-url=http://100.x.x.x:8106 --default-user=admin --language=en --db-type=pgsql --db-host=corporatetraveldc-pgsql-office --db-base=freshrss --db-user=freshrss --db-password=$${FRESHRSS_DB_PASSWORD}"
+Environment="FRESHRSS_USER=--user=admin --language=en --password=$${FRESHRSS_ADMIN_PASSWORD}"
 EnvironmentFile=/etc/corporatetraveldc/freshrss-secrets.env
 Volume=corporatetraveldc-freshrss-data:/var/www/FreshRSS/data
 Volume=corporatetraveldc-freshrss-extensions:/var/www/FreshRSS/extensions
