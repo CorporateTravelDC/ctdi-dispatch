@@ -39,5 +39,5 @@ def test_every_rss_log_line_and_the_vault_text_use_the_mask():
         assert line in runner
     assert "redact_feed_url(url), redact_feed_url(result.get(\"resolved\")" in runner
     assert 'redact_feed_url(url), type(e).__name__)' in rss                    # fetch failure, no exception text
-    assert "{redact_feed_url(it['link'])}" in rss                              # vault note text
+    assert 'link = redact_feed_url(it["link"])' in rss and "\\n\\n{link}\"" in rss   # vault note text (_file_item)
     assert "redact_feed_url(current), resp.status_code" in rss                 # redirects

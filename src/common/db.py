@@ -9377,10 +9377,15 @@ def cifp_replace_all(cycle: str, fixes: list[dict], legs: list[dict],
     with conn() as c:
         c.execute("DELETE FROM cifp_fixes")
         c.executemany(
-            """INSERT OR REPLACE INTO cifp_fixes
+            # 2026-12-25: the key has two columns. INSERT OR REPLACE is translated to ON CONFLICT (<first column>),
+            # which Postgres refused here, so no cycle after 260903 loaded.
+            """INSERT INTO cifp_fixes
                (ident, icao_region, type, lat, lon, name, parent_airport, cycle)
                VALUES (:ident, :icao_region, :type, :lat, :lon, :name,
-                       :parent_airport, :cycle)""",
+                       :parent_airport, :cycle)
+               ON CONFLICT (ident, icao_region) DO UPDATE SET
+                   type=excluded.type, lat=excluded.lat, lon=excluded.lon, name=excluded.name,
+                   parent_airport=excluded.parent_airport, cycle=excluded.cycle""",
             fixes,
         )
         c.execute("DELETE FROM cifp_procedure_legs")

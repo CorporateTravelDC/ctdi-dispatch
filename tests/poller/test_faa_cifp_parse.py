@@ -131,3 +131,39 @@ def test_cifp_lookup_get_holds_by_airport_and_fix(cifp_db):
     assert all(h["airport"] == "KIAD" for h in by_airport)
 
     assert L.get_holds(airport="KZZZ") == []
+
+
+# -- 2026-12-25: a refused load or an expired cycle is a failure that people see --------------------------------------
+
+def test_the_pull_takes_the_newest_cycle_in_force():
+    from poller.skills.faa_cifp_pull import _CIFP_LINK_RE, pick_cycle
+    page = "".join(f'<a href="https://aeronav.faa.gov/Upload/cifp/CIFP_{c}.zip">' for c in ("270121", "261126", "261224"))
+    links = _CIFP_LINK_RE.findall(page)
+    assert pick_cycle(links, "261225")[1] == "261224"
+    assert pick_cycle(links, "261224")[1] == "261224"
+    assert pick_cycle(links, "261101")[1] == "261126"
+
+
+@pytest.mark.parametrize("result,code,why", [
+    ({"ok": True, "cycle": "261224"}, 0, ""),
+    ({"ok": True, "cycle": "261126"}, 1, "expired"),
+    ({"ok": False, "reason": "empty_result"}, 1, "refused"),
+])
+def test_parse_reports_what_is_wrong(monkeypatch, result, code, why):
+    from datetime import datetime, timezone
+
+    from common import ntfy_push
+    from poller.skills import faa_cifp_parse as P
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2026, 12, 25, 12, tzinfo=timezone.utc)
+    sent, usage = [], []
+    monkeypatch.setattr(P, "datetime", Clock)
+    monkeypatch.setattr(P, "parse_and_store", lambda: result)
+    monkeypatch.setattr(P, "log_usage", lambda *a: usage.append(a[4]))
+    monkeypatch.setattr(ntfy_push, "send", lambda topic, msg, **k: sent.append(msg))
+    assert P.main() == code
+    assert len(sent) == code and all(why in m for m in sent)
+    assert usage == ["error" if code else "success"]

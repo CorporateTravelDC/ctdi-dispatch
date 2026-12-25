@@ -14,6 +14,12 @@ for the next relay, and against the live system at 2026-10-15 ~01:05Z /
 > The cause was not visible within the 24 h journal window allowed for this
 > check. Until it is fixed, fix coordinates and procedures are from the
 > September cycle.
+>
+> **Dated note (2026-12-25):** the paragraph above is the state on 2026-10-15. The FAA now publishes
+> `CIFP_261224.zip`. The pull and the parse both ran on 2026-12-24 and exited 0, but in that version exit 0 did
+> not prove a load. The cause: the write of `cifp_fixes` named one key column and the table key has two, so
+> Postgres refused every load after cycle 260903. Fixed on 2026-12-25. Read the loaded cycle from `cifp_meta`. The same parser gave 4,741 fixes, 5,056 legs and
+> 132 holds from the new file in a test with no database.
 
 FAA CIFP (Coded Instrument Flight Procedures, ARINC 424-18) supplies
 authoritative fix coordinates and published procedure/hold detail for the
@@ -35,7 +41,7 @@ Washington/Baltimore terminal area. Built 2026-09-05.
    Extracts `FAACIFP18` in memory and loads the tables below; skips if the
    cycle already matches. `db.cifp_replace_all()` refuses to replace the
    tables with a parse that produced zero fixes or zero legs (the prior
-   cycle stays). The unit exits 0 whatever the outcome; the result is
+   cycle stays). ~~The unit exits 0 whatever the outcome~~ (corrected 2026-12-25: exit 1 on a refused load); the result is
    recorded as `success`/`error` in `/var/lib/corporatetraveldc/api-usage.csv`.
 3. **`src/common/cifp_lookup.py`** — the read API. `resolve_fix()`,
    `get_procedure_transitions()`, `get_holds()`, `expand_arrival_route()`,
@@ -43,9 +49,13 @@ Washington/Baltimore terminal area. Built 2026-09-05.
    `load_fix_coords()`. Connections go through `db.conn()` (Postgres in
    production).
 
+(2026-12-25: the parse now pushes and exits 1 on a refused load and on a cycle that expired with no newer one
+loaded. The pull takes the newest cycle already in force, not the first link on the page.)
+
 Both pull and parse report failures to `ops-health`. (corrected 2026-10-15:
 the parse pushes only when it raises an exception. A refused or unsuccessful
-result is logged as `error` with no push, and the unit still exits 0.)
+result is logged as `error` with no push, and the unit still exits 0.) (superseded 2026-12-25: see the
+note above.)
 
 ## Storage
 

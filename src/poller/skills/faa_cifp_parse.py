@@ -27,8 +27,10 @@ from __future__ import annotations
 
 import io
 import logging
+import sys
 import time
 import zipfile
+from datetime import datetime, timedelta, timezone
 
 from common import db
 from common.sr1_log import log_usage
@@ -229,26 +231,43 @@ def parse_and_store() -> dict:
     return result
 
 
-def main() -> None:
+def problem(result: dict, today: datetime) -> str:
+    """What is wrong with this run, or "". A refused load and an expired cycle both leave old data in the tables."""
+    if not result.get("ok"):
+        return f"load refused: {result.get('reason') or 'no reason given'}. The earlier cycle stays in the database."
+    cycle = str(result.get("cycle") or "")
+    try:
+        ends = datetime.strptime(cycle, "%y%m%d").replace(tzinfo=timezone.utc) + timedelta(days=28)
+    except ValueError:
+        return f"cycle {cycle!r} is not a date"
+    if today >= ends + timedelta(days=1):
+        return f"cycle {cycle} expired on {ends:%Y-%m-%d} and no newer one is loaded"
+    return ""
+
+
+def main() -> int:
+    """0 when the current cycle is loaded, else 1 with a push (2026-12-25: a refused load used to exit 0 in silence)."""
     status = "error"
     try:
         result = parse_and_store()
-        status = "success" if result.get("ok") else "error"
+        bad = problem(result, datetime.now(timezone.utc))
+        status = "error" if bad else "success"
         log.info("faa-cifp-parse: %s", result)
     except Exception as e:
-        log.error("faa-cifp-parse failed: %s", e)
-        try:
-            from common import ntfy_push
-            ntfy_push.send(
-                "ops-health", str(e), title="FAA CIFP parse FAILED",
-                priority=3, tags="warning",
-            )
-        except Exception:
-            pass
+        bad = str(e) or type(e).__name__
     finally:
         log_usage(SKILL_NAME, "deterministic", 0, 0, status, "new")
+    if not bad:
+        return 0
+    log.error("faa-cifp-parse failed: %s", bad)
+    try:
+        from common import ntfy_push
+        ntfy_push.send("ops-health", bad, title="FAA CIFP parse FAILED", priority=3, tags="warning")
+    except Exception:
+        pass
+    return 1
 
 
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO)
-    main()
+    sys.exit(main())

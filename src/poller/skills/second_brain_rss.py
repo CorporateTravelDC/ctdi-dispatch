@@ -16,21 +16,26 @@ Config:
   feed URLs, additive on top of the shared catalog (not a replacement for
   it). Leave unset if the shared catalog covers everything you want ingested.
 
-No new pip dependency on purpose (matching second_brain.client_entity_ingest's
-stated rationale) -- stdlib xml.etree handles basic RSS 2.0 <item> parsing
-fine for a feed reader this simple; extend to real Atom/RSS-edge-case
-handling only if a feed actually needs it.
+  NEWS_LANES_ENABLED=1 -- also collect the news lanes (shared.news_lanes: GDELT
+  world news, exchange filings, court opinions), write them for the Intel tab
+  and file each one here. Off by default.
+
+2026-12-25: every feed kind is read by shared.feed_parse (stdlib only, no new
+pip dependency). Before that only RSS 2.0 parsed, and every Atom feed was lost.
 """
 import hashlib
 import logging
 import os
-from xml.etree import ElementTree as ET
+import time
 
 import httpx
 
 from second_brain import webdav_client
 from second_brain.index_db import get_conn, index_note
 from second_brain.scrub_gate import ScrubGateBlocked, gate
+from shared.feed_parse import (
+    FEED_HEADERS, FEED_HEADERS_PLAIN, RETRY_PLAIN_STATUS, HostPacer, bridge_error, parse_feed,
+)
 from shared.rss_catalog import redact_feed_url
 
 log = logging.getLogger(__name__)
@@ -41,15 +46,31 @@ SKILL_NAME = "second-brain-rss"
 # time a feed with years of backlog gets configured.
 _MAX_ITEMS_PER_FEED = 10
 _MAX_REDIRECTS = 3
+# The unit stops this run at 900 s (TimeoutStartSec), and a stopped run loses its index rows although its notes are in
+# the vault. So the feed loop, the lane fetch and the lane filing each stop by themselves before that. The next run
+# goes quickly past what is already filed and takes the rest.
+_FEEDS_UNTIL_S, _LANE_FETCH_UNTIL_S, _LANE_FILE_UNTIL_S = 540, 640, 800
 
 
 def _fetch(url: str) -> httpx.Response:
+    """GET a feed. A few hosts refuse the browser-compatible agent (403, 406 or a dropped connection) and accept the
+    plain one, so such a refusal gets one more try with that agent."""
+    try:
+        resp = _get(url, FEED_HEADERS)
+        if resp.status_code not in RETRY_PLAIN_STATUS:
+            return resp
+    except (httpx.RemoteProtocolError, httpx.ReadError):
+        pass
+    return _get(url, FEED_HEADERS_PLAIN)
+
+
+def _get(url: str, headers: dict) -> httpx.Response:
     """GET a feed, following at most _MAX_REDIRECTS redirects (2026-11-18: several feeds moved
     behind 301/302 and were silently skipped). A redirect may upgrade http->https or stay on
     https; a downgrade to http or any other scheme is refused."""
     current = url
     for _ in range(_MAX_REDIRECTS + 1):
-        resp = httpx.get(current, timeout=20, follow_redirects=False)
+        resp = httpx.get(current, timeout=20, follow_redirects=False, headers=headers)
         if resp.status_code not in (301, 302, 303, 307, 308):
             return resp
         loc = resp.headers.get("location", "")
@@ -76,20 +97,100 @@ def _feed_urls() -> list[str]:
 
 
 def _parse_rss_items(xml_bytes: bytes) -> list[dict]:
-    root = ET.fromstring(xml_bytes)
-    items = []
-    for item in root.findall(".//item"):
-        title = (item.findtext("title") or "").strip()
-        link = (item.findtext("link") or "").strip()
-        desc = (item.findtext("description") or "").strip()
-        pub = (item.findtext("pubDate") or "").strip()
-        if title or link:
-            items.append({"title": title, "link": link, "description": desc, "pubDate": pub})
-    return items
+    """2026-12-25: every feed kind through shared.feed_parse (RSS 2.0, RSS 1.0, Atom, JSON Feed). Before this, only
+    RSS 2.0 <item> parsed: each Atom feed (YouTube through RSS-Bridge, gov.uk, CssSelectorBridge pages) gave zero
+    items and never reached the vault, with no log line. The keys stay as before (pubDate) for the writer below."""
+    return [{"title": it["title"], "link": it["link"], "description": it["description"],
+             "pubDate": it["published"], "kind": it["kind"]} for it in parse_feed(xml_bytes)]
+
+
+def _file_item(conn, it: dict, front: dict[str, str]) -> bool | None:
+    """Write one item to 00-Inbox/rss/ and index it. True = written, False = already there, None = the scrub gate
+    refused it. front: the front-matter lines that come before ingest_method."""
+    link = redact_feed_url(it["link"])
+    try:
+        body = gate(f"{it['title']}\n\n{it['description']}\n\n{link}", source=SKILL_NAME)
+    except ScrubGateBlocked as e:
+        log.error("%s: item BLOCKED by scrub gate: %s", SKILL_NAME, e)
+        return None
+    item_id = hashlib.sha256((it["link"] or it["title"]).encode()).hexdigest()[:16]
+    rel_path = f"{webdav_client.BUSINESS_ROOT}/00-Inbox/rss/{item_id}.md"
+    if webdav_client.get(rel_path) is not None:
+        return False
+    head = "".join(f"{k}: {v}\n" for k, v in front.items())
+    note = f"---\n{head}ingest_method: rss\ntriaged: false\n---\n\n# {it['title']}\n\n{body}\n"
+    webdav_client.put(rel_path, note)
+    index_note(conn, rel_path, title=it["title"], content=note, tags="rss,untriaged", ingest_method="rss")
+    return True
+
+
+def _catalog_names() -> dict[str, tuple[str, str]]:
+    """{url: (category, name)} of the built-in catalog. The news lanes match these feeds only, never an operator's
+    own or private feed."""
+    from shared.rss_catalog import _RSS_CATALOG
+    return {f["url"]: (cat, f["name"]) for cat, feeds in _RSS_CATALOG.items() for f in feeds}
+
+
+def _news_lanes(conn, lanes, pacer: HostPacer, started: float) -> None:
+    """The lane feeds and GDELT, then the file for the Intel tab, then one vault note per new item."""
+    from shared import news_lanes
+    until = started + _LANE_FETCH_UNTIL_S
+    failed: list[str] = []
+    for name, url, direct in ([(n, u, True) for n, u in news_lanes.DIRECT_FEEDS]
+                              + [(n, u, False) for n, u in news_lanes.WORLD_FEEDS]):
+        if time.monotonic() > until:
+            failed.append("the rest (out of time)")
+            break
+        if pacer.stopped(url):
+            failed.append(f"{name} (429)")
+            continue
+        pacer.wait(url)
+        try:
+            resp = _fetch(url)
+            pacer.note_status(url, resp.status_code)
+            resp.raise_for_status()
+            items = parse_feed(resp.content)
+        except Exception as e:  # noqa: BLE001 -- one feed never stops the others
+            failed.append(f"{name} ({type(e).__name__})")
+            continue
+        for it in items:
+            if direct:
+                lanes.add_direct(it, name)
+            else:
+                lanes.add_news(it, name)
+    note = "GDELT not read"
+    try:
+        with httpx.Client(timeout=30, headers=FEED_HEADERS_PLAIN) as client:
+            def get(url: str) -> tuple[int, bytes]:
+                r = client.get(url)
+                return r.status_code, r.content
+            note = lanes.read_gdelt(get, until)
+    except httpx.HTTPError as e:
+        note = f"GDELT stopped: {type(e).__name__}"
+    lanes.save()                                    # the Intel tab has the items even if the filing below is cut off
+    filed = 0
+    for it in lanes.unfiled():
+        if time.monotonic() > started + _LANE_FILE_UNTIL_S:
+            break
+        front = {"source_feed": it["source"].replace("\n", " "), "pub_date": it["published"],
+                 "news_lane": f"{it['lane']} ({it['category']})"}
+        if it["via"] == "gdelt":
+            front["found_through"] = news_lanes.GDELT_CITE
+        if _file_item(conn, {**it, "description": it["summary"]}, front):
+            filed += 1
+        it["filed"] = True
+    lanes.save()
+    log.info("%s: news lanes: new %s; %d filed, %d wait for the next run; %s", SKILL_NAME,
+             ", ".join(f"{k} {n}" for k, n in sorted(lanes.new.items())) or "none", filed, len(lanes.unfiled()), note)
+    if lanes.dropped:
+        log.warning("%s: news lanes over the per-run limit, not kept: %s", SKILL_NAME,
+                    ", ".join(f"{k} {n}" for k, n in sorted(lanes.dropped.items())))
+    if failed:
+        log.warning("%s: news lane feeds not read: %s", SKILL_NAME, ", ".join(failed))
 
 
 def main() -> None:
-    status = "error"
+    started = time.monotonic()
     feeds = _feed_urls()
 
     if not feeds:
@@ -100,50 +201,58 @@ def main() -> None:
         return
 
     written = 0
+    # 2026-12-25: a gap between two requests to one host, and no more requests to a host that answered 429 in this
+    # run (a burst of news searches drew 429). Each feed that yields nothing is counted and named (masked) at the
+    # end, so a dropped feed kind can never again disappear without a log line.
+    pacer = HostPacer()
+    empty: list[str] = []
+    kinds: dict[str, int] = {}
+    lanes = None
+    if os.getenv("NEWS_LANES_ENABLED", "0") == "1":
+        from shared.news_lanes import Collector
+        lanes, names = Collector(), _catalog_names()
 
     with get_conn() as conn:
-        for url in feeds:
+        for n, url in enumerate(feeds):
+            if time.monotonic() > started + _FEEDS_UNTIL_S:
+                log.warning("%s: out of time; %d of %d feeds wait for the next run", SKILL_NAME, len(feeds) - n, len(feeds))
+                break
+            if pacer.stopped(url):
+                log.info("%s: skipped %s (its host answered 429 earlier in this run)", SKILL_NAME, redact_feed_url(url))
+                continue
+            pacer.wait(url)
             try:
                 resp = _fetch(url)
+                pacer.note_status(url, resp.status_code)
                 resp.raise_for_status()
+                if bridge_error(resp.content):
+                    log.warning("%s: RSS-Bridge could not read %s", SKILL_NAME, redact_feed_url(url))
                 items = _parse_rss_items(resp.content)
             except Exception as e:
                 log.warning("%s: failed to fetch/parse %s: %s", SKILL_NAME, redact_feed_url(url), type(e).__name__)
                 continue
+            if not items:
+                empty.append(redact_feed_url(url))
+            for it in items[:1]:
+                kinds[it["kind"]] = kinds.get(it["kind"], 0) + 1
 
             for it in items[:_MAX_ITEMS_PER_FEED]:
-                try:
-                    body = gate(
-                        f"{it['title']}\n\n{it['description']}\n\n{redact_feed_url(it['link'])}",
-                        source=SKILL_NAME,
-                    )
-                except ScrubGateBlocked as e:
-                    log.error("%s: item BLOCKED by scrub gate: %s", SKILL_NAME, e)
-                    continue
+                if _file_item(conn, it, {"source_feed": redact_feed_url(url), "pub_date": it["pubDate"]}):
+                    written += 1
+            if lanes and url in names:
+                category, name = names[url]
+                for it in items:
+                    lanes.add_news({**it, "published": it["pubDate"]}, name, own_category=category)
 
-                item_id = hashlib.sha256((it["link"] or it["title"]).encode()).hexdigest()[:16]
-                rel_path = f"{webdav_client.BUSINESS_ROOT}/00-Inbox/rss/{item_id}.md"
-                if webdav_client.get(rel_path) is not None:
-                    continue  # already ingested
-
-                frontmatter = (
-                    "---\n"
-                    f"source_feed: {url}\n"
-                    f"pub_date: {it['pubDate']}\n"
-                    "ingest_method: rss\n"
-                    "triaged: false\n"
-                    "---\n\n"
-                )
-                note = frontmatter + f"# {it['title']}\n\n{body}\n"
-                webdav_client.put(rel_path, note)
-                index_note(
-                    conn, rel_path, title=it["title"], content=note,
-                    tags="rss,untriaged", ingest_method="rss",
-                )
-                written += 1
-
-        status = "ok"
-        log.info("%s: %d new items written to 00-Inbox/rss/", SKILL_NAME, written)
+        log.info("%s: %d new items written to 00-Inbox/rss/; feeds by kind %s", SKILL_NAME, written,
+                 ", ".join(f"{k} {n}" for k, n in sorted(kinds.items())) or "none")
+        if empty:
+            log.warning("%s: %d feed(s) returned no items this run: %s", SKILL_NAME, len(empty), ", ".join(empty))
+        if lanes:
+            try:
+                _news_lanes(conn, lanes, pacer, started)
+            except Exception as e:  # noqa: BLE001 -- the feed run above is already done and stays good
+                log.error("%s: news lanes failed: %s: %s", SKILL_NAME, type(e).__name__, str(e)[:200])
 
 
 if __name__ == "__main__":

@@ -355,6 +355,24 @@ credentials. One shared client and normalizer, `src/common/airsigmet.py`, used b
 
 No `/api/v1/feeds` row.
 
+### News feeds and news lanes (2026-12-25)
+
+| Source | Reader | Goes to |
+|---|---|---|
+| 116 feeds in 15 categories (`src/shared/rss_catalog.py`), plus the feeds that a user adds | `shared.feed_parse` | Intel tab, vault `00-Inbox/rss/` |
+| 15 exchange-filing feeds (SEC EDGAR 8-K) and 6 court-opinion feeds (CourtListener) | the same, kept whole | category `industry_legal` |
+| World news feeds (broadcasters, agencies and papers on several continents) | the same, then the lane matcher | the category of the lane that matches |
+| GDELT Global Article List, one file each minute, about two hours late | `shared.news_lanes.Collector.read_gdelt` | the same |
+
+- Feed kinds: RSS 2.0, RSS 1.0, Atom, JSON Feed, news sitemaps and the WordPress post list. RSS-Bridge covers plain
+  pages. An error report from RSS-Bridge is logged and never filed.
+- Not covered: sites behind a script challenge or a login, newsletters sent only by email, iCal calendars, and
+  documents that exist only as PDF.
+- No feed depends on a search company. A test holds this.
+- GDELT needs a citation and a link. Each item says "via GDELT" and each note names the
+  [GDELT Project](https://www.gdeltproject.org/). It is about 150 MB each day. One run reads 40 MB at most.
+- The GDELT reader and the matcher run only with `NEWS_LANES_ENABLED=1`. The default is 0.
+
 ### FAA CIFP (procedures, fixes, holds)
 
 The weekly AeroNav CIFP download is parsed into `cifp_*` tables, which the

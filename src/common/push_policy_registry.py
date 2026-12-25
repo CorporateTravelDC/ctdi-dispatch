@@ -269,6 +269,8 @@ KINDS: dict[tuple[str, str], Rule] = {
     # a ledger-promote request waits for a signature (scripts/vault-master-promote.py, 2026-12-23): once per batch per
     # day through common.reconcile_alert (push + email, quiet windows held), and its resolved notice
     ("platform_ops", "ledger_promote_request"): _S(first=3, identity=("state", "key", "day")),
+    # an operator-approved spec change went live, or one waits (scripts/vault-master-promote.py spec, 2026-12-25)
+    ("platform_ops", "spec_promoted"): _S(first=3, identity=("state", "key", "day")),
     # end-of-run reconcile (common.reconcile_alert, scripts/run-reconcile.py) and the stamped box timer registry
     # (scripts/box-timer-registry.py): one per mismatch per day, a resolved notice, a held registry change
     ("platform_ops", "run_reconcile_mismatch"): _S(first=3, identity=("state", "key", "day")),

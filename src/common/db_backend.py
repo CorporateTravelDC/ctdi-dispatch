@@ -441,7 +441,10 @@ def _rewrite_sqlite_insert_dialect(sql: str) -> str:
     INSERT-OR-REPLACE sites in db.py target reference tables (faa_*,
     opensky_*, cifp_*); ~~ref_conn() always executes on plain sqlite3,
     unmodified~~ (ref_conn() deleted 2026-10-20 -- they go through
-    db.conn() like everything else)."""
+    db.conn() like everything else). (2026-12-25: cifp_fixes has a two-column
+    key, so this rewrite failed there on every CIFP load; it now names its own
+    ON CONFLICT target. tests/common/test_upsert_keys_20261225.py checks every
+    INSERT OR REPLACE against the key in pg_schema.)"""
     if _INSERT_OR_IGNORE_RE.search(sql):
         sql = _INSERT_OR_IGNORE_RE.sub("INSERT INTO", sql)
         return sql.rstrip() + "\nON CONFLICT DO NOTHING"

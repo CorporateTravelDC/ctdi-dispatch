@@ -86,3 +86,54 @@ Rules that hold either way:
 - `vault-master-promote.py status` lists every batch, its state and its request id, the publish citations, and the
   dropped entries.
 - `sentinel --no-push` only reports. It raises no request and writes no master.
+
+## Lane spec changes promote on a cited approval (2026-12-25)
+
+The Cowork scheduled lanes follow one spec note in the vault. Before this change, a person had to carry each approved
+change into that note. Now the sentinel does it, in the same way as the pamphlets: an approved source, a scheduled
+write, and a fresh read at the next run of each session.
+
+**The cycle**
+
+1. Cowork writes each change to one lane, to several lanes or to all lanes as a draft in its project.
+2. Cowork takes the drafts to its weekly Jarvis reconcile. It files one handoff contribution there.
+3. The next sentinel run (every 3 hours) reads the handoff. It writes each change that has an approval receipt.
+4. Each Cowork session reads the spec note when it starts, so the next run follows the new text.
+
+A change without a receipt stays queued. The report names it.
+
+**The block that the box reads** (one for each change, in a contribution under `spec.contributions`):
+
+```
+<!-- spec-change: id=lane-x-hours target=spec section="## 2. Lanes" mode=add
+     approval="transcript 2026-12-25 'yes, add that'" genre=industry_legal terms="coach carrier, motorcoach" -->
+The text to add.
+<!-- /spec-change -->
+```
+
+- Do not put a real block in a code fence. The box reads a fenced block as an example and skips it.
+- `mode=add` puts the text at the end of the section. `mode=replace` takes the old text, a line `<!-- with -->` and
+  the new text. The old text must occur exactly once in the section.
+- `approval` is `transcript`, `prompt`, `tool` or `board`, then a date, then the operator's own words in single quotes.
+  A `board` receipt also has the `brd-` id before the date. A prompt or tool approval names what was approved.
+- `genre` and `terms` are optional. They carry the topic to the news lanes (`shared.news_lanes`). If the genre is a
+  known RSS category, the next RSS run also matches the new terms there. If no category fits, the report suggests a
+  new one. The box never creates a category or adds a feed address. Those stay signed catalog changes.
+
+**What the box refuses, with or without a receipt:** a protected section, a deletion, a new heading, a comment marker
+in the text, an unknown section or target, more than 8,000 characters, text that the scrub gate blocks, and an id
+that was promoted before with other text. An id is promoted once. If the operator removes the text later, it does not
+come back.
+
+**What is automatic:** only the target with `auto: true` in `config/vault-masters.json`, which is the lane spec. The
+platform rules note is `auto: false`. A change to it waits until the operator runs
+`vault-master-promote.py spec --file FILE`. The hard rules in both notes are protected in every mode.
+
+**Limits of the receipt.** This mode differs from `ledger-promote` above: there is no signature. The box cannot read a
+Cowork transcript, so it checks that the receipt is complete, not that the words are true. For that reason the report
+and the one push for each run show the receipt, the marker in the note keeps it, and the note as it was before each
+write goes to `history/`. To undo a change, restore that copy or remove the text.
+
+- Switch: `SPEC_PROMOTE_ENABLED=1` in `dispatch.env`. The default is 0.
+- See first, write nothing: `vault-master-promote.py spec --plan`.
+- Reports: `spec.report_dir`, with `CURRENT.md` for the newest one. A run with nothing new files and sends nothing.

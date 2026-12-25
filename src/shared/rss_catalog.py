@@ -59,14 +59,34 @@ _RSS_CATALOG: dict[str, list[dict]] = {
         {"name": "The Points Guy",          "url": "https://thepointsguy.com/feed/"},
         {"name": "Condé Nast Traveler",     "url": "https://www.cntraveler.com/feed/rss"},
         {"name": "One Mile at a Time",      "url": "https://onemileatatime.com/feed/"},
+        # 2026-12-25 (operator): the corporate-travel side. Checked from this Pi 2026-12-25. Business Travel News,
+        # PhocusWire and TravelPulse refuse this network (403).
+        {"name": "Business Traveller",      "url": "https://www.businesstraveller.com/feed/"},
+        # 2026-12-25 c (operator): the chauffeur, taxi and motorcoach trade press. Here because the ontology puts
+        # ground transport under corporate_travel, whose nearest feed category is this one. LCT and Chauffeur Driven
+        # expose no working feed from the Pi (404).
+        {"name": "Taxi Point (UK)",          "url": "https://www.taxi-point.co.uk/blog-feed.xml"},
+        {"name": "Professional Driver (UK)", "url": "https://www.prodrivermags.com/feed/"},
+        {"name": "Black Car News",           "url": "https://www.blackcarnews.com/feed/"},
+        {"name": "Bus and Motorcoach News",  "url": "https://busandmotorcoachnews.com/feed/"},
+        {"name": "PR Newswire Travel",
+         "url": "https://www.prnewswire.com/rss/travel-latest-news/travel-latest-news-list.rss"},
+        {"name": "View from the Wing",      "url": "https://viewfromthewing.com/feed/"},
+        # 2026-12-25 b (operator): the Condé Nast Traveller editions with working feeds, and the US YouTube channel.
+        # The US site's section feeds (/feed/rss/<section>) 404 from the Pi; its main feed is above.
+        {"name": "Condé Nast Traveller (UK)",   "url": "https://www.cntraveller.com/feed/rss"},
+        {"name": "Condé Nast Traveller India",  "url": "https://www.cntraveller.in/feed/rss"},
+        {"name": "Condé Nast Traveller Middle East", "url": "https://www.cntravellerme.com/feed/rss"},
+        {"name": "Condé Nast Traveler (YouTube)",
+         "url": "https://www.youtube.com/feeds/videos.xml?channel_id=UC3TIRH4PPSDde66Hg5wGh-w"},
     ],
     "dc_area": [
-        {"name": "WTOP Traffic & Transit",  "url": "https://wtop.com/category/traffic/feed/"},
+        # 2026-12-25 c: WTOP's traffic section feed is valid RSS with no items in it; the local section has them.
+        {"name": "WTOP Local",              "url": "https://wtop.com/local/feed/"},
         {"name": "Washingtonian",           "url": "https://www.washingtonian.com/feed/"},
         {"name": "ARLnow",                  "url": "https://www.arlnow.com/feed/"},
     ],
     "aviation": [
-        {"name": "AviationSource",          "url": "https://aviationsourcenews.com/feed/"},
         {"name": "AOPA News",               "url": "https://www.aopa.org/news-and-media/all-news/rss"},
         {"name": "Cranky Flier",            "url": "https://crankyflier.com/feed/"},
         # Added 2026-08-16 per operator request -- a podcast tracked via a
@@ -80,6 +100,29 @@ _RSS_CATALOG: dict[str, list[dict]] = {
         # list of tracked shows even in private-repo history.
         {"name": "Aviation Podcast 1",
          "url": "https://api.riverside.fm/hosting/D6ypuoEj.rss"},
+        # 2026-12-25 (operator, after a Private Jet Card Comparisons piece on a public operator's exchange listing
+        # notice): the private-aviation business side. Operators, fractionals, card programmes, earnings, listing
+        # notices and lawsuits between operators. Each feed checked from this Pi on 2026-12-25 (RSS 2.0, items dated
+        # that week). AIN and Aviation Week expose no working feed from here (404/403).
+        {"name": "Private Jet Card Comparisons", "url": "https://privatejetcardcomparisons.com/feed/"},
+        {"name": "Corporate Jet Investor",       "url": "https://www.corporatejetinvestor.com/feed/"},
+        {"name": "Simple Flying",                "url": "https://simpleflying.com/feed/"},
+        {"name": "Leeham News",                  "url": "https://leehamnews.com/feed/"},
+        {"name": "Airline Geeks",                "url": "https://airlinegeeks.com/feed/"},
+        # 2026-12-25 b (operator): Mentour's news and Black Box channels (also listed in aviation_safety; the
+        # second-brain pool dedups by URL), NBAA and Robb Report's aviation section. NBAA's own /feed/ refuses the Pi
+        # (403); its public WordPress post list answers (shared.feed_parse kind "wpjson").
+        {"name": "Mentour Now! (YouTube)",
+         "url": "https://www.youtube.com/feeds/videos.xml?channel_id=UCTbcSRduRJJTMaQhUVqywRw"},
+        {"name": "Mentour's Black Box (YouTube)",
+         "url": "https://www.youtube.com/feeds/videos.xml?channel_id=UCoftW9U27KfkNz5jFES7htg"},
+        {"name": "NBAA News",
+         "url": "https://nbaa.org/wp-json/wp/v2/posts?per_page=20&_fields=title,link,date_gmt,excerpt"},
+        {"name": "Robb Report Aviation",         "url": "https://robbreport.com/motors/aviation/feed/"},
+        # 2026-12-25 c: Avi-Go publishes a news sitemap instead of a feed (kind "newssitemap").
+        {"name": "Avi-Go",                       "url": "https://avi-go.com/news/sitemap/news-en.xml"},
+        {"name": "FLYING Magazine",              "url": "https://www.flyingmag.com/feed/"},
+        {"name": "Paddle Your Own Kanoo",        "url": "https://www.paddleyourownkanoo.com/feed/"},
     ],
     # Added 2026-07-23 per operator request (vertiport/eVTOL/Part 108
     # research chat). Only URLs independently verified to return real
@@ -108,6 +151,7 @@ _RSS_CATALOG: dict[str, list[dict]] = {
         {"name": "Fire Apparatus Magazine",         "url": "https://www.fireapparatusmagazine.com/feed/"},
         {"name": "Vertical Aviation International", "url": "https://verticalavi.org/feed/"},
         {"name": "AvWeb",                            "url": "https://avweb.com/feed/"},
+        {"name": "eVTOL Insights",                   "url": "https://evtolinsights.com/feed/"},
     ],
     # Added 2026-08-07 per operator request (cross-link auto-track feature --
     # gig-platform moves and legal/policy/venture signals came up as explicit
@@ -121,6 +165,19 @@ _RSS_CATALOG: dict[str, list[dict]] = {
     # don't add an unverified URL, see the 2026-07-23 comment above.
     "gig_economy": [
         {"name": "The Rideshare Guy",         "url": "https://therideshareguy.com/feed/"},
+        # 2026-12-25 (operator): platform and labour news beyond one creator. Checked from this Pi 2026-12-25.
+        # Gridwise and the Uber/Lyft newsroom and investor pages expose no working feed from here (404). Their
+        # exchange filings arrive through shared.news_lanes.
+        {"name": "TechCrunch Transportation", "url": "https://techcrunch.com/category/transportation/feed/"},
+        {"name": "TechCrunch: Uber",          "url": "https://techcrunch.com/tag/uber/feed/"},
+        {"name": "Rest of World",             "url": "https://restofworld.org/feed/latest/"},
+        {"name": "Payday Report",             "url": "https://paydayreport.com/feed/"},
+        # 2026-12-25 b (operator): more legal review, with a DOL lean, and the international platform-work rules.
+        {"name": "US Department of Labor News", "url": "https://www.dol.gov/rss/releases.xml"},
+        {"name": "Federal Register: Department of Labor",
+         "url": "https://www.federalregister.gov/api/v1/documents.rss?conditions%5Bagencies%5D%5B%5D=labor-department"},
+        {"name": "NLRB Press Releases",        "url": "https://www.nlrb.gov/rss/rssPressReleases.xml"},
+        {"name": "OnLabor",                    "url": "https://onlabor.org/feed/"},
     ],
     # Added 2026-08-07, same request -- concierge/luxury/private-travel deal
     # sourcing is directly relevant to the operator's own executive-services
@@ -136,11 +193,24 @@ _RSS_CATALOG: dict[str, list[dict]] = {
         {"name": "Robb Report",               "url": "https://robbreport.com/feed/"},
         # 2026-12-10 (operator): Jetset Magazine (affluent lifestyle: private aviation, yachts, luxury real estate,
         # autos, travel) and its YouTube channel (@JetsetMag). Magazine feed checked 2026-12-10: HTTP 200, 9 items.
-        # YouTube through the box's own RSS-Bridge, like ESL and Black Hat; channel id from the channel's own feed,
-        # checked 2026-12-10: 15 entries.
+        # Channel id from the channel's own feed, checked 2026-12-10: 15 entries.
         {"name": "Jetset Magazine",            "url": "https://jetsetmag.com/feed/"},
         {"name": "Jetset Magazine (YouTube)",
-         "url": "http://100.x.x.x:3001/?action=display&bridge=Youtube&context=By%20channel%20id&c=UCgVWc99EH59rcXsNNcfntHw&format=Atom"},
+         "url": "https://www.youtube.com/feeds/videos.xml?channel_id=UCgVWc99EH59rcXsNNcfntHw"},
+        # 2026-12-25 (operator): hotels and short-term rental, as a travel and protection surface (data breaches,
+        # guest safety, labour and regulation). Here, not a new category: the ontology's concierge_luxury_travel
+        # concept already owns "hotel" and "hospitality". Checked from this Pi 2026-12-25. Hotel Management refuses
+        # this network (403).
+        {"name": "Hotel Dive",               "url": "https://www.hoteldive.com/feeds/news/"},
+        {"name": "Hospitality Net",          "url": "https://www.hospitalitynet.org/news/global.xml"},
+        # 2026-12-25 b (operator): the Robb Report suite (main and travel feeds are already listed; aviation is in
+        # aviation, marine in trains_yachts). robbreport.co.uk refuses the Pi (connection refused).
+        {"name": "Robb Report Lifestyle",    "url": "https://robbreport.com/lifestyle/feed/"},
+        {"name": "Robb Report Food & Drink", "url": "https://robbreport.com/food-drink/feed/"},
+        {"name": "Robb Report Real Estate",  "url": "https://robbreport.com/shelter/feed/"},
+        {"name": "Robb Report Cars",         "url": "https://robbreport.com/motors/cars/feed/"},
+        {"name": "Robb Report (YouTube)",
+         "url": "https://www.youtube.com/feeds/videos.xml?channel_id=UCad9XfyHa3dikbSSLyOiguQ"},
     ],
     # Added 2026-08-07 per operator request -- rail/marine industry
     # "first-mover" signal worth tracking (shipbuilder output shifts, new
@@ -150,9 +220,60 @@ _RSS_CATALOG: dict[str, list[dict]] = {
     # starting small and adding more once verified.
     "trains_yachts": [
         {"name": "Railway-News",              "url": "https://railway-news.com/feed/"},
-        {"name": "Railway Gazette",            "url": "https://www.railwaygazette.com/rss"},
-        {"name": "Baird Maritime (Shipbuilding)", "url": "https://www.bairdmaritime.com/stories.rss"},
+        {"name": "Baird Maritime", "url": "https://www.bairdmaritime.com/news_sitemap.xml"},
         {"name": "Trade Only Today",           "url": "https://tradeonlytoday.com/feed/"},
+        # 2026-12-25 (operator): commercial and private maritime operations, and US passenger and freight rail.
+        # Checked from this Pi 2026-12-25. Superyacht Times exposes no working feed from here (404). FRA's own feed
+        # is not added: its newest item was June 2022.
+        {"name": "gCaptain",                   "url": "https://gcaptain.com/feed/"},
+        {"name": "Maritime Executive",         "url": "https://maritime-executive.com/articles.rss"},
+        {"name": "Splash247",                  "url": "https://splash247.com/feed/"},
+        {"name": "Trains.com",                 "url": "https://www.trains.com/feed/"},
+        {"name": "Railway Age",                "url": "https://www.railwayage.com/feed/"},
+        # 2026-12-25 b (operator): two maritime YouTube channels, superyacht and Robb Report marine, and the less
+        # obvious rail sources: the Federal Register's FRA and USCG documents (FRA's own newsroom refuses the Pi and
+        # its feed stopped in 2022), the STB, track and structures trade, international rail, rail passengers, and
+        # the UK accident boards and regulators (gov.uk Atom). Global lens. Checked from the Pi 2026-12-25.
+        {"name": "What's Going On With Shipping? (YouTube)",
+         "url": "https://www.youtube.com/feeds/videos.xml?channel_id=UCT_yBgKSiwb3WP4ACPnF5nA"},
+        {"name": "The Yacht Report (YouTube)",
+         "url": "https://www.youtube.com/feeds/videos.xml?channel_id=UCAwniUYYxhjOGhM86x0h0Bg"},
+        {"name": "SuperYacht Times (YouTube)",
+         "url": "https://www.youtube.com/feeds/videos.xml?channel_id=UCbq-TTBQZi1G4hhao4f6ALg"},
+        {"name": "Robb Report Marine",         "url": "https://robbreport.com/motors/marine/feed/"},
+        {"name": "UK MAIB",                    "url": "https://www.gov.uk/government/organisations/marine-accident-investigation-branch.atom"},
+        {"name": "UK Maritime and Coastguard Agency", "url": "https://www.gov.uk/government/organisations/maritime-and-coastguard-agency.atom"},
+        {"name": "Federal Register: US Coast Guard", "url": "https://www.federalregister.gov/api/v1/documents.rss?conditions%5Bagencies%5D%5B%5D=coast-guard"},
+        {"name": "Federal Register: FRA",      "url": "https://www.federalregister.gov/api/v1/documents.rss?conditions%5Bagencies%5D%5B%5D=federal-railroad-administration"},
+        {"name": "Surface Transportation Board", "url": "https://www.stb.gov/feed/"},
+        {"name": "Railway Track & Structures", "url": "https://www.rtands.com/feed/"},
+        {"name": "International Railway Journal", "url": "https://www.railjournal.com/feed/"},
+        {"name": "Railway Technology",         "url": "https://www.railway-technology.com/feed/"},
+        {"name": "RailFan",                    "url": "https://www.railfan.com/feed/"},
+        {"name": "Rail Passengers Association", "url": "https://www.railpassengers.org/feed/"},
+        {"name": "FreightWaves",               "url": "https://www.freightwaves.com/news/feed"},
+        {"name": "Amtrak Media",               "url": "https://media.amtrak.com/feed/"},
+        {"name": "UK RAIB",                    "url": "https://www.gov.uk/government/organisations/rail-accident-investigation-branch.atom"},
+        {"name": "UK Office of Rail and Road", "url": "https://www.gov.uk/government/organisations/office-of-rail-and-road.atom"},
+    ],
+    # 2026-12-25 b (operator): aviation safety, its own lane. Accident investigation and safety regulation,
+    # worldwide. NTSB's press-release page loads from the Pi but its RSS is not well-formed XML, so RSS-Bridge's
+    # CssSelectorComplexBridge reads the page (8 dated items on 2026-12-25). The UK feeds are gov.uk Atom.
+    # Each checked from the Pi on 2026-12-25 with shared.feed_parse.FEED_USER_AGENT.
+    "aviation_safety": [
+        {"name": "NTSB Press Releases (page via RSS-Bridge)",
+         "url": "http://100.x.x.x:3001/?action=display&bridge=CssSelectorComplexBridge&home_page=https%3A%2F%2Fwww.ntsb.gov%2Fnews%2Fpress-releases%2FPages%2Fdefault.aspx&entry_element_selector=div.news-feed%20div.box&url_selector=a.link-more&title_selector=h3&time_selector=div.time%20p&time_format=d%20M%20Y&limit=20&format=Atom"},
+        {"name": "Mentour's Black Box (YouTube)",
+         "url": "https://www.youtube.com/feeds/videos.xml?channel_id=UCoftW9U27KfkNz5jFES7htg"},
+        {"name": "Mentour Now! (YouTube)",
+         "url": "https://www.youtube.com/feeds/videos.xml?channel_id=UCTbcSRduRJJTMaQhUVqywRw"},
+        {"name": "Mentour Pilot (YouTube)",
+         "url": "https://www.youtube.com/feeds/videos.xml?channel_id=UCwpHKudUkP5tNgmMdexB3ow"},
+        {"name": "EASA News",                "url": "https://www.easa.europa.eu/en/newsroom-and-events/news/feed.xml"},
+        {"name": "UK AAIB",                  "url": "https://www.gov.uk/government/organisations/air-accidents-investigation-branch.atom"},
+        {"name": "UK Civil Aviation Authority", "url": "https://www.gov.uk/government/organisations/civil-aviation-authority.atom"},
+        {"name": "Federal Register: FAA final rules",
+         "url": "https://www.federalregister.gov/api/v1/documents.rss?conditions%5Bagencies%5D%5B%5D=federal-aviation-administration&conditions%5Btype%5D%5B%5D=RULE"},
     ],
     # Added 2026-08-07 per operator request -- single category, multiple
     # signal types (folds in counter-UAS, previously only an incidental
@@ -166,32 +287,64 @@ _RSS_CATALOG: dict[str, list[dict]] = {
         {"name": "Krebs on Security",          "url": "https://krebsonsecurity.com/feed/"},
         {"name": "Security Magazine",          "url": "https://www.securitymagazine.com/rss/topic/2236-security-news"},
         # 2026-12-08 (operator): ESL, Executive Support & Logistics (@ESLmedia), executive protection training and
-        # field scenarios. YouTube through the box's own RSS-Bridge, like Black Hat below; channel id from the
-        # channel page's canonical link, feed checked 2026-12-08: 15 entries.
+        # field scenarios. Channel id from the channel page's canonical link. 2026-12-25 c: every YouTube entry
+        # in this file reads YouTube's own channel feed. The RSS-Bridge copy of this one had cached a DNS failure and
+        # served it as an item, and a bridge hop adds nothing: the shared reader takes YouTube's Atom directly.
         {"name": "ESL: Executive Support & Logistics (YouTube)",
-         "url": "http://100.x.x.x:3001/?action=display&bridge=Youtube&context=By%20channel%20id&c=UCm1eXy42azGzWNj5QV9P-MA&format=Atom"},
+         "url": "https://www.youtube.com/feeds/videos.xml?channel_id=UCm1eXy42azGzWNj5QV9P-MA"},
     ],
     # Added 2026-08-07 per operator request. Category is OSINT / cybersecurity
     # (video feeds), for future work; pentest is a NESTED topic/signal within it,
-    # NOT the category name (operator correction 2026-08-07). Channel-level
-    # YouTube ingestion via the live RSS-Bridge YoutubeBridge resolver
-    # (rss-bridge.container, bound 100.x.x.x:3001 -- reachable from the fetch
-    # containers, verified HTTP 200 from inside the runner). First feed: Black
+    # NOT the category name (operator correction 2026-08-07). First feed: Black
     # Hat conference talks; channel confirmed via YouTube oEmbed
     # (id UCJ6q9Ie29ajGqKApbLqfBOg, @BlackHatOfficialYT). Add DEF CON / others
     # as independently verified.
     "osint_cybersecurity_video": [
         {"name": "Black Hat (YouTube)",
-         "url": "http://100.x.x.x:3001/?action=display&bridge=Youtube&context=By%20channel%20id&c=UCJ6q9Ie29ajGqKApbLqfBOg&format=Atom"},
+         "url": "https://www.youtube.com/feeds/videos.xml?channel_id=UCJ6q9Ie29ajGqKApbLqfBOg"},
     ],
     # 2026-12-07 (operator): the technology and autonomous-tech space, and where the money is moving in ways most
-    # people don't follow. YouTube through the box's own RSS-Bridge, like Black Hat above: the channel feed and its
+    # people don't follow. The channel feed and its
     # Shorts playlist (UUSH + the channel id after "UC"). Both checked 2026-12-07: 15 entries each.
     "autonomy_tech_capital": [
         {"name": "Upside Invest (YouTube)",
-         "url": "http://100.x.x.x:3001/?action=display&bridge=Youtube&context=By%20channel%20id&c=UC5N4RVKoMQLaH51C3pV9j-w&format=Atom"},
+         "url": "https://www.youtube.com/feeds/videos.xml?channel_id=UC5N4RVKoMQLaH51C3pV9j-w"},
         {"name": "Upside Invest Shorts (YouTube)",
-         "url": "http://100.x.x.x:3001/?action=display&bridge=Youtube&context=By%20playlist%20Id&p=UUSH5N4RVKoMQLaH51C3pV9j-w&format=Atom"},
+         "url": "https://www.youtube.com/feeds/videos.xml?playlist_id=UUSH5N4RVKoMQLaH51C3pV9j-w"},
+    ],
+    # 2026-12-25 (operator, same day): compliance and governance, kept as its own island beside industry_legal and
+    # never merged into it. This category is the frame the platform's OWN controls answer to (AI governance, privacy
+    # and data-broker enforcement, security advisories); industry_legal is what happens to the companies around us.
+    # The two are linked as related concepts in the ontology, so a reviewer can push the platform's own posture
+    # against an industry event (the "crossfeed") without mixing the two feeds. Checked from this Pi 2026-12-25.
+    # CISA's advisories feed arrives cut short from here (malformed XML); CISA's news feed works.
+    "compliance_governance": [
+        {"name": "FTC Consumer Protection",  "url": "https://www.ftc.gov/feeds/press-release-consumer-protection.xml"},
+        {"name": "NIST News",                "url": "https://www.nist.gov/news-events/news/rss.xml"},
+        {"name": "CISA News",                "url": "https://www.cisa.gov/news.xml"},
+        {"name": "EDPB News",                "url": "https://www.edpb.europa.eu/feed/news_en"},
+    ],
+    # 2026-12-25 (operator): legal and compliance issues in the industries the business works beside (not the
+    # platform's own compliance, which is the ontology's compliance_governance): private aviation, maritime (private and commercial),
+    # chauffeur and motorcoach operations, rail, gig work and hospitality, "regardless how it is sourced", with a
+    # global lens. The entries here are regulators, a court record and trade law writers with a feed of their own.
+    # The rest of this category comes from shared.news_lanes: exchange filings and court opinions of the big players,
+    # and world news matched on our own sector and legal terms. There is no Google News or Bing search in this file:
+    # their terms allow personal use only, and one search host would be a single point of dependence.
+    "industry_legal": [
+        # Not FMCSA's rss.xml: that feed is a list of process agents, mostly people's names. The newsroom page is read
+        # instead (its items carry no date).
+        {"name": "FMCSA Newsroom (page via RSS-Bridge)",
+         "url": "http://100.x.x.x:3001/?action=display&bridge=CssSelectorBridge&home_page=https%3A%2F%2Fwww.fmcsa.dot.gov%2Fnewsroom&url_selector=a%5Bhref%2A%3D%22%2Fnewsroom%2F%22%5D&url_pattern=newsroom%2F%28%3F%21press-releases%24%29%5Ba-z0-9-%5D%7B25%2C%7D&limit=20&format=Atom"},
+        {"name": "Federal Register: FMCSA",
+         "url": "https://www.federalregister.gov/api/v1/documents.rss?conditions%5Bagencies%5D%5B%5D=federal-motor-carrier-safety-administration"},
+        {"name": "US Coast Guard News",
+         "url": "https://www.news.uscg.mil/DesktopModules/ArticleCS/RSS.ashx?max=20&ContentType=1&Site=1182"},
+        {"name": "Federal Register: part 135",
+         "url": "https://www.federalregister.gov/api/v1/documents.rss?conditions%5Bterm%5D=%22part+135%22"},
+        {"name": "UK case law: private hire",
+         "url": "https://caselaw.nationalarchives.gov.uk/atom.xml?query=%22private+hire%22"},
+        {"name": "Cruise Law News",          "url": "https://www.cruiselawnews.com/feed/"},
     ],
 }
 
@@ -288,6 +441,10 @@ _CONCEPT_ALIASES: dict[str, set[str]] = {
     "concierge_luxury_travel": {
         "conciergeluxurytravel", "conciergetravel", "luxurytravel", "concierge"},
     "trains_yachts": {"trainsyachts", "rail", "railways", "yacht", "yachts", "marine"},
+    "aviation_safety": {"aviationsafety", "airsafety", "flightsafety", "accidentinvestigation"},
+    "industry_legal": {
+        "industrylegal", "legal", "litigation", "lawsuit", "lawsuits", "enforcement", "listingnotice"},
+    "compliance_governance": {"compliancegovernance", "compliance", "governance", "regulatory"},
     "executive_protection": {
         "executiveprotection", "ep", "closeprotection", "protectivedetail",
         "counteruas", "counteruav", "cuas"},

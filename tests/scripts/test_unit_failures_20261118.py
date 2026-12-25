@@ -120,7 +120,7 @@ def test_rss_refuses_downgrade_and_loops(rss, monkeypatch):
 
 def test_rss_catalog_moved_feeds():
     s = (ROOT / "src/shared/rss_catalog.py").read_text()
-    assert "https://www.bairdmaritime.com/stories.rss" in s and "https://tradeonlytoday.com/feed/" in s
+    assert "https://www.bairdmaritime.com/news_sitemap.xml" in s and "https://tradeonlytoday.com/feed/" in s
 
 
 def test_stack_refresh_marks_retired_team_accounts():

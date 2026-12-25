@@ -19,6 +19,25 @@
       "feeds": "number-and-file-the-same-day rule (operator 2026-12-07), task platform-history-casebook"
     }
   ],
+  "spec": {
+    "_comment": "Operator-approved changes to the lane spec promote by themselves (operator 2026-12-25). Rules: src/second_brain/spec_promote.py. Contributions of this task are read only from these accounts and from `since` on. The scheduled run writes a target only when its auto is true: the lane spec, never the platform rules, which bind every account and change only in an operator's own run (spec --file). Switch: SPEC_PROMOTE_ENABLED.",
+    "contributions": "01-Sources/personal-notes/Series/contributions/cowork-scheduled-lanes",
+    "accounts": ["ctdc-agent-anthropic-cowork"],
+    "since": "20261225T000000Z",
+    "report_dir": "/srv/ctdc-handoff/spec-promotions-from-dispatch",
+    "targets": {
+      "spec": {
+        "path": "01-Sources/personal-notes/Series/watch-briefs/SPEC.md",
+        "auto": true,
+        "protected": ["## 4. Hard rules (inherited from the platform)"]
+      },
+      "rules": {
+        "path": "01-Sources/manual/PLATFORM-RULES-CANONICAL.md",
+        "auto": false,
+        "protected": ["## Hard rules (non-negotiable)"]
+      }
+    }
+  },
   "publish_repo": "/opt/corporatetraveldc/private/executivestandard-website",
   "_publish_comment": "A post in this repo's _md/ whose front matter cites backing: [BL-...] promotes those entries once its newest commit carries a good signature (2026-12-23). Read-only: nothing is written to that repo.",
   "registry": {

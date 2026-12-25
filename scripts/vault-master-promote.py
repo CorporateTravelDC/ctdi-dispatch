@@ -14,6 +14,7 @@ plus a sentinel that pushes while any master or the box's scheduled-task registr
     scripts/with-dispatch-env.sh env PYTHONPATH=src python3 scripts/vault-master-promote.py sentinel [--no-push]
     scripts/with-dispatch-env.sh env PYTHONPATH=src python3 scripts/vault-master-promote.py status
     scripts/with-dispatch-env.sh env PYTHONPATH=src python3 scripts/vault-master-promote.py drop --id BL-...
+    scripts/with-dispatch-env.sh env PYTHONPATH=src python3 scripts/vault-master-promote.py spec [--plan] [--file FILE]
 
 APPROVAL (2026-12-23, the deferred half of the 12-09 spec). A waiting entry reaches a master in one of two ways:
   - a signed `ledger-promote` approval for its batch: the sentinel raises one request per master and batch (pattern
@@ -54,6 +55,7 @@ ROOT = Path(__file__).resolve().parents[1]
 CONFIG = ROOT / "config" / "vault-masters.json"
 STATE_FILE = Path(os.environ.get("VAULT_MASTER_STATE",
                                  str(Path.home() / ".local/state/ctdc/vault-master-sentinel.json")))
+SPEC_STATE = Path(os.environ.get("SPEC_PROMOTE_STATE", str(Path.home() / ".local/state/ctdc/spec-promote.json")))
 STATUS_JSON = "/srv/ctdc-handoff/status/status.json"
 PUSH_EVERY_S = 24 * 3600
 
@@ -640,6 +642,12 @@ def cmd_sentinel(cfg: dict, push: bool) -> int:
             cmd_apply(cfg, None, all_entries=False, st=st)
             approval_round(cfg, build_plans(cfg), st, Approvals(), now, None, reconcile_alert.resolve)
         lp_save(st)
+        if cfg.get("spec") and os.environ.get("SPEC_PROMOTE_ENABLED", "0").strip() == "1":
+            try:   # its own push (spec_promoted); a failure here never stops the masters or the registry check
+                if cmd_spec(cfg):
+                    lines.append("spec: a promoted change did not read back; see the sentinel log")
+            except Exception as exc:  # noqa: BLE001
+                lines.append(f"spec: promotion failed ({type(exc).__name__})")
     reg = cfg["registry"]
     files = [f for f in list_tree(reg["folder"]) if f"/{reg['box_account']}/" in f]
     text = "\n".join(get_text(f) or "" for f in files)
@@ -680,6 +688,116 @@ def cmd_sentinel(cfg: dict, push: bool) -> int:
         STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
         STATE_FILE.write_text(json.dumps(state))
     return 1
+
+
+def spec_changes(cfg_spec: dict, contribs: list[dict]) -> list[dict]:
+    """The spec-change blocks of the allowed accounts' contributions, oldest first. The account is the folder the
+    gateway files under (a contributor cannot write another account's folder)."""
+    from second_brain.spec_promote import parse_changes
+    out = []
+    for c in sorted(contribs, key=lambda c: (c["submitted"], c["name"])):
+        account = c["path"].removeprefix(cfg_spec["contributions"].rstrip("/") + "/").split("/", 1)[0]
+        if account in cfg_spec["accounts"] and c["submitted"] >= cfg_spec["since"]:
+            out += parse_changes(c["text"], c["name"])
+    return out
+
+
+def cmd_spec(cfg: dict, file: str | None = None, plan_only: bool = False, alert=None) -> int:
+    """Promote operator-approved spec changes (second_brain/spec_promote.py holds the rules; operator 2026-12-25).
+    file: an operator's own run over one local file, which may also write a target that is not auto. Without it: the
+    scheduled run over the filed contributions. Same write path as a master: scrub gate, history copy, If-Match,
+    read-back. A second run changes nothing."""
+    from second_brain import spec_promote as sp
+    spec = cfg["spec"]
+    now = datetime.now(timezone.utc)
+    when, stamp = now.strftime("%Y-%m-%d %H:%MZ"), now.strftime("%Y%m%dT%H%M%SZ")
+    try:
+        st = json.loads(SPEC_STATE.read_text())
+    except (OSError, ValueError):
+        st = {}
+    done = st.setdefault("promoted", {})
+    changes = (sp.parse_changes(Path(file).read_text(encoding="utf-8")) if file
+               else spec_changes(spec, read_contributions(spec["contributions"])))
+    if not changes:
+        print("== spec: no change is filed")
+        return 0
+    targets, docs, etags = spec["targets"], {}, {}
+    for name in sorted({c["target"] for c in changes} & set(targets)):
+        docs[name], etags[name] = get_with_etag(targets[name]["path"])
+    from second_brain.scrub_gate import ScrubGateBlocked, gate
+    blocked = []
+    for c in list(changes):         # one blocked change waits alone; it never stops the others
+        try:
+            gate(f"{c['text']}\n{c['approval']}", source=f"vault-master-promote:spec:{c['id']}")
+        except ScrubGateBlocked:
+            changes.remove(c)
+            blocked.append((c, "refused", "blocked by the scrub gate"))
+    res = sp.plan(changes, targets, docs, done, when, auto=file is None)
+    res["waiting"] += [b for b in blocked if b[0]["id"] not in done]
+    for c in res["promoted"]:
+        print(f"== spec: {'would promote' if plan_only else 'promoting'} {c['id']} into {c['target']} {c['section']} ({c['mode']})")
+    for c, status, why in res["waiting"]:
+        print(f"   {status}: {c['id'] or '(no id)'}: {why}")
+    if plan_only:
+        return 0
+    from second_brain.index_db import get_conn, index_note
+    rc, live = 0, []
+    for name, new in res["docs"].items():
+        mine = [c for c in res["promoted"] if c["target"] == name]
+        path = targets[name]["path"]
+        folder, base = path.rsplit("/", 1)
+        _wd().put_create_only(rel(f"{folder}/history/{base[:-3]}-{stamp}.md"), docs[name])
+        put_if_match(path, new, etags[name])
+        if (get_text(path) or "") != new:
+            print(f"!! {name}: the read-back differs from what was written; the earlier copy is {folder}/history/{base[:-3]}-{stamp}.md")
+            rc = 1
+            continue
+        live += mine
+        done.update({c["id"]: c["sha"] for c in mine})
+        _spec_save(st)          # before the index and the report: a failure there must not promote it again
+        with get_conn() as conn:
+            index_note(conn, rel(path), title=base[:-3], content=new, tags=f"{name},spec,promoted", ingest_method="promotion")
+        print(f"== {name}: {len(mine)} change(s) live in {path}; earlier copy {folder}/history/{base[:-3]}-{stamp}.md")
+    done.update({k: v for d in docs.values() for k, v in sp.MARK_RE.findall(d)})
+    res["promoted"] = live
+    rss = _spec_rss(sp, live, when)
+    waiting = sorted(f"{s}:{c['id']}:{c['sha']}" for c, s, _ in res["waiting"])
+    if live or waiting != st.get("waiting", []):     # a quiet run files nothing and sends nothing
+        out = Path(os.environ.get("SPEC_PROMOTE_REPORT_DIR", spec["report_dir"]))
+        out.mkdir(parents=True, exist_ok=True)
+        text = sp.report(res, rss, when)
+        for fname in (f"spec-promotions-{stamp}.md", "CURRENT.md"):
+            (out / fname).write_text(text, encoding="utf-8")
+        if alert is None:
+            from common.reconcile_alert import alert
+        bits = [f"live: {', '.join(c['id'] for c in live)}"] if live else []
+        bits += [f"waiting: {', '.join(c['id'] or 'no id' for c, _, _ in res['waiting'])}"] if res["waiting"] else []
+        bits += rss
+        alert(f"spec-promote-{stamp}", f"Lane spec: {len(live)} promoted, {len(res['waiting'])} waiting",
+              "; ".join(bits) or "no change waits now", kind="spec_promoted")
+    st["waiting"] = waiting
+    _spec_save(st)
+    return rc
+
+
+def _spec_save(st: dict) -> None:
+    lp_save(st, SPEC_STATE)
+
+
+def _spec_rss(sp, live: list[dict], when: str) -> list[str]:
+    """Hand the promoted changes to the RSS lanes. A failure here is reported; it never undoes a promotion."""
+    if not live:
+        return []
+    try:
+        from shared import news_lanes
+        from shared.rss_catalog import find_existing_category
+        ctx = news_lanes.load_context()
+        lines = sp.add_lane_context(ctx, live, find_existing_category, news_lanes.suggest_category, when)
+        news_lanes.save_context(ctx)
+        return lines
+    except Exception as exc:  # noqa: BLE001
+        print(f"   (RSS lane context not updated: {type(exc).__name__})")
+        return [f"RSS lane context not updated ({type(exc).__name__})"]
 
 
 def cmd_status() -> int:
@@ -725,6 +843,9 @@ def main(argv: list[str]) -> int:
     s = sub.add_parser("sentinel"); s.add_argument("--no-push", action="store_true")
     sub.add_parser("status")
     d = sub.add_parser("drop"); d.add_argument("--id", required=True)
+    x = sub.add_parser("spec", help="promote operator-approved lane spec changes")
+    x.add_argument("--file", help="an operator's own run over one local file of spec-change blocks")
+    x.add_argument("--plan", action="store_true", help="show the decision for each change; write nothing")
     args = ap.parse_args(argv)
     cfg = json.loads(CONFIG.read_text())
     if args.cmd == "plan":
@@ -735,6 +856,8 @@ def main(argv: list[str]) -> int:
         return cmd_status()
     if args.cmd == "drop":
         return cmd_drop(args.id, Approvals())
+    if args.cmd == "spec":
+        return cmd_spec(cfg, args.file, args.plan)
     return cmd_sentinel(cfg, not args.no_push)
 
 

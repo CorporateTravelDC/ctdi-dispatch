@@ -1,6 +1,6 @@
 {
   "$schema_note": "Hand-authored, human-reviewed source of truth for the second-brain semantic layer. Plain JSON on purpose: PyYAML is installed on the host but is NOT a declared dependency of this repo and is not guaranteed inside the skill/web containers, and CLAUDE.md already establishes JSON-not-YAML as house style for declarative registries (watchlists). Rationale that would otherwise be a YAML comment is carried as real `definition` / `scope_note` / `rationale` FIELDS instead, so it survives into every export (SKOS definitions, the LLM context pack) rather than being lost at parse time.",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "namespace": "https://example.com/ns/second-brain/",
   "prefix": "sb",
   "governance": {
@@ -39,6 +39,11 @@
         "version": "1.4.0",
         "date": "2026-12-21",
         "change": "One governed scheme (operator decision 2026-12-21: the second brain is part of the platform, so the glossary and this layer are one vocabulary). Additive only: no concept id, pref_label, facet or assignment rule changed, and the compile (assign(), the semantic_* tables) still reads only this file. Added: `one_scheme` (the platform and acronyms schemes come from src/common/glossary_scheme.json, which scripts/render-glossary.py writes from docs/glossary.yaml; the mapping links are authored in src/common/scheme_crosswalk.json; second_brain.semantic.scheme.MergedScheme is the loader), `check_status` (the SKOS scheme for the council re-check marks STILL TRUE, CHANGED, COULD NOT RE-CHECK), `pipeline` (where each Talisman Ontology Pipeline stage stands, stated plainly), and three consumer targets (owl_core, shapes, council_pilot). The OWL core (core.ttl) and the SHACL shapes (shapes.ttl) sit beside this file. Honest label: this file is a governed SKOS thesaurus with provenance facets (stage 4). The ontology is core.ttl, a small OWL core, not this file."
+      },
+      {
+        "version": "1.5.0",
+        "date": "2026-12-25",
+        "change": "Additive only: two new domain concepts, `aviation_safety` (narrower than aviation, for the new aviation_safety RSS category) and `industry_legal` (Industry Legal and Compliance), for the new industry_legal RSS category in shared/rss_catalog.py (operator 2026-12-25: legal and compliance issues across private aviation, maritime, chauffeur operations, rail, gig work and hospitality). `compliance_governance` gains its own RSS category (observed_as.rss_category), the alt_label compliancegovernance, and a related link to industry_legal: two separate islands, one crossfeed (operator 2026-12-25). No existing concept id, alt_label, pref_label or assignment rule was changed or removed. The new hotel feeds went into the existing concierge_luxury_travel category, which already owns hotel and hospitality."
       }
     ]
   },
@@ -652,13 +657,65 @@
       }
     },
     {
+      "id": "aviation_safety",
+      "facet": "domain",
+      "pref_label": "Aviation Safety",
+      "definition": "Accident and incident investigation and safety regulation in aviation, worldwide: accident boards, safety regulators and their rules, and safety analysis.",
+      "scope_note": "Added 2026-12-25 (operator) with its own RSS category, aviation_safety: NTSB, the UK AAIB and CAA, EASA, FAA final rules, and safety analysis channels. A narrower lane of aviation.",
+      "alt_labels": [
+        "aviation_safety",
+        "aviationsafety",
+        "aviation safety",
+        "air safety",
+        "airsafety",
+        "flight safety",
+        "flightsafety",
+        "accident investigation",
+        "accidentinvestigation"
+      ],
+      "broader": "aviation",
+      "observed_as": {
+        "rss_category": "aviation_safety"
+      }
+    },
+    {
+      "id": "industry_legal",
+      "facet": "domain",
+      "pref_label": "Industry Legal and Compliance",
+      "definition": "Lawsuits, enforcement, settlements, exchange listing notices and regulatory actions in the industries the business works beside: private aviation, maritime, chauffeur and motorcoach operations, rail, gig work and hospitality.",
+      "scope_note": "Added 2026-12-25 (operator). External industry events, not the platform's own obligations, which are compliance_governance. A separate island from compliance_governance, linked to it as related: each industry event can be checked against the platform's own posture in one crossfeed, and neither concept absorbs the other. Fed by the industry_legal RSS category: regulator feeds, exchange filings, court opinions and matched world news (shared.news_lanes).",
+      "alt_labels": [
+        "industry_legal",
+        "industrylegal",
+        "industry legal",
+        "legal",
+        "litigation",
+        "lawsuit",
+        "lawsuits",
+        "enforcement",
+        "listing notice",
+        "listingnotice"
+      ],
+      "related": [
+        "compliance_governance",
+        "aviation",
+        "gig_economy",
+        "trains_yachts",
+        "concierge_luxury_travel"
+      ],
+      "observed_as": {
+        "rss_category": "industry_legal"
+      }
+    },
+    {
       "id": "compliance_governance",
       "facet": "domain",
       "pref_label": "Compliance and Governance",
       "definition": "Regulatory, security-compliance and AI-governance obligations: ISO 42001 alignment, CUI/PII handling, audit trails, penetration-test findings.",
-      "scope_note": "GAP FOUND 2026-08-18. Represented in the lexicon only as the bare topic 'ISO 42001', with no home for the broader compliance corpus (COMPLIANCE_SECURITY, pentest logs, the scrub gate's rationale).",
+      "scope_note": "GAP FOUND 2026-08-18. Represented in the lexicon only as the bare topic 'ISO 42001', with no home for the broader compliance corpus (COMPLIANCE_SECURITY, pentest logs, the scrub gate's rationale). 2026-12-25 (operator): this concept is the platform's OWN compliance and governance, and since 1.5.0 it also has its own RSS category (the frame those controls answer to: AI governance, privacy and data-broker enforcement, security advisories). It stays a separate island from industry_legal (events at the companies around us). The two are related, so the platform's posture can be pushed against an industry event in one crossfeed without merging either concept.",
       "alt_labels": [
         "compliance_governance",
+        "compliancegovernance",
         "compliance",
         "governance",
         "iso 42001",
@@ -672,9 +729,11 @@
         "regulatory"
       ],
       "related": [
-        "osint_cybersecurity_video"
+        "osint_cybersecurity_video",
+        "industry_legal"
       ],
       "observed_as": {
+        "rss_category": "compliance_governance",
         "note_tags": [
           "reference"
         ],

@@ -24,8 +24,8 @@ import posixpath
 import random
 import re
 import time
-import xml.etree.ElementTree as ET
 from typing import Any, Optional
+from urllib.parse import urlsplit
 
 import httpx
 from fastapi import FastAPI, HTTPException, Query, Request
@@ -3445,12 +3445,6 @@ async def ntfy_stream(request: Request, topics: str = "dispatch,wx-alerts,flight
 # in this file needs to change.
 from shared.rss_catalog import _RSS_CATALOG
 
-_NS = {
-    "atom":    "http://www.w3.org/2005/Atom",
-    "media":   "http://search.yahoo.com/mrss/",
-    "content": "http://purl.org/rss/1.0/modules/content/",
-}
-
 
 def _normalize_pubdate(raw: str) -> str:
     """Normalize RSS pubDate (RFC 2822) or Atom date to ISO 8601 for reliable sort.
@@ -3473,52 +3467,17 @@ def _normalize_pubdate(raw: str) -> str:
 
 
 def _parse_rss(xml_bytes: bytes, source_name: str, per_feed_limit: int = 100) -> list[dict]:
-    """Parse RSS/Atom XML into a list of normalised item dicts.
-
-    Returns up to per_feed_limit items, sorted newest-first. This prevents a
-    single podcast archive from drowning out news feeds in merged responses.
-    """
+    """Parse one feed document into normalised item dicts, newest first, at most per_feed_limit (so that a podcast
+    archive cannot drown the news feeds in a merged response). 2026-12-25: every kind through shared.feed_parse, the
+    same reader the poller uses."""
+    from shared.feed_parse import parse_feed
     items: list[dict] = []
-    try:
-        root = ET.fromstring(xml_bytes)
-    except ET.ParseError:
-        return items
-
-    # Atom feed
-    ns = root.tag.split("}")[0].lstrip("{") if "}" in root.tag else ""
-    if "atom" in ns or root.tag.endswith("}feed"):
-        for entry in root.findall("{http://www.w3.org/2005/Atom}entry"):
-            title  = entry.findtext("{http://www.w3.org/2005/Atom}title", "").strip()
-            link_el = entry.find("{http://www.w3.org/2005/Atom}link")
-            link   = (link_el.get("href") or "") if link_el is not None else ""
-            summ   = entry.findtext("{http://www.w3.org/2005/Atom}summary", "").strip()
-            pub    = (entry.findtext("{http://www.w3.org/2005/Atom}published") or
-                      entry.findtext("{http://www.w3.org/2005/Atom}updated") or "")
-            items.append({"title": title, "link": link, "summary": summ[:280],
-                          "published": _normalize_pubdate(pub), "source": source_name})
-        items.sort(key=lambda x: x.get("published", ""), reverse=True)
-        return items[:per_feed_limit]
-
-    # RSS 2.0
-    for item in root.findall(".//item"):
-        title   = (item.findtext("title") or "").strip()
-        link    = (item.findtext("link") or "").strip()
-        desc    = (item.findtext("description") or "").strip()
-        desc    = re.sub(r"<[^>]+>", "", desc)[:280]
-        pub     = (item.findtext("pubDate") or item.findtext("dc:date") or "").strip()
-        # Podcast enclosure — capture audio/video URL if present
-        enc_el  = item.find("enclosure")
-        audio_url = ""
-        if enc_el is not None:
-            enc_type = enc_el.get("type", "")
-            if enc_type.startswith(("audio/", "video/")):
-                audio_url = enc_el.get("url", "")
-        entry = {"title": title, "link": link, "summary": desc,
-                 "published": _normalize_pubdate(pub), "source": source_name}
-        if audio_url:
-            entry["audio_url"] = audio_url
+    for it in parse_feed(xml_bytes):
+        entry = {"title": it["title"], "link": it["link"], "summary": it["description"][:280],
+                 "published": _normalize_pubdate(it["published"]), "source": source_name}
+        if it.get("audio_url"):
+            entry["audio_url"] = it["audio_url"]
         items.append(entry)
-
     items.sort(key=lambda x: x.get("published", ""), reverse=True)
     return items[:per_feed_limit]
 
@@ -3526,6 +3485,7 @@ def _parse_rss(xml_bytes: bytes, source_name: str, per_feed_limit: int = 100) ->
 # Simple in-memory RSS cache: cache_key → (timestamp, items)
 _rss_cache: dict[str, tuple[float, list[dict]]] = {}
 _RSS_TTL = 900  # 15 minutes
+_rss_host_cooloff: dict[str, float] = {}
 
 # ── User-defined feed registry (backend-persisted) ───────────────────────────
 # 2026-07-28: implementation moved to shared/rss_catalog.py (see note at
@@ -3597,17 +3557,35 @@ async def _fetch_one_rss(client: "httpx.AsyncClient", feed: dict, cache_prefix: 
     cached = _rss_cache.get(cache_key)
     if cached and (now - cached[0]) < _RSS_TTL:
         return cached[1]
+    # 2026-12-25: after a 429, no request to that host for 10 minutes (the stale cache, if any, is served instead).
+    host = (urlsplit(feed["url"]).hostname or "").lower()
+    if now < _rss_host_cooloff.get(host, 0.0):
+        return cached[1] if cached else []
     try:
         from shared.feed_resolve import RSS_BRIDGE_BASE
         from shared.ssrf_guard import safe_get_async
-        r = await safe_get_async(client, feed["url"], headers={"User-Agent": "corporatetraveldc-dispatch/1.0"},
-                                 timeout=12, max_redirects=max_redirects, allow_bases=(RSS_BRIDGE_BASE,))
+        from shared.feed_parse import FEED_HEADERS, FEED_HEADERS_PLAIN, RETRY_PLAIN_STATUS, bridge_error
+
+        async def get(headers: dict):
+            return await safe_get_async(client, feed["url"], headers=headers, timeout=12,
+                                        max_redirects=max_redirects, allow_bases=(RSS_BRIDGE_BASE,))
+        # A few hosts refuse the browser-compatible agent (a 403, or a dropped connection) and accept the plain one.
+        try:
+            r = await get(FEED_HEADERS)
+            if r.status_code in RETRY_PLAIN_STATUS:
+                r = await get(FEED_HEADERS_PLAIN)
+        except (httpx.RemoteProtocolError, httpx.ReadError):
+            r = await get(FEED_HEADERS_PLAIN)
+        if r.status_code == 200 and bridge_error(r.content):
+            log.warning("rss: RSS-Bridge could not read %s", redact_feed_url(feed["url"]))
+            return cached[1] if cached else []
         if r.status_code == 200:
             parsed = _parse_rss(r.content, feed["name"])
             _rss_cache[cache_key] = (now, parsed)
             return parsed
-        else:
-            log.warning("rss: %s returned %d", redact_feed_url(feed["url"]), r.status_code)
+        if r.status_code == 429:
+            _rss_host_cooloff[host] = now + 600
+        log.warning("rss: %s returned %d", redact_feed_url(feed["url"]), r.status_code)
     except Exception as e:
         log.warning("rss: fetch %s failed: %s", redact_feed_url(feed["url"]), type(e).__name__)
     return []
@@ -3649,6 +3627,10 @@ async def rss_feed(request: Request, category: str = "corporate_intel", limit: i
                 for it in items:
                     it["discovered"] = True
             all_items.extend(items)
+    # 2026-12-25: matched world news, exchange filings and court opinions, collected by the poller (shared.news_lanes).
+    from shared.news_lanes import items_for
+    seen = {it["link"] for it in all_items}
+    all_items.extend(it for it in items_for(category) if it["link"] not in seen)
 
     all_items.sort(key=lambda x: x.get("published", ""), reverse=True)
     return {"category": category, "count": len(all_items), "items": all_items[:limit]}

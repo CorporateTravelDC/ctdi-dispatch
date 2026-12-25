@@ -31,9 +31,10 @@ download entirely if the current cycle matches what's already on disk --
 this only actually changes once every 28 days; the weekly timer check
 itself is cheap (one HTML page fetch) even on a no-op week.
 
-No parser consumes this file yet (see tbfm_parser.py's one-time manual
-CIFP cross-check) -- this skill's scope is just keeping a current copy
-pulled and on disk, ready for whenever that changes.
+faa_cifp_parse.py loads the file into the database 20 minutes later.
+
+2026-12-25: the page can link the next cycle beside the current one. The pull
+takes the newest cycle that is already in force, not the first link.
 
 SR-2: exempt -- deterministic, no LLM call.
 """
@@ -107,19 +108,26 @@ def _save_state(state: dict) -> None:
     os.replace(tmp, _STATE_FILE)
 
 
+def pick_cycle(links: list[tuple[str, str]], today: str) -> tuple[str, str]:
+    """(url, cycle) of the newest cycle in force on `today` (YYMMDD). If every linked cycle is still to come, the
+    earliest one."""
+    in_force = [x for x in links if x[1] <= today]
+    return max(in_force, key=lambda x: x[1]) if in_force else min(links, key=lambda x: x[1])
+
+
 def _find_current_cifp() -> tuple[str, str]:
     """Returns (url, cycle) for the current CIFP zip linked on the AeroNav
     download page. Raises on failure -- there is no fallback URL to guess
     if the page layout changes."""
     resp = requests.get(_DOWNLOAD_PAGE, headers=_HEADERS, timeout=30)
     resp.raise_for_status()
-    m = _CIFP_LINK_RE.search(resp.text)
-    if not m:
+    links = _CIFP_LINK_RE.findall(resp.text)
+    if not links:
         raise RuntimeError(
             "no CIFP_*.zip link found on AeroNav download page -- "
             "page layout may have changed"
         )
-    return m.group(1), m.group(2)
+    return pick_cycle(links, time.strftime("%y%m%d", time.gmtime()))
 
 
 def _download(url: str) -> bytes:

@@ -119,9 +119,12 @@ def test_facet_concepts_and_compile_inputs_are_unchanged(scheme):
 
 def test_version_bump_is_minor_and_logged(scheme):
     m = scheme.model
-    assert m.version == "1.4.0"
+    # 2026-12-25: 1.5.0 added industry_legal. The 12-21 one-scheme entry stays in the log; the newest entry must
+    # still be a logged, additive minor bump.
+    assert m.version == "1.5.0"
     log = m.governance["changelog"]
-    assert log[-1]["version"] == "1.4.0" and "Additive only" in log[-1]["change"]
+    assert any(e["version"] == "1.4.0" and "Additive only" in e["change"] for e in log)
+    assert log[-1]["version"] == m.version and "Additive only" in log[-1]["change"]
     assert {c["id"] for c in m.raw["check_status"]["concepts"]} == {
         "check_still_true", "check_changed", "check_partly_changed", "check_could_not_recheck"}
 
