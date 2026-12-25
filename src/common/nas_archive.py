@@ -88,7 +88,10 @@ def replay(day: str) -> dict:
         rows = _advisories(c, t0, t1)
         tr = nas_infra.tracon_map(c)
         prior = nas_infra.prior_programs_fn(c, t1)
-    out = replay_rows(rows, facility_of=tr.get, prior_programs=prior)
+        # 2026-12-24: prior() reads the connection lazily, the first time a volume rule asks. It must run before the
+        # connection goes back to the pool: the 40-day backtest failed three times with "connection socket closed",
+        # because the first day old enough for the pattern window queried a connection that was already returned.
+        out = replay_rows(rows, facility_of=tr.get, prior_programs=prior)
     out["day"] = day
     out["tracon_map"] = bool(tr)
     return out
