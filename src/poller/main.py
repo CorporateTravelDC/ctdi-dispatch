@@ -150,6 +150,10 @@ SKILL_SCHEDULE: list[dict] = [
     # failure mode as flight-cleanup/audit-log-prune above -- see
     # retention_prune.py's module docstring.
     {"name": "retention-prune", "script": "poller/skills/retention_prune.py", "interval": 86400},
+    # 2026-12-24 (operator: nationwide parsers, must-send before discard): the busy SWIM feeds' national raw rows
+    # are spooled after their window and deleted only after a Borg archive AND a verified Proton upload hold the
+    # spool (common/feed_retention.py). Hourly, paced, load-aware; nothing is deleted without both confirmations.
+    {"name": "feed-raw-purge", "script": "poller/skills/feed_raw_purge.py", "interval": 3600, "timeout": 1800},
     # 2026-11-02 (operator): FAA JO 7340.2 monitor -- keeps the withheld PIA call-sign
     # prefixes current (daily index check; full re-check on a new edition and monthly).
     {"name": "pia-designator-watch", "script": "poller/skills/pia_designator_watch.py", "interval": 86400},

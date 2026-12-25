@@ -112,8 +112,37 @@ MODEL             = OLLAMA_MODEL if LLAMA_BASE_URL else "deterministic"
 OLLAMA_TIMEOUT       = 2000
 OLLAMA_TREND_TIMEOUT = 510
 
+# The fallback list (also the list before 2026-12-24), used when the tier file is missing.
 HUB_AIRPORTS = "KDCA,KIAD,KBWI,KJFK,KEWR,KLGA,KBOS,KPHL,KORD,KATL,KLAX,KSFO,KSEA,KDEN,KDFW"
-AVIATIONWX_METAR = f"https://aviationweather.gov/api/data/metar?ids={HUB_AIRPORTS}&format=raw&hours=1"
+AVIATIONWX_METAR_BASE = "https://aviationweather.gov/api/data/metar"
+AVIATIONWX_METAR = f"{AVIATIONWX_METAR_BASE}?ids={HUB_AIRPORTS}&format=raw&hours=1"
+HUB_MAX = int(os.environ.get("OPS_BRIEF_HUB_MAX", "33") or 33)
+_DC_ORDER = ("DCA", "IAD", "BWI")          # the order of the old list's first three
+
+
+def hub_airports(max_n: int | None = None) -> str:
+    """2026-12-24 (operator: nationwide parsers): the METAR list from tiers 1-3 (common.airport_priority), in tier
+    order: dc_metro, then learned, then top_into_dc by rank, at most OPS_BRIEF_HUB_MAX (33). ICAO form. The old
+    HUB_AIRPORTS list when the tier file is missing or not valid."""
+    n = max_n or HUB_MAX
+    try:
+        from common import airport_priority as ap
+        order = ap.ordered()
+        if not order["learned"] and not order["top_into_dc"]:
+            return HUB_AIRPORTS
+        out: list[str] = []
+        dc_first = sorted(ap.DC_METRO, key=lambda c: (_DC_ORDER.index(c) if c in _DC_ORDER else len(_DC_ORDER), c))
+        for c in [*dc_first, *order["learned"], *order["top_into_dc"]]:
+            code = ap.icao(c)
+            if code and code not in out:
+                out.append(code)
+        return ",".join(out[:n])
+    except Exception:   # noqa: BLE001
+        return HUB_AIRPORTS
+
+
+def metar_url() -> str:
+    return f"{AVIATIONWX_METAR_BASE}?ids={hub_airports()}&format=raw&hours=1"
 FAA_NAS_URL = "https://nasstatus.faa.gov/api/airport-status-information"
 NWS_ALERTS_URL = (
     "https://api.weather.gov/alerts/active"
@@ -215,7 +244,7 @@ def _fetch(url: str, timeout: int = 10) -> str | None:
 
 
 def _metar_section() -> str:
-    raw = _fetch(AVIATIONWX_METAR)
+    raw = _fetch(metar_url())
     if not raw:
         # Fall back to local DB for DC airports
         metars = db.get_metar_snapshot()

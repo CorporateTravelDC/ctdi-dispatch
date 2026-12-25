@@ -107,6 +107,10 @@ def _capture_debug_sample(xml_bytes: bytes, kind: str) -> None:
 
 
 # AIRPORTS we care about for surface tracks.
+# Tier 1 (dc_metro, common.airport_priority.DC_METRO). 2026-12-24 (operator: nationwide parsers): no longer a
+# gate. Every asdexMsg is parsed and stored for every airport; the national rows leave the database only through
+# common.feed_retention (spool, Borg + Proton confirmation, then delete). Kept as the tier-1 reference set
+# (docs/deployment-profiles surface_tracking).
 SMES_AIRPORTS = frozenset({"KDCA", "KIAD", "KBWI"})
 TAIS_FACILITY = "PCT"  # Potomac TRACON
 
@@ -247,7 +251,7 @@ def parse_smes_message(xml_bytes: bytes) -> list[dict]:
         airport = airport.upper().strip()
         if not airport.startswith("K") and len(airport) == 3:
             airport = "K" + airport
-    if airport not in SMES_AIRPORTS:
+    if not airport:
         return []
 
     report_elems = [
@@ -508,7 +512,22 @@ def _stdds_sector_for(airport: str | None) -> str | None:
     # of zdc, so stdds-zdc never fired.
     if airport in _STDDS_REGIONAL_AIRPORTS:
         return "zdc"
-    return _STDDS_ZONE_AIRPORTS.get(airport)
+    zone = _STDDS_ZONE_AIRPORTS.get(airport)
+    if zone:
+        return zone
+    # 2026-12-24 (operator: nationwide parsers): any other airport gets the zone of its responsible centre, from the
+    # same NASR reference common.nas_infra uses (centre_of: the airport's centre, keyed through nas_infra._ZONE_KEY). No NASR, no zone.
+    try:
+        from common import nas_infra
+        centre = nas_infra.centre_of(_bare(airport))
+    except Exception:   # noqa: BLE001 -- the shared zones above still route
+        return None
+    return nas_infra._ZONE_KEY.get(centre, centre.lower()) if centre else None
+
+
+def _bare(airport: str | None) -> str:
+    a = (airport or "").strip().upper()
+    return a[1:] if len(a) == 4 and a.startswith("K") else a
 
 
 # 2026-10-13 (operator): per-airport STDDS topics only inside the priority centers --
@@ -518,6 +537,10 @@ _STDDS_AIRPORT_TOPIC_ZONES = frozenset({"zdc", "zny", "zatl", "zob"})
 
 def _stdds_airport_topics(airport: str | None, zone: str | None) -> tuple[str, ...]:
     if not airport or zone not in _STDDS_AIRPORT_TOPIC_ZONES:
+        return ()
+    # 2026-12-24: the zones are nationwide now, so an airport topic only for the airports named above or tiers 1-3;
+    # every other airport in a priority centre uses the zone topic alone (no per-airport topic growth).
+    if airport not in _STDDS_REGIONAL_AIRPORTS and airport not in _STDDS_ZONE_AIRPORTS and not _alert_tier(airport):
         return ()
     code = airport[1:] if airport.startswith("K") and len(airport) == 4 else airport
     return (f"stdds-{code.lower()}",)
@@ -548,10 +571,29 @@ def _stdds_airport_topics(airport: str | None, zone: str | None) -> tuple[str, .
 # still reaches its own zone topic and the family-wide aggregate, just with
 # a less intrusive default notification. No fidelity is lost -- this only
 # changes the `priority` field on the push, not whether it fires.
+# 2026-12-24 (operator: nationwide parsers): the priority comes from the airport's tier
+# (common.airport_priority.tier_for): dc_metro and learned keep base_priority, top_into_dc one level lower (the old
+# rule for every non-DC airport), national two levels lower. Floor 1.
 def _stdds_priority(airport: str | None, base_priority: int) -> int:
     if airport in _STDDS_REGIONAL_AIRPORTS:
         return base_priority
-    return max(1, base_priority - 1)
+    tier = _tier(airport)
+    drop = {"dc_metro": 0, "learned": 0, "top_into_dc": 1}.get(tier, 2)
+    return max(1, base_priority - drop)
+
+
+def _tier(airport: str | None) -> str:
+    try:
+        from common import airport_priority as ap
+        return ap.tier_for(airport, ap.watched()[0])
+    except Exception:   # noqa: BLE001
+        return "national"
+
+
+def _alert_tier(airport: str | None) -> bool:
+    """True for tiers 1-3 (dc_metro, learned incl. an active watch's airport, top_into_dc)."""
+    from common import airport_priority as ap
+    return _tier(airport) in ap.ALERT_TIERS
 
 
 # Per-topic dedup, added 2026-08-05 -- same PushDedup pattern tbfm_parser.py
@@ -642,7 +684,14 @@ def check_surface_alerts(tracks: list[dict]) -> None:
 
 
 def write_surface_tracks(tracks: list[dict]) -> int:
-    """Upsert a list of surface track dicts. Returns count written."""
+    """Upsert a list of surface track dicts. Returns the count written plus the count held back by the national
+    write throttle (_national_write_throttle: parsed and counted, so still accepted).
+    2026-12-24: every airport (no SMES_AIRPORTS gate); the per-minute count is logged (common.feed_retention), and
+    the national rows leave only through its spool, Borg + Proton confirmation and release."""
+    _count_message("asdex", tracks)
+    parsed = len(tracks)
+    tracks = _national_write_throttle(tracks)
+    throttled = parsed - len(tracks)          # parsed and counted, written later: still accepted
     written = 0
     for t in tracks:
         try:
@@ -664,7 +713,67 @@ def write_surface_tracks(tracks: list[dict]) -> int:
             written += 1
         except Exception as e:
             log.error("smes: DB write error for track %s: %s", t.get("track_id"), e)
-    return written
+    return written + throttled
+
+
+# 2026-12-24: a national airport's position rows are written at most once per ASDEX_NATIONAL_WRITE_INTERVAL_S
+# (default 15 s) per (airport, track). Measured 12-24 (swim_message_census, 7 days): about 4.0 million asdexMsg a
+# day nationwide against about 5 % of that for the DC airports, so writing every report would multiply the surface
+# upserts about 18 times on the hot path. Tiers 1-3 and watched callsigns write every report, as before. 0 = every
+# report everywhere. The message and its records are still counted (feed_minute_counts) before this throttle.
+_NATIONAL_LAST_WRITE: dict[tuple, float] = {}
+_NATIONAL_LAST_PRUNE = {"at": 0.0}
+
+
+def _national_interval() -> float:
+    try:
+        return max(0.0, float(os.environ.get("ASDEX_NATIONAL_WRITE_INTERVAL_S", "15") or 15))
+    except ValueError:
+        return 15.0
+
+
+def _national_write_throttle(tracks: list[dict], now: float | None = None) -> list[dict]:
+    gap = _national_interval()
+    if gap <= 0 or not tracks:
+        return tracks
+    import time as _t
+    t = _t.time() if now is None else now
+    try:
+        from common import airport_priority as ap
+        w_apts, w_calls = ap.watched()
+        keep = ap.forms(ap.priority_codes() | w_apts)
+    except Exception:   # noqa: BLE001 -- fail open: write everything
+        return tracks
+    out = []
+    for tr in tracks:
+        apt = tr.get("airport")
+        if apt in keep or (tr.get("callsign") or "").upper() in w_calls:
+            out.append(tr)
+            continue
+        k = (apt, tr.get("track_id"))
+        if t - _NATIONAL_LAST_WRITE.get(k, 0.0) >= gap:
+            _NATIONAL_LAST_WRITE[k] = t
+            out.append(tr)
+    if t - _NATIONAL_LAST_PRUNE["at"] > 600:       # forget tracks not seen for 10 min (bounded memory)
+        for k in [k for k, v in _NATIONAL_LAST_WRITE.items() if t - v > 600]:
+            _NATIONAL_LAST_WRITE.pop(k, None)
+        _NATIONAL_LAST_PRUNE["at"] = t
+    return out
+
+
+def _count_message(feed: str, records: list[dict] | dict | None) -> None:
+    """One message for feed_minute_counts, per airport. Never raises."""
+    try:
+        from common import feed_retention
+        rows = [records] if isinstance(records, dict) else list(records or [])
+        per: dict[str, int] = {}
+        for r in rows:
+            if r.get("airport"):
+                per[r["airport"]] = per.get(r["airport"], 0) + 1
+        for apt, n in per.items():
+            feed_retention.count(feed, apt, n)
+    except Exception:   # noqa: BLE001
+        pass
 
 
 # -- TAIS terminal track parser ----------------------------------------------
@@ -1359,12 +1468,15 @@ def check_taxi_alerts(record: dict) -> None:
 # document that prompted the audit -- that document's specific claims were
 # only trusted where a real local capture agreed with them.
 #
-# Scope: rows are stored for DC-area airports (SMES_AIRPORTS) -- these are
-# nationwide streams and e.g. PDC text for every US tower is unbounded
-# growth for zero dispatch value -- EXCEPT that a TDES/TDLS message for a
-# watchlisted callsign is stored (and fires a watchlist hit) regardless of
-# airport, matching how every other parser treats watched flights as
-# always-relevant.
+# Scope: SUPERSEDED 2026-12-24 (operator: nationwide parsers). Was: rows stored
+# for DC-area airports (SMES_AIRPORTS) plus watchlisted callsigns. Now every
+# record is parsed and stored for every airport: RVR current state and history,
+# D-ATIS (this unblocks common.nas_disruption's ATIS signal), TDES departure
+# events and TDLS messages. TDES/TDLS/RVR history are the heavy raw rows: a
+# national airport's rows leave the database only through common.feed_retention
+# (spooled after FEED raw window, default 24 h, then deleted only once a Borg
+# archive AND a verified Proton upload hold the spool). Tiers 1-3 and watched
+# flights keep their current retention. Pushes stay on watched flights.
 
 _TDES_WATCHLIST_DEDUP = PushDedup("tdes_watchlist", dedup_secs=1800)
 _TDLS_WATCHLIST_DEDUP = PushDedup("tdls_watchlist", dedup_secs=1800)
@@ -1689,8 +1801,7 @@ def handle_tdes_apds_record(rec: dict) -> bool:
     kind = rec.get("kind")
 
     if kind == "rvr":
-        if rec["airport"] not in SMES_AIRPORTS:
-            return False
+        _count_message("rvr", rec)
         written = 0
         for rw in rec["runways"]:
             try:
@@ -1714,10 +1825,7 @@ def handle_tdes_apds_record(rec: dict) -> bool:
 
     if kind == "tdes_departure":
         entry = _match_watchlist_flight(_departure_side_record(rec))
-        dc_relevant = (rec["airport"] in SMES_AIRPORTS
-                       or rec.get("destination_airport") in SMES_AIRPORTS)
-        if entry is None and not dc_relevant:
-            return False
+        _count_message("tdes", rec)
         stored = False
         try:
             stored = db_swim.insert_tdes_departure_event(
@@ -1740,8 +1848,13 @@ def handle_tdes_apds_record(rec: dict) -> bool:
         # an error here never touches the TDES row or the push below.
         from common import gate_assignments as _ga
         gate_key = None
+        # 2026-12-24: gate evidence stays local (operator: gate_assignments is not widened) -- the DC airports and
+        # watched flights only, as before the nationwide storage change.
+        dc_relevant = (rec["airport"] in SMES_AIRPORTS
+                       or rec.get("destination_airport") in SMES_AIRPORTS)
         try:
-            gate_key, _gate_res = _ga.record_tdes(rec)
+            if entry is not None or dc_relevant:
+                gate_key, _gate_res = _ga.record_tdes(rec)
         except Exception as e:
             log.debug("stdds: TDES gate evidence for %s at %s: %s",
                       rec.get("callsign"), rec.get("airport"), type(e).__name__)
@@ -1790,10 +1903,7 @@ def handle_tdes_apds_record(rec: dict) -> bool:
 
     if kind == "tdls":
         entry = _match_watchlist_flight(_departure_side_record(rec))
-        dc_relevant = (rec["airport"] in SMES_AIRPORTS
-                       or rec.get("destination_airport") in SMES_AIRPORTS)
-        if entry is None and not dc_relevant:
-            return False
+        _count_message("tdls", rec)
         try:
             db_swim.insert_tdls_message(
                 airport=rec["airport"], callsign=rec.get("callsign"),
@@ -1835,8 +1945,7 @@ def handle_tdes_apds_record(rec: dict) -> bool:
         return True
 
     if kind == "datis":
-        if rec["airport"] not in SMES_AIRPORTS:
-            return False
+        _count_message("datis", rec)
         try:
             db_swim.upsert_datis_snapshot(
                 airport=rec["airport"], atis_code=rec.get("atis_code"),

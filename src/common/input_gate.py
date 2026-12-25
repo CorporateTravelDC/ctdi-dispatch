@@ -101,12 +101,27 @@ def _norm_facility(fac) -> str:
     return f[1:] if len(f) == 4 and f.startswith("K") else f
 
 
-def dc_nas_key(programs) -> list[list[str]]:
-    """Sorted, de-duplicated [type, facility] for DC-area NAS programs. Keys on
-    the SET of program types per facility, never program ids: BWI/IAD alone
-    carry 11-12 rotating miles-in-trail entries whose ids churn every cycle."""
+def nas_key_facilities() -> frozenset:
+    """The facilities dc_nas_key keys on: the DC airports and DC_NAS_CENTER_FACILITIES, plus (2026-12-24, operator: nationwide
+    parsers) every tier 2-3 airport of common.airport_priority (learned, top_into_dc), FAA 3-letter form. Without
+    the tier file this is the old DC set. Active watches are left out on purpose: a watch added or removed must
+    not change the narrative's key by itself."""
     from common.gate_assignments import DC_AIRPORTS
     keep = set(DC_AIRPORTS) | DC_NAS_CENTER_FACILITIES
+    try:
+        from common import airport_priority as ap
+        keep |= set(ap.priority_codes())
+    except Exception:   # noqa: BLE001 -- the DC set still keys
+        pass
+    return frozenset(keep)
+
+
+def dc_nas_key(programs) -> list[list[str]]:
+    """Sorted, de-duplicated [type, facility] for the NAS programs at tier 1-3
+    facilities (nas_key_facilities). Keys on the SET of program types per
+    facility, never program ids: two tier-1 airports alone carry 11-12 rotating
+    miles-in-trail entries whose ids churn every cycle."""
+    keep = nas_key_facilities()
     out = {(str(p.get("type") or "").upper(), _norm_facility(p.get("facility")))
            for p in programs or []}
     return sorted([t, f] for t, f in out if f in keep)

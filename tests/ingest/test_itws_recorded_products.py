@@ -126,8 +126,12 @@ def test_census_counts_them_as_handled(monkeypatch):
     assert seen == [("Forecast Accuracy Product", True)]
 
 
-def test_a_non_dc_airport_is_still_ignored():
-    assert ip.parse_itws_message(msg("Forecast Accuracy Product", "<forecast_accuracy/>", airport="CLE")) == []
+def test_a_non_dc_airport_is_parsed_but_not_pushed():
+    """SUPERSEDED 2026-12-24 (operator: nationwide parsers). Was: a non-DC site is ignored. Now every site is
+    parsed and stored; a national site is never pushed (itws_alerts_for)."""
+    out = ip.parse_itws_message(msg("Forecast Accuracy Product", "<forecast_accuracy/>", airport="QDD"))
+    assert out and out[0]["airport"] == "KQDD"
+    assert ip.itws_alerts_for("KQDD") is False
 
 
 def test_records_stay_out_of_raw_json():

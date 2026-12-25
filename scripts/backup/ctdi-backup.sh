@@ -82,6 +82,7 @@ PROTON_SESSION="$(setting BACKUP_PROTON_SESSION "${STATE}/proton-session.cred")"
 PROTON_MAX_HOURS="$(setting BACKUP_PROTON_MAX_HOURS 6)"
 WORK="$(setting BACKUP_WORK_DIR "$STATE")"
 REQUIRE_MOUNT="$(setting BACKUP_REQUIRE_MOUNT '')"
+FEED_SPOOL_DIR="$(setting FEED_SPOOL_DIR /var/lib/corporatetraveldc/feed-spool)"   # 2026-12-24, must-send before discard
 # 2026-10-12 (operator): off-box sync caps from the measured uplink ramp -- soft 2.5 MB/s (rclone's own
 # limit), hard 3 MB/s (rate_guard.py lowers rclone live, then stops it, if total upload stays above it).
 BW_SOFT="$(setting BACKUP_BWLIMIT_SOFT_MB 2.5)"; BW_HARD="$(setting BACKUP_BWLIMIT_HARD_MB 3)"; BW_IFACE="$(setting BACKUP_IFACE wld0)"
@@ -424,6 +425,11 @@ fi
 
 archive="ctdi-${ts}"
 stage_bytes=$(du -sb "$stage" 2>/dev/null | cut -f1)
+# 2026-12-24 (operator: must-send before discard): the feed spool (common/feed_retention.py, under
+# /var/lib/corporatetraveldc/feed-spool, so inside this archive) holds national raw SWIM rows that are deleted only
+# after this archive AND a verified Proton upload hold them. The segments this borg create writes are handed to
+# proton_sync.py as must-send (uploaded first, not stopped by its time budget). The marker dates the new segments.
+touch "${STATE}/.archive-start"
 phase "2/4 borg create (archive on ${BACKUP_REPO})"
 log "borg create ::${archive}"
 # podman unshare: the Nextcloud volume belongs to the container's mapped uids
@@ -460,6 +466,12 @@ podman unshare env BORG_PASSCOMMAND="$BORG_PASSCOMMAND" BORG_REPO="$BORG_REPO" \
 touch "${STATE}/compact-pending"   # a prune ran: the next verified local release has something to compact
 python3 "$LEDGER_PY" append backup --json "{\"archive\": ${arch_id}, \"dumps\": ${dumps_meta}, \"include_cui\": $( [[ "$INCLUDE_CUI" == 1 ]] && echo true || echo false ), \"borg_warnings\": $( (( borg_warn )) && echo true || echo false ), \"repo\": \"local\"}" >/dev/null
 log "archive ${archive} done"
+if [[ -n "$(podman unshare find "$FEED_SPOOL_DIR" -name '*.jsonl.gz' -print -quit 2>/dev/null)" ]]; then
+  podman unshare find "$BACKUP_REPO" -path "$BACKUP_REPO/data/*" -type f -newer "${STATE}/.archive-start" -printf '%P\n' \
+    2>/dev/null | sort >> "${STATE}/must-send.list" || true
+  sort -u -o "${STATE}/must-send.list" "${STATE}/must-send.list" 2>/dev/null || true
+  log "feed spool: $(wc -l < "${STATE}/must-send.list" 2>/dev/null || echo 0) must-send segment(s) for the off-box sync"
+fi
 
 # 2026-11-26 (operator: off-grid 7-30 days): how many nights the stick can keep archiving with the network down.
 # Offline nothing is compacted (the local release needs a verified Proton copy), so each night adds about one
@@ -581,6 +593,7 @@ if [[ "$SYNC" == 1 && -n "$BACKUP_TARGET" ]]; then
       pdir="/run/user/$(id -u)/ctdc-proton.$$"
       plog="${STATE}/proton-sync.last.log"
       rm -f "$VERIFIED_MANIFEST"        # a manifest left by an earlier run never counts
+      must_args=(); [[ -s "${STATE}/must-send.list" ]] && must_args=(--must-send-list "${STATE}/must-send.list")
       set +e
       bash "$(dirname "$0")/proton_session.sh" open "$PROTON_SESSION" "$pdir"; prc=$?
       if (( prc == 0 )); then
@@ -589,7 +602,7 @@ if [[ "$SYNC" == 1 && -n "$BACKUP_TARGET" ]]; then
           python3 "$(dirname "$0")/proton_sync.py" --repo "$BACKUP_REPO" --remote "$PROTON_REMOTE" \
             --cli "$PROTON_CLI" --cli-sha512 "$PROTON_CLI_SHA512" --avg-cap-mb "$BW_SOFT" \
             --max-hours "$PROTON_MAX_HOURS" --verify --hash-cache "${STATE}/proton-sha1-cache.json" \
-            --manifest-out "$VERIFIED_MANIFEST" "${stop_args[@]}" </dev/null 2>&1 | tee "$plog"
+            --manifest-out "$VERIFIED_MANIFEST" "${stop_args[@]}" "${must_args[@]}" </dev/null 2>&1 | tee "$plog"
         prc=${PIPESTATUS[0]}
         # the CLI refreshes its session while it works: always keep the refreshed one
         bash "$(dirname "$0")/proton_session.sh" save "$PROTON_SESSION" "$pdir" \
@@ -602,7 +615,7 @@ if [[ "$SYNC" == 1 && -n "$BACKUP_TARGET" ]]; then
       [[ "$sum_json" == \{*\} ]] || sum_json=null
       case "$prc" in
         0) python3 "$LEDGER_PY" append sync --json "{\"target\": \"${PROTON_REMOTE}\", \"tool\": \"proton-cli\", \"archive\": \"${archive}\", \"ok\": true, \"verified\": true, \"proton_sync\": ${sum_json}}" >/dev/null
-           RELEASE_VERIFIED_IN="${PROTON_REMOTE}" ;;
+           RELEASE_VERIFIED_IN="${PROTON_REMOTE}"; rm -f "${STATE}/must-send.list" ;;
         5) log "the uplink turned metered during the sync; finishing with rclone at the metered cap"; SYNC_VIA_RCLONE=1 ;;
         *) python3 "$LEDGER_PY" append sync --json "{\"target\": \"${PROTON_REMOTE}\", \"tool\": \"proton-cli\", \"archive\": \"${archive}\", \"ok\": false, \"exit\": ${prc}, \"proton_sync\": ${sum_json}}" >/dev/null
            release_skipped "sync or hash run did not pass (proton_sync exit ${prc})"
@@ -656,5 +669,13 @@ elif [[ "$SYNC_VIA_RCLONE" == 1 ]]; then
   release_skipped "the rclone path runs no sha1 hash run"
 else
   release_skipped "no verified off-box copy this run (sync off, held, or no target)"
+fi
+# 2026-12-24 (operator: must-send before discard): which feed spool files are now in a Borg archive AND a verified
+# Proton upload (scripts/backup/feed_spool_confirm.py writes CONFIRMED.json; the poller deletes nothing without it).
+# LOCAL ONLY and failed syncs confirm nothing. A failure here never fails the backup.
+if [[ -d "$FEED_SPOOL_DIR" ]]; then
+  log "$(podman unshare env BORG_PASSCOMMAND="$BORG_PASSCOMMAND" BORG_REPO="$BORG_REPO" BACKUP_LEDGER="${BACKUP_LEDGER:-$STATE/ledger.jsonl}" \
+    python3 "${REPO_DIR}/scripts/backup/feed_spool_confirm.py" --spool "$FEED_SPOOL_DIR" --borg-list </dev/null 2>&1 | tail -n 1 \
+    || echo 'feed-spool-confirm: failed (nothing confirmed; the spool stays)')"
 fi
 python3 "$LEDGER_PY" verify

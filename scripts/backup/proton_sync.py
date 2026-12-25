@@ -20,6 +20,10 @@ What it does (one pass, safe to rerun):
      written) is compared with the sha1 Proton recorded for it. A file missing there, with a different sha1, or
      with none recorded (rclone-era uploads) is uploaded once more and checked again. --manifest-out writes the
      verified {path: sha1} map; ctdi-backup.sh lets `borg compact` delete local files only when this passes.
+  6. --must-send-list FILE (2026-12-24, operator: must-send before discard): repository files named there (one
+     relative path per line, normally the data segments of the newest archive, which hold the feed spool) are
+     uploaded FIRST, and the --max-hours budget does not stop the pass while one of them is still pending. The
+     stall check, the metered stop and every refusal still apply. Index files still go last.
 Lock files (lock.exclusive, lock.roster) are never copied. Paths and sizes are logged; never a node id, an
 account name or anything from the session.
 
@@ -257,6 +261,24 @@ def order_key(rel: str) -> tuple:
     return (2 if last else 1, rel)
 
 
+def read_must_send(path: str | None) -> set[str]:
+    """Repository paths from --must-send-list; an unreadable or missing list is an empty set (a normal sync)."""
+    if not path:
+        return set()
+    try:
+        return {l.strip() for l in Path(path).read_text().splitlines() if l.strip() and not l.startswith("#")}
+    except OSError:
+        log(f"must-send list {path} not readable; normal order")
+        return set()
+
+
+def must_send_first(todo: list[str], must: set[str]) -> list[str]:
+    """The must-send DATA files first (segment order), then the rest in their order. Meta files stay last even when
+    listed: a new index must never point at segments that are not uploaded yet."""
+    first = [r for r in todo if r in must and r.startswith("data/")]
+    return first + [r for r in todo if r not in first]
+
+
 def ensure_folders(cli: Cli, root: str, rel_dir: str, known: set[str]) -> None:
     if rel_dir in known:
         return
@@ -282,6 +304,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--stop-if-iface", action="append", default=[], help="stop (exit 5) if the default route uses it")
     ap.add_argument("--unsized", choices=("upload", "skip"), default="upload",
                     help="a remote file with no claimed size: upload it again (default) or count it as present")
+    ap.add_argument("--must-send-list", help="file of repository paths to upload first, not stopped by --max-hours")
     ap.add_argument("--dry-run", action="store_true")
     a = ap.parse_args(argv)
     t0 = time.monotonic()
@@ -304,6 +327,10 @@ def main(argv: list[str] | None = None) -> int:
             todo = sorted((r for r, s in local.items() if r not in remote or remote[r] not in (None, s)), key=order_key)
         else:
             todo = sorted((r for r, s in local.items() if remote.get(r) != s), key=order_key)
+        must = read_must_send(a.must_send_list)
+        if must:
+            todo = must_send_first(todo, must)
+            summary["must_send"] = sum(1 for r in todo if r in must)
         summary["remote_unsized"] = unsized
         summary["remote_only"] = sum(1 for r in remote if r not in local)
         summary["skipped"] = len(local) - len(todo)
@@ -319,7 +346,7 @@ def main(argv: list[str] | None = None) -> int:
                 metered = True
                 break
             now = time.monotonic()
-            if now - t0 > a.max_hours * 3600:
+            if now - t0 > a.max_hours * 3600 and rel not in must:
                 log(f"time budget of {a.max_hours} h used up; stopping (incomplete)")
                 break
             if now - last_progress > a.stall_min * 60:

@@ -141,12 +141,28 @@ _ITWS_NS = {
     "wx":   "http://www.faa.aero/wx/1.0",
 }
 
-# DC-area site codes only -- ITWS turned out to be a NATIONWIDE feed (real
-# captures show CLE, SLC, etc. in product_header_airports), not scoped to
+# DC-area site codes -- ITWS turned out to be a NATIONWIDE feed (real
+# captures show sites outside DC in product_header_airports), not scoped to
 # DCA/IAD/BWI as originally assumed. All three DC-area sites happen to have
 # 3-letter IATA codes identical to their ICAO minus the K (DCA, IAD, BWI),
 # so plain 3-letter equality works without needing a lookup table.
+# 2026-12-24 (operator: nationwide parsers): no longer a gate. Every site is parsed and stored (itws_alerts and
+# the recorded products); pushes go only to tiers 1-3 (common.airport_priority.ALERT_TIERS). The raw
+# per-generation rows (itws_forecast_accuracy) of a national site leave the database only through
+# common.feed_retention (spool, Borg + Proton confirmation, then delete). Kept as the tier-1 reference set.
 ITWS_AIRPORTS = frozenset({"KDCA", "KIAD", "KBWI"})
+
+
+def itws_alerts_for(airport: str | None) -> bool:
+    """2026-12-24: True when an ITWS push may go out for this site: tiers 1-3 only (dc_metro, learned with the
+    active watches' airports, top_into_dc). A national site is stored, never pushed."""
+    if airport in ITWS_AIRPORTS:
+        return True
+    try:
+        from common import airport_priority as ap
+        return ap.in_priority(airport)
+    except Exception:   # noqa: BLE001
+        return False
 
 # Severity threshold above which we fire an ntfy alert (used by the legacy
 # alert-shaped path below; per-product handlers mostly decide their own
@@ -739,8 +755,8 @@ def parse_itws_message(xml_bytes: bytes) -> list[dict]:
     (itws_msg > product_header > product_msg_name routing key).
 
     Returns list of alert dicts: {airport, product_type, severity, detail,
-    valid_time, expires_time, raw_json}. Filtered to DCA/IAD/BWI only
-    (ITWS is nationwide; see ITWS_AIRPORTS docstring above).
+    valid_time, expires_time, raw_json}. Every site (2026-12-24: nationwide;
+    pushes are tiered in check_itws_alerts, see itws_alerts_for).
 
     Every product currently in _PRODUCT_HANDLERS returns a result even when
     quiet (severity 0, "clear"/"none" detail) -- this keeps itws_alerts
@@ -771,8 +787,18 @@ def parse_itws_message(xml_bytes: bytes) -> list[dict]:
         return []
 
     airport = _norm_airport(_child_text(product_header, "product_header_airports"))
-    if airport not in ITWS_AIRPORTS:
+    if not airport:
         return []
+    # 2026-12-24: ITWS_SCOPE=priority is the load fallback: only tiers 1-3 are parsed (measured 12-24: about 1.9
+    # million ITWS messages a day nationwide, and the precipitation products decode a run-length grid each).
+    # Default "all" (the operator's nationwide rule).
+    if os.environ.get("ITWS_SCOPE", "all").strip().lower() == "priority" and not itws_alerts_for(airport):
+        return []
+    try:
+        from common import feed_retention
+        feed_retention.count("itws", airport, 1)
+    except Exception:   # noqa: BLE001
+        pass
 
     handler = _PRODUCT_HANDLERS.get(product_name)
     recorder = _RECORDING_HANDLERS.get(product_name)
@@ -994,6 +1020,8 @@ def check_itws_alerts(alerts: list[dict]) -> None:
         if sev < ITWS_ALERT_SEVERITY:
             continue
         airport = a["airport"]
+        if not itws_alerts_for(airport):
+            continue          # 2026-12-24: a national site is stored, not pushed
         product_type = a["product_type"]
         detail = a.get("detail") or product_type
         dedup_key = f"{airport}:{product_type}"

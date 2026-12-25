@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily rebuild of the airport tier file (common.airport_priority)
+
+[Timer]
+# Daily, early morning Eastern, inside the quiet window; Persistent catches a missed day.
+OnCalendar=*-*-* 09:35:00 UTC
+Persistent=true
+RandomizedDelaySec=10min
+
+[Install]
+WantedBy=timers.target

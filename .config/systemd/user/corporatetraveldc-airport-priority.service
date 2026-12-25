@@ -1,0 +1,16 @@
+[Unit]
+Description=Rebuild the stamped airport tier file (learned, top_into_dc) for common.airport_priority, read-only (2026-12-24)
+OnFailure=corporatetraveldc-unit-failure-notify@%n.service
+
+[Service]
+Type=oneshot
+Slice=production.slice
+Nice=15
+MemoryMax=512M
+MemorySwapMax=0
+TimeoutStartSec=5400
+WorkingDirectory=/opt/corporatetraveldc/private/ctdi-dispatch-internal
+# Waits for load headroom first (the bar follows the measured baseline, scripts/load-baseline.py); then two
+# SELECT-only reads (flight_movements 14 days, the watch tables) and one small JSON write.
+ExecStartPre=/opt/corporatetraveldc/private/ctdi-dispatch-internal/scripts/relay-wait-load.sh
+ExecStart=/opt/corporatetraveldc/private/ctdi-dispatch-internal/scripts/with-dispatch-env.sh python3 -B /opt/corporatetraveldc/private/ctdi-dispatch-internal/scripts/airport-priority-build.py

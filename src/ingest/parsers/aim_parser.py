@@ -256,7 +256,19 @@ def _get_facility_filter() -> frozenset[str]:
     """
     cfg = ingest_config.NotamConfig()
     extra = frozenset(f.upper() for f in cfg.facility_filter if f.strip())
-    return _PERMANENT_AIRPORTS | extra
+    return _PERMANENT_AIRPORTS | extra | _priority_airports()
+
+
+def _priority_airports() -> frozenset[str]:
+    """2026-12-24 (operator: nationwide parsers): the tier 1-3 airports (common.airport_priority: dc_metro,
+    learned with the active watches' airports, top_into_dc) join the watch set in the K form this parser matches.
+    The extra DC fields above stay. Without the tier file this is the DC metro set only. Never raises."""
+    try:
+        from common import airport_priority as ap
+        codes = ap.priority_codes() | ap.watched()[0]
+        return frozenset(ap.icao(c) for c in codes if c)
+    except Exception:   # noqa: BLE001
+        return frozenset()
 
 
 # ── TFR authority priority (2026-10-05, operator) ─────────────────────────────

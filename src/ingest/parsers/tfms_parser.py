@@ -3557,13 +3557,35 @@ _DICE_ALERT_DEDUP = PushDedup("tfms_dice_alerts", dedup_secs=3600)
 _DICE_DC_AIRPORTS = frozenset({"DCA", "IAD", "BWI"})
 
 
+def _dice_alerts_for(airport: str) -> bool:
+    """2026-12-24 (operator: nationwide parsers): a DICE change pushes for tiers 1-3 (common.airport_priority:
+    dc_metro, learned with the active watches' airports, top_into_dc); every airport is still stored."""
+    if airport in _DICE_DC_AIRPORTS:
+        return True
+    try:
+        from common import airport_priority as ap
+        return ap.in_priority(airport)
+    except Exception:   # noqa: BLE001
+        return False
+
+
+def _dice_priority(airport: str) -> int:
+    """3 for dc_metro and learned (as before for DC), 2 for top_into_dc."""
+    try:
+        from common import airport_priority as ap
+        return 3 if ap.tier_for(airport, ap.watched()[0]) in ap.HIGH else 2
+    except Exception:   # noqa: BLE001
+        return 3
+
+
 def _handle_dice(fi_message: ET.Element) -> list[dict]:
     """DICE (244 a week): de-icing status per airport. Structure from the redacted census samples:
         fiMessage[msgType=DICE, sourceFacility, sourceTimeStamp, refresh?] > deicingMessage
           > eventTime, entryTime, facility, airport (3-letter), status (a code; "2" in every sample so
             far -- the code's meaning is not yet confirmed, so it is stored raw), remarks
     Write on change (the last value per airport is kept in memory, so a refresh of the same status is no
-    write). A change at a DC airport fires one nas alert; elsewhere it is stored only."""
+    write). A change at a tier 1-3 airport fires one nas alert (2026-12-24; was: DC airports only), at its
+    tier's priority; elsewhere it is stored only."""
     dm = _find_child(fi_message, "deicingMessage")
     if dm is None:
         return []
@@ -3584,7 +3606,7 @@ def _handle_dice(fi_message: ET.Element) -> list[dict]:
                                       fi_message.get("sourceFacility"))
     except Exception as e:
         log.error("tfms: DICE write failed for %s: %s", airport, e)
-    if airport in _DICE_DC_AIRPORTS and prev is not None and prev[0] != status:
+    if prev is not None and prev[0] != status and _dice_alerts_for(airport):
         dedup_key = content_hash(f"dice:{airport}")
         content_key = content_hash(f"{status}")
         if _DICE_ALERT_DEDUP.should_push(dedup_key, content_key):
@@ -3593,7 +3615,7 @@ def _handle_dice(fi_message: ET.Element) -> list[dict]:
                 fire_family_alert("tfms", "tfms_dice", airport, f"De-icing status change — {airport}",
                                   f"{airport}: de-icing status {prev[0] or '?'} -> {status or '?'}"
                                   + (f" ({remarks})" if remarks else ""),
-                                  f"{airport} de-icing {status}", base_priority=3)
+                                  f"{airport} de-icing {status}", base_priority=_dice_priority(airport))
                 _DICE_ALERT_DEDUP.record(dedup_key, content_key)
             except Exception as e:
                 log.error("tfms: DICE alert failed for %s: %s", airport, e)

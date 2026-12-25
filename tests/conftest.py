@@ -204,6 +204,11 @@ def _isolate_alert_state_files(monkeypatch, tmp_path):
         monkeypatch.delenv(k, raising=False)
     monkeypatch.setenv("WAYBACK_LEDGER", str(tmp_path / "wayback-saves.jsonl"))
     monkeypatch.setenv("WAYBACK_STATE", str(tmp_path / "wayback-state.json"))
+    # 2026-12-24 (nationwide parsers): the feed spool (common.feed_retention) never touches the live folder in a test,
+    # and the watched-airport cache never carries one test's watches into the next.
+    from common import airport_priority as _ap, feed_retention as _fr
+    monkeypatch.setattr(_fr, "SPOOL_DIR", tmp_path / "feed-spool")
+    monkeypatch.setattr(_ap, "_WATCHED", {"at": 0.0, "data": (frozenset(), frozenset())})
 
 
 @pytest.fixture(autouse=True)

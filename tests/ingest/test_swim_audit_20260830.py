@@ -189,16 +189,18 @@ def test_apds_dispatcher_ignores_other_roots():
     assert parse_tdes_apds_message(b"not xml at all") is None
 
 
-def test_apds_handle_scopes_to_dc_area():
-    """Non-DC, non-watchlisted records must not be stored (nationwide
-    stream, bounded growth). DB layer + watchlist are mocked -- storage
-    behavior only."""
+def test_apds_handle_stores_every_airport():
+    """SUPERSEDED 2026-12-24 (operator: nationwide parsers). Was: non-DC,
+    non-watchlisted records are not stored. Now every airport's RVR is
+    stored; national raw history leaves only through common.feed_retention
+    (spool, Borg + Proton confirmation, then delete). DB layer mocked --
+    storage behavior only."""
     from ingest.parsers import smes_parser
     rec = smes_parser.parse_tdes_apds_message(_load("RVRDataUpdateMessage_0.xml"))
     assert rec["airport"] == "KFSD"  # not DC
     with patch("common.db_swim.upsert_stdds_rvr") as up:
-        assert smes_parser.handle_tdes_apds_record(rec) is False
-        up.assert_not_called()
+        assert smes_parser.handle_tdes_apds_record(rec) is True
+        assert up.call_count == 2
     rec["airport"] = "KIAD"
     with patch("common.db_swim.upsert_stdds_rvr") as up:
         assert smes_parser.handle_tdes_apds_record(rec) is True

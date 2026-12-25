@@ -5588,6 +5588,19 @@ def _extract_aircraft_position(flight) -> dict:
 _DC_AREA_AIRPORTS = ("KDCA", "DCA", "KIAD", "IAD", "KBWI", "BWI")
 
 
+def _plan_lookup_airports() -> tuple:
+    """2026-12-24 (operator: nationwide parsers): the destinations get_flight_plan_by_callsign prefers when it has
+    no destination_hint: tier 1 (_DC_AREA_AIRPORTS) and tier 2 (common.airport_priority learned, plus the active
+    watches' airports), both code forms. Tier 1 alone without the tier file. Never raises."""
+    try:
+        from common import airport_priority as ap
+        lst = ap.lists()
+        extra = ap.forms(lst["learned"] | ap.watched()[0])
+        return tuple(_DC_AREA_AIRPORTS) + tuple(sorted(extra - set(_DC_AREA_AIRPORTS)))
+    except Exception:   # noqa: BLE001
+        return _DC_AREA_AIRPORTS
+
+
 def get_flight_plan_by_callsign(callsign: str, destination_hint: str | None = None) -> dict | None:
     """Confirmed flight-plan details from FAA FDPS (SWIM/SFDPS FIXM feed),
     keyed by ICAO callsign (e.g. 'UAL2185' -> airline='UAL', flight_num='2185').
@@ -5664,7 +5677,8 @@ def get_flight_plan_by_callsign(callsign: str, destination_hint: str | None = No
             # ~04:00-05:00Z most nights but 22:00-00:30Z on others) --
             # anything older falls through to the plain latest-row query
             # below, same as if no DC-bound row existed.
-            placeholders = ",".join("?" * len(_DC_AREA_AIRPORTS))
+            prefer = _plan_lookup_airports()
+            placeholders = ",".join("?" * len(prefer))
             cutoff = time.time() - 20 * 3600
             row = c.execute(f"""
                 SELECT * FROM flight_events
@@ -5673,7 +5687,7 @@ def get_flight_plan_by_callsign(callsign: str, destination_hint: str | None = No
                   AND COALESCE(status, '') != 'expired'
                 ORDER BY (status != 'cancelled') DESC, updated_at DESC
                 LIMIT 1
-            """, (airline, flight_num, *_DC_AREA_AIRPORTS, cutoff)).fetchone()
+            """, (airline, flight_num, *prefer, cutoff)).fetchone()
         if not row:
             row = c.execute("""
                 SELECT * FROM flight_events
@@ -7607,11 +7621,45 @@ def _oooi_authority_check(phase: str, source: str, lock: dict) -> tuple[bool, st
 _OOOI_PHASE_ORDER = ["pre_departure", "out", "off", "on", "in"]
 _OOOI_ADSB_SOURCES = frozenset({"adsb", "local_adsb", "dump1090"})
 _SMES_AIRPORTS = frozenset({"KDCA", "KIAD", "KBWI"})     # mirrors ingest/parsers/smes_parser.SMES_AIRPORTS
+_SMES_SEEN: dict = {"at": 0.0, "set": frozenset()}
+
+
+def _smes_seen_airports() -> frozenset:
+    """Airports with an ASDE-X surface event in the last 2 days (surface_movement_events), cached an hour; empty on
+    an error."""
+    if time.time() - _SMES_SEEN["at"] < 3600:
+        return _SMES_SEEN["set"]
+    got: set[str] = set()
+    try:
+        with conn() as c:
+            for r in c.execute("SELECT DISTINCT airport FROM surface_movement_events WHERE last_seen > ?",
+                               (_iso_cutoff(2),)).fetchall():
+                a = str(dict(r).get("airport") or "").upper()
+                if a:
+                    got.add(a)
+    except Exception as e:   # noqa: BLE001
+        log.debug("smes coverage read failed (%s)", type(e).__name__)
+    _SMES_SEEN.update(at=time.time(), set=frozenset(got))
+    return _SMES_SEEN["set"]
 
 
 def _smes_covers(airport: str | None) -> bool:
+    """True where the SWIM surface feed observes this airport's milestones. 2026-12-24 (operator: nationwide parsers):
+    the tier 1 airports, plus a tier 2-3 airport (common.airport_priority) where ASDE-X surface events were seen in
+    the last 2 days. A tier 2-3 airport without ASDE-X (an international or small one) is NOT covered: there the
+    airline's own times still count, since no SWIM surface observation exists to defer to."""
     a = (airport or "").strip().upper()
-    return bool(a) and (a in _SMES_AIRPORTS or ("K" + a) in _SMES_AIRPORTS)
+    if not a:
+        return False
+    if a in _SMES_AIRPORTS or ("K" + a) in _SMES_AIRPORTS:
+        return True
+    try:
+        from common import airport_priority as ap
+        if not ap.in_priority(a):
+            return False
+        return bool(ap.forms([a]) & _smes_seen_airports())
+    except Exception:   # noqa: BLE001
+        return False
 
 
 def init_db_v40() -> None:
@@ -8414,7 +8462,20 @@ def upsert_surface_movement_event(track_id: str, airport: str, callsign: str | N
 # surface_movement_events keeps only a track's LATEST event, so a ramp exit is
 # overwritten by the takeoff. The time-fidelity research needs both. DC
 # airports and OOOI-relevant events only; one row per distinct event.
+# 2026-12-24 (operator: nationwide parsers): tier 1 here; append_surface_event_log also logs every tier 2-3 airport
+# (common.airport_priority, the active watches' airports included). A national airport's events stay in
+# surface_movement_events (stored for every airport) but not in this 120-day research log.
 SURFACE_EVENT_LOG_AIRPORTS = frozenset({"KDCA", "KIAD", "KBWI"})
+
+
+def _surface_event_log_in_scope(airport: str | None) -> bool:
+    if airport in SURFACE_EVENT_LOG_AIRPORTS:
+        return True
+    try:
+        from common import airport_priority as ap
+        return bool(airport) and ap.in_priority(airport)
+    except Exception:   # noqa: BLE001
+        return False
 SURFACE_EVENT_LOG_EVENTS = frozenset({"spotout", "runwayin", "runwayout", "off", "on", "spotin"})
 _SURFACE_EVENT_LOG_DDL = """
 CREATE TABLE IF NOT EXISTS surface_event_log (
@@ -8441,7 +8502,7 @@ def append_surface_event_log(record: dict) -> bool:
     global _surface_event_log_ready
     from common import db_backend
     airport, event, et = record.get("airport"), (record.get("event") or "").lower(), record.get("event_time")
-    if airport not in SURFACE_EVENT_LOG_AIRPORTS or event not in SURFACE_EVENT_LOG_EVENTS or not et:
+    if not _surface_event_log_in_scope(airport) or event not in SURFACE_EVENT_LOG_EVENTS or not et:
         return False
     with conn() as c:
         if not _surface_event_log_ready and db_backend.backend() != "postgres":
