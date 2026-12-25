@@ -121,6 +121,10 @@ def explain(r):
         "ledger-promote": (f"A VAULT MASTER PROMOTION: {r.get('command_pattern')}. The entries listed below are appended, verbatim, to the end of that master.",
                            "Read the entry list below (ids and headings). Approve if they belong in the master; to leave one out, deny and run vault-master-promote.py drop --id <id>.",
                            "APPROVE: the next sentinel run (within 3 h) appends exactly these entries; nothing in the master is edited or removed. DENY: they stay filed as contributions, out of the master, and are not asked again."),
+        # (operator 2026-12-24) scripts/licence-issue.py: one CTDI Dispatch licence key or refresh token
+        "licence-issue": (f"A LICENCE ISSUE: {r.get('command_pattern')}. The text below names the holder, class, term, capabilities and machine fingerprint.",
+                          "Read the holder, the class and the use statement. Approve only if the use matches the class and a check-in (if listed) passed its tamper checks.",
+                          "APPROVE: licence-issue.py may write exactly this key or refresh token once; you send it by email. DENY or let it expire: nothing is issued."),
         "sudo": ("A privileged (sudo) command on the host.", "Read the exact command below before signing.",
                  "APPROVE: that exact command may run once. DENY: it does not run."),
         # (operator 2026-10-16)

@@ -307,9 +307,23 @@ def require_admin(action: str):
             action, tier.value, token_prefix,
             request.client.host if request.client else None, detail,
         )
+        # 2026-12-24 (operator): licence key phase 1, report only. Count one use of the api capability and log the
+        # verdict. It never blocks (docs/LICENCE_KEYS.md).
+        report_usage("admin_action")
         return tier
 
     return _dep
+
+
+def report_usage(usage_type: str) -> None:
+    """Licence key phase 1 (2026-12-24): log the licence verdict for the capability of usage_type and count one
+    use. REPORT ONLY: it never raises, never blocks and never changes a response. The privacy guards are never
+    behind the key."""
+    try:
+        from common import licence
+        licence.report(usage_type)
+    except Exception:  # noqa: BLE001 -- a licence problem must never change an authorization result
+        pass
 
 
 def _token_prefix(user: str) -> str:

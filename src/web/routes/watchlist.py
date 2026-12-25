@@ -26,7 +26,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
-from auth.auth import Tier, require_admin, require_tier, resolve_withheld
+from auth.auth import Tier, report_usage, require_admin, require_tier, resolve_withheld
 from common import db
 from common.flight_instance import FDPS_OCCURRENCE_WINDOW_H, watch_id_date
 from shared.watchlist import _fire_ntfy_dual, PERMANENT_WATCHLIST_DIR
@@ -373,6 +373,7 @@ async def add_flight_watchlist(
     tier: Tier = Depends(require_admin("watchlist.flight.add")),
 ) -> JSONResponse:
     """Add a transient flight watchlist entry. Admin required."""
+    report_usage("watch_add_flight")   # licence key phase 1 (2026-12-24): report only, never blocks
     ident = body.identifier.strip().upper()
     if not ident:
         raise HTTPException(400, "identifier is required")
@@ -723,6 +724,7 @@ async def add_train_watchlist(
     tier: Tier = Depends(require_admin("watchlist.train.add")),
 ) -> JSONResponse:
     """Add a transient train watchlist entry. Admin required."""
+    report_usage("watch_add_train")   # licence key phase 1 (2026-12-24): report only, never blocks
     ident = body.identifier.strip()
     if not ident:
         raise HTTPException(400, "identifier is required")
@@ -800,6 +802,7 @@ async def add_vessel_watchlist(
     tier: Tier = Depends(require_admin("watchlist.vessel.add")),
 ) -> JSONResponse:
     """Add a transient vessel (yacht/cruise ship) watchlist entry by MMSI. Admin required."""
+    report_usage("watch_add_vessel")   # licence key phase 1 (2026-12-24): report only, never blocks
     ident = body.identifier.strip()
     if not ident:
         raise HTTPException(400, "identifier (MMSI) is required")
@@ -992,6 +995,7 @@ async def add_flight_watchlist_batch(
     tier: Tier = Depends(require_admin("watchlist.flight.add_batch")),
 ) -> JSONResponse:
     """Add multiple transient flight watchlist entries. Admin required."""
+    report_usage("watch_add_flight_batch")   # licence key phase 1 (2026-12-24): report only, never blocks
     now = _now_iso()
     added: list[dict] = []
     errors: list[str] = []
@@ -1089,6 +1093,7 @@ async def add_train_watchlist_batch(
     tier: Tier = Depends(require_admin("watchlist.train.add_batch")),
 ) -> JSONResponse:
     """Add multiple transient train watchlist entries. Admin required."""
+    report_usage("watch_add_train_batch")   # licence key phase 1 (2026-12-24): report only, never blocks
     now = _now_iso()
     added: list[dict] = []
     errors: list[str] = []
@@ -1225,6 +1230,7 @@ async def add_permanent_watchlist_batch(
     Existing entries (by id) are skipped — no duplicates, no overwrites.
     Admin required.
     """
+    report_usage("watch_add_permanent_batch")   # licence key phase 1 (2026-12-24): report only, never blocks
     flight_dicts = [f.model_dump() for f in body.flights]
     train_dicts = [t.model_dump() for t in body.trains]
     vessel_dicts = [v.model_dump() for v in body.vessels]

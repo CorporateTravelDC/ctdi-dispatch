@@ -60,7 +60,8 @@ APPROVAL_KINDS = ("sudo", "council", "council-close", "connector-link", "connect
                   "captive-portal-release",  # (operator 2026-11-27): release a device the DNS leak watch holds after an off-tunnel episode, scripts/captive-release-gate.py
                   "device-access",  # (operator 2026-11-28): device lockdown thaw, a device unlock, a lockdown pass; scripts/device-release-gate.py
                   "radio-tx",     # (operator 2026-11-27): one attended amateur transmit session, scripts/radio/radio_tx_gate.py
-                  "ledger-promote")  # (operator 2026-12-23): append one batch of filed entries to a vault master, scripts/vault-master-promote.py
+                  "ledger-promote",  # (operator 2026-12-23): append one batch of filed entries to a vault master, scripts/vault-master-promote.py
+                  "licence-issue")   # (operator 2026-12-24): issue one CTDI Dispatch licence key or refresh token, scripts/licence-issue.py
 COUNCIL_MODES = ("council", "arena")
 COUNCIL_APPROVAL_TTL_S = 24 * 3600
 WORKSPACE_ROOT = "01-Sources/personal-notes/Series"
@@ -244,6 +245,10 @@ APPROVAL_TTL_POLICY = {
     # removed), the box raises it, one is pending per master (vault-master-promote reuses it), and the signature
     # still needs a human approver key over the exact request.
     "ledger-promote": (315360000, 315360000, 315360000),
+    # (operator 2026-12-24): one licence key or refresh token for one request (scripts/licence-issue.py). The operator
+    # raises it when ready to sign, so it waits 1 h by default and 4 h at most, inside the platform cap. An allow
+    # binds the exact request, check-in, kind and term (command sha256). The requester never signs its own.
+    "licence-issue": (3600, 600, 14400),
 }
 # 2026-12-23 (operator): kinds whose request waits until it is resolved (backup-sync, ledger-promote). Their TTL is 10 years, written as an ordinary
 # integer expires_at, so the signed canonical text and expiry-on-read keep working unchanged. Every other kind keeps
