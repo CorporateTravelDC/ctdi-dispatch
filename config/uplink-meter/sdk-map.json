@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "note": "Starter SDK map for the uplink meter (operator 2026-12-24). Each entry is one SDK: the owner of a set of destination domain suffixes. A suffix matches itself and every subdomain. The longest matching suffix wins. shared=true marks a big cloud or CDN that serves many owners: bytes to its addresses cannot be split by owner on the box. category: first-party (an app vendor's own domains), shared-cloud, cover (video and streaming downloads), or any other word (counted as other-known). This list is short on purpose. The operator extends it. The per-app tool in the agentic repo ships a fuller map in the same shape, and that file can replace this one. Rerun apply.sh --install after a change.",
+  "entries": [
+    {"id": "uber", "name": "Uber apps and SDKs", "owner": "Uber", "category": "first-party", "shared": false,
+     "domains": ["uber.com", "ubercdn.net", "uberinternal.com", "uber.net", "ubr.to"]},
+    {"id": "aws", "name": "Amazon Web Services", "owner": "Amazon", "category": "shared-cloud", "shared": true,
+     "domains": ["amazonaws.com"]},
+    {"id": "cloudfront", "name": "Amazon CloudFront", "owner": "Amazon", "category": "shared-cloud", "shared": true,
+     "domains": ["cloudfront.net"]},
+    {"id": "google-cloud", "name": "Google APIs and cloud storage", "owner": "Google", "category": "shared-cloud",
+     "shared": true, "domains": ["googleapis.com", "gstatic.com", "googleusercontent.com"]},
+    {"id": "akamai", "name": "Akamai", "owner": "Akamai", "category": "shared-cloud", "shared": true,
+     "domains": ["akamaiedge.net", "akamaized.net"]},
+    {"id": "cloudflare", "name": "Cloudflare", "owner": "Cloudflare", "category": "shared-cloud", "shared": true,
+     "domains": ["cloudflare.com"]},
+    {"id": "fastly", "name": "Fastly", "owner": "Fastly", "category": "shared-cloud", "shared": true,
+     "domains": ["fastly.net"]},
+    {"id": "azure", "name": "Microsoft Azure CDN and storage", "owner": "Microsoft", "category": "shared-cloud",
+     "shared": true, "domains": ["azureedge.net", "blob.core.windows.net"]},
+    {"id": "youtube", "name": "YouTube video", "owner": "Google", "category": "cover", "shared": false,
+     "domains": ["googlevideo.com", "youtube.com"]},
+    {"id": "netflix", "name": "Netflix video", "owner": "Netflix", "category": "cover", "shared": false,
+     "domains": ["nflxvideo.net", "netflix.com"]}
+  ]
+}

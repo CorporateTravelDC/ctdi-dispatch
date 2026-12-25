@@ -1,22 +1,103 @@
-# config/uplink-meter/uplink-meter.nft -- per-client byte counters for forwarded traffic to/from watched addresses
-# (operator 2026-12-12). Installed to /etc/nftables.d/ctdc-uplink-meter.nft by apply.sh --install.
-# watch4/watch6: addresses answered for watch-domains.txt, filled by meter.py --tick (2 h timeout, refreshed on use).
-# up*/down*: one element per client address, with a byte/packet counter. Counting only, never a verdict: the chain
-# accepts everything, and it hooks forward at filter + 50, after every other forward filter on this box
-# (device-access -30, dns-leak-watch -20, exit-node metered cap -10, encrypted-DNS -9), so it counts only traffic
-# that was let through. Chain names avoid nft keywords ("fwd", "meter").
+# config/uplink-meter/uplink-meter.nft -- per-client byte counters for forwarded traffic, per destination category
+# (operator 2026-12-12; per SDK category 2026-12-24). apply.sh --install installs it as /etc/nftables.d/ctdc-uplink-meter.nft.
+# Counting only, never a verdict: the chain accepts everything. It hooks forward at filter + 50, after every other
+# forward filter on this box (device-access -30, dns-leak-watch -20, exit-node metered cap -10, encrypted-DNS -9). So
+# it counts only traffic that was let through. Chain names avoid nft keywords ("fwd", "meter").
+# 2026-12-24 (operator): count per SDK category, not per company.
+#   Address sets (filled by meter.py --tick from Pi-hole's DNS answers and sdk-map.json, 2 h timeout):
+#     fp4/fp6        first-party: an app vendor's own domains
+#     cloud4/cloud6  shared-cloud: big shared clouds and CDNs (shared=true), and any address that a CNAME chain
+#                    through a shared entry gave
+#     cover4/cover6  cover: video and streaming
+#     other4/other6  other-known: every other category in the map
+#     seen4/seen6    every address in any DNS answer, in the map or not
+#   meter.py puts each mapped address in ONE category set only, so the category counters never count a byte twice.
+#   Counter sets <slot>up4/6 and <slot>down4/6: one element per client address, with a byte/packet counter.
+#   allup*/alldown*: every forwarded byte of each tailnet client to and from addresses outside the tailnet.
+#   meter.py takes "seen" from "all" for the no-hostname bytes (no DNS answer had that address).
+#   The SDK is not in nft. meter.py gives bytes to one SDK only when one SDK held addresses in that category set for
+#   that device in that minute (README "Low and slow").
+# The file loads in place: the first block declares the table, the sets and the base chain (an existing one is kept,
+# with its elements and counters). The flush then empties only the chain, the destroy lines remove the 2026-12-12
+# sets (no rule uses them after the flush), and the second block adds the rules again. So a reload never doubles a
+# rule and never resets a counter that it keeps.
 table inet ctdc_uplink_meter {
-  set watch4 { type ipv4_addr; flags timeout; timeout 2h; }
-  set watch6 { type ipv6_addr; flags timeout; timeout 2h; }
-  set up4 { type ipv4_addr; flags dynamic; counter; size 1024; }
-  set down4 { type ipv4_addr; flags dynamic; counter; size 1024; }
-  set up6 { type ipv6_addr; flags dynamic; counter; size 1024; }
-  set down6 { type ipv6_addr; flags dynamic; counter; size 1024; }
+  set fp4 { type ipv4_addr; flags timeout; timeout 2h; }
+  set fp6 { type ipv6_addr; flags timeout; timeout 2h; }
+  set cloud4 { type ipv4_addr; flags timeout; timeout 2h; }
+  set cloud6 { type ipv6_addr; flags timeout; timeout 2h; }
+  set cover4 { type ipv4_addr; flags timeout; timeout 2h; }
+  set cover6 { type ipv6_addr; flags timeout; timeout 2h; }
+  set other4 { type ipv4_addr; flags timeout; timeout 2h; }
+  set other6 { type ipv6_addr; flags timeout; timeout 2h; }
+  set seen4 { type ipv4_addr; flags timeout; timeout 2h; }
+  set seen6 { type ipv6_addr; flags timeout; timeout 2h; }
+  set fpup4 { type ipv4_addr; flags dynamic; counter; size 1024; }
+  set fpup6 { type ipv6_addr; flags dynamic; counter; size 1024; }
+  set fpdown4 { type ipv4_addr; flags dynamic; counter; size 1024; }
+  set fpdown6 { type ipv6_addr; flags dynamic; counter; size 1024; }
+  set cloudup4 { type ipv4_addr; flags dynamic; counter; size 1024; }
+  set cloudup6 { type ipv6_addr; flags dynamic; counter; size 1024; }
+  set clouddown4 { type ipv4_addr; flags dynamic; counter; size 1024; }
+  set clouddown6 { type ipv6_addr; flags dynamic; counter; size 1024; }
+  set coverup4 { type ipv4_addr; flags dynamic; counter; size 1024; }
+  set coverup6 { type ipv6_addr; flags dynamic; counter; size 1024; }
+  set coverdown4 { type ipv4_addr; flags dynamic; counter; size 1024; }
+  set coverdown6 { type ipv6_addr; flags dynamic; counter; size 1024; }
+  set otherup4 { type ipv4_addr; flags dynamic; counter; size 1024; }
+  set otherup6 { type ipv6_addr; flags dynamic; counter; size 1024; }
+  set otherdown4 { type ipv4_addr; flags dynamic; counter; size 1024; }
+  set otherdown6 { type ipv6_addr; flags dynamic; counter; size 1024; }
+  set seenup4 { type ipv4_addr; flags dynamic; counter; size 1024; }
+  set seenup6 { type ipv6_addr; flags dynamic; counter; size 1024; }
+  set seendown4 { type ipv4_addr; flags dynamic; counter; size 1024; }
+  set seendown6 { type ipv6_addr; flags dynamic; counter; size 1024; }
+  set allup4 { type ipv4_addr; flags dynamic; counter; size 1024; }
+  set allup6 { type ipv6_addr; flags dynamic; counter; size 1024; }
+  set alldown4 { type ipv4_addr; flags dynamic; counter; size 1024; }
+  set alldown6 { type ipv6_addr; flags dynamic; counter; size 1024; }
   chain count_flows {
     type filter hook forward priority filter + 50; policy accept;
-    ip daddr @watch4 update @up4 { ip saddr }
-    ip saddr @watch4 update @down4 { ip daddr }
-    ip6 daddr @watch6 update @up6 { ip6 saddr }
-    ip6 saddr @watch6 update @down6 { ip6 daddr }
+  }
+}
+flush chain inet ctdc_uplink_meter count_flows
+destroy set inet ctdc_uplink_meter watch4
+destroy set inet ctdc_uplink_meter watch6
+destroy set inet ctdc_uplink_meter up4
+destroy set inet ctdc_uplink_meter down4
+destroy set inet ctdc_uplink_meter up6
+destroy set inet ctdc_uplink_meter down6
+destroy set inet ctdc_uplink_meter xwatch4
+destroy set inet ctdc_uplink_meter xwatch6
+destroy set inet ctdc_uplink_meter xup4
+destroy set inet ctdc_uplink_meter xdown4
+destroy set inet ctdc_uplink_meter xup6
+destroy set inet ctdc_uplink_meter xdown6
+table inet ctdc_uplink_meter {
+  chain count_flows {
+    ip daddr @fp4 update @fpup4 { ip saddr }
+    ip saddr @fp4 update @fpdown4 { ip daddr }
+    ip6 daddr @fp6 update @fpup6 { ip6 saddr }
+    ip6 saddr @fp6 update @fpdown6 { ip6 daddr }
+    ip daddr @cloud4 update @cloudup4 { ip saddr }
+    ip saddr @cloud4 update @clouddown4 { ip daddr }
+    ip6 daddr @cloud6 update @cloudup6 { ip6 saddr }
+    ip6 saddr @cloud6 update @clouddown6 { ip6 daddr }
+    ip daddr @cover4 update @coverup4 { ip saddr }
+    ip saddr @cover4 update @coverdown4 { ip daddr }
+    ip6 daddr @cover6 update @coverup6 { ip6 saddr }
+    ip6 saddr @cover6 update @coverdown6 { ip6 daddr }
+    ip daddr @other4 update @otherup4 { ip saddr }
+    ip saddr @other4 update @otherdown4 { ip daddr }
+    ip6 daddr @other6 update @otherup6 { ip6 saddr }
+    ip6 saddr @other6 update @otherdown6 { ip6 daddr }
+    ip daddr @seen4 update @seenup4 { ip saddr }
+    ip saddr @seen4 update @seendown4 { ip daddr }
+    ip6 daddr @seen6 update @seenup6 { ip6 saddr }
+    ip6 saddr @seen6 update @seendown6 { ip6 daddr }
+    ip saddr 100.64.0.0/10 ip daddr != 100.64.0.0/10 update @allup4 { ip saddr }
+    ip daddr 100.64.0.0/10 ip saddr != 100.64.0.0/10 update @alldown4 { ip daddr }
+    ip6 saddr fd7a:115c:a1e0::/48 ip6 daddr != fd7a:115c:a1e0::/48 update @allup6 { ip6 saddr }
+    ip6 daddr fd7a:115c:a1e0::/48 ip6 saddr != fd7a:115c:a1e0::/48 update @alldown6 { ip6 daddr }
   }
 }
