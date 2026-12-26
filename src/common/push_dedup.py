@@ -256,6 +256,10 @@ class PushDedup:
         """Return the raw stored dict for a key (used for numeric wx deltas)."""
         return self._load().get(key, {})
 
+    def all_raw(self) -> dict:
+        """A copy of every stored slot (2026-12-26: the NWS warning store lists its active warnings)."""
+        return dict(self._load())
+
     def set_raw(self, key: str, data: dict) -> None:
         """Store an arbitrary dict for a key; sets ts automatically."""
         self._merge_write(key, {**data, "ts": time.time()})

@@ -40,8 +40,13 @@ def pushes(monkeypatch, tmp_path):
     monkeypatch.setenv("AIRPORT_PRIORITY_FILE", str(p))
     from shared import sector_coalesce as sc
     out = {"wx": [], "family": []}
-    monkeypatch.setattr(ip, "_fire_ntfy_dual", lambda *a, **k: out["wx"].append(a[3]))
-    monkeypatch.setattr(sc, "fire_family_alert", lambda *a, **k: out["family"].append(a[5]) or {})
+    out["direct"] = []
+    monkeypatch.setattr(ip, "_fire_ntfy_dual", lambda *a, **k: out["direct"].append(a))
+    def fam(*a, **k):
+        assert k.get("escalating_only") is False
+        out["family"].append(a[5]); out["wx"].append(a[5])
+        return {}
+    monkeypatch.setattr(sc, "fire_family_alert", fam)
     clock = {"t": 1_000_000.0}
     monkeypatch.setattr(ip.time, "time", lambda: clock["t"])
     out["clock"] = clock
@@ -54,9 +59,9 @@ def feed(pushes, alerts, step=60):
         pushes["clock"]["t"] += step
 
 
-def test_a_countdown_from_20_to_1_pushes_once_on_both_topics(pushes):
+def test_a_countdown_from_20_to_1_pushes_once_and_only_on_the_itws_topics(pushes):
     feed(pushes, [atis(WS, m) for m in range(20, 0, -1)])
-    assert len(pushes["wx"]) == 1 and len(pushes["family"]) == 1
+    assert len(pushes["family"]) == 1 and pushes["direct"] == []    # nothing to wx-alerts
 
 
 def test_a_reset_below_the_peak_does_not_push_and_a_reset_to_the_peak_does(pushes):

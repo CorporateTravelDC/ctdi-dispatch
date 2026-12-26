@@ -160,7 +160,7 @@ def test_itws_national_site_is_parsed_and_not_alerted_top_site_is_alerted(monkey
     monkeypatch.setattr(ip, "_fire_ntfy_dual", lambda *a, **k: pushed.append(a[1]))
     monkeypatch.setattr(sc, "fire_family_alert", lambda *a, **k: family.append(a[2]) or {})
     ip.check_itws_alerts(nat + top)
-    assert family == ["KQCC"] and len(pushed) == 1
+    assert family == ["KQCC"] and pushed == []          # 2026-12-26: ITWS pushes its own topics only
     monkeypatch.setenv("ITWS_SCOPE", "priority")                     # the load fallback: tiers 1-3 only
     assert ip.parse_itws_message(_itws("QDD")) == [] and ip.parse_itws_message(_itws("QCC"))
 

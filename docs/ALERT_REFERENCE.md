@@ -77,11 +77,11 @@ re-fire of 10-13/14 came from hashing a narrative that starts with a fresh
 | `hot-alerts` | `aim_parser` VIP NOTAM (p5); pusher VIP TFR (`hot_push`, p5) and wind ≥ 30 kt CPS NO-GO (`hot_push`, p5); pusher VIP window correction (p4, once, no Pushover; next relay); `route_impact.py` (DC-area VIP TFRs, p5, once per VIP set); ~~`tfr_enrichment.py` (VIP TFR, p5)~~ (corrected 2026-10-15: no VIP push since 2026-10-14, see §6); `board_sweep.py`; `lockdown.sh` (p4); `threat-initiate.sh` (p5); `watchdog.sh` (p5 "System Restart Needed (manual run required)", once per distinct problem; p4 "Full Stack Restart" on a manual `--allow-system-restart` run); ~~`runner-health-watchdog.sh` (p4/p5, also `X-Email`); `net-failover-watchdog.sh`~~ (corrected 2026-10-15: both publish to `ops-health` only; the runner watchdog moved off `hot-alerts` on 2026-09-05) | 4–5 |
 | `tfr-alert` | `fdps_parser` Marine One / VIP callsign (p5, title "POTUS MOVEMENT"); pusher ~~VIP TFR~~ VIP-class TFR (2026-10-18, next relay, tiered: type VIP, or type SECURITY with presidential language, at a protected residence, or in ZDC -- p5, with `hot-alerts`; type SECURITY outside ZDC with only the 49 USC 40103(b)(3) / 14 CFR 99.7 basis -- **p3, `tfr-alert` only**, no `hot-alerts`, no Pushover; title "VIP TFR: <id>" or "SECURITY TFR: <id>"); pusher VIP window correction (p4, next relay); pusher 6/0100 widening correction (p4, once, marker `tfr-security-widen-2026-10-18`, next relay); ~~`tfr_enrichment.py`~~ (corrected 2026-10-15: no longer publishes) | 4–5 |
 | `nas-alerts` | `aim_parser` residual NOTAMs only (p3, ~~`aim_parser.py:482`~~ `aim_parser.py:534`, 2026-10-25) | 3 |
-| `wx-alerts` | `itws_parser` (p4, `:772`); pusher METAR wind/direction change (p3) and a routine update at most hourly while any primary station has wind | 3–4 |
+| `wx-alerts` | ~~`itws_parser` (p4, `:772`)~~ (corrected 2026-12-26: ITWS no longer pushes here) NWS storm-based warnings from `ingest/nws_warnings.py` (TO/EW p5, SV/FF/SQ/DS p4, MA p3) whose polygon holds a tier 1-3 airport, one push for each VTEC event and again only on an escalation; pusher METAR wind/direction change (p3) and a routine update at most hourly while any primary station has wind | 3–5 |
 | `tbfm-alerts` / `tbfm-<zone>` | `tbfm_parser` via `fire_family_alert` (~~`:497`~~ `:428`, `:501`, 2026-10-25) | 2 (+1 escalating) |
 | `tfms-alerts` / `tfms-<zone>` | `tfms_parser` (~~`:603`~~ `:633` RSTR/GDP/GS, ~~`:1501`~~ ~~`:1538`~~ `:1548` APTC, ~~`:1600`~~ ~~`:1637`~~ `:1647` GADV; also `:559`; 2026-10-25) | 3 (+1) |
 | `fdps-alerts` / `fdps-<zone>` | `fdps_parser` (~~`:1841`~~ ~~`:1857`~~ `:1889` watchlist/proximity; ~~`:1184`~~ ~~`:1200`~~ `:1207` alt saturation; ~~`:1391`~~ ~~`:1407`~~ `:1414` diversion continuation; 2026-10-25); `aim_parser` flight restrictions (~~`:472`~~ `:524`, 2026-10-25). Since 2026-10-13 K-prefixed center codes (`KZDC`) normalise, so ZDC restriction NOTAMs reach `fdps-zdc` | 3–5 |
-| `itws-alerts` / `itws-<zone>` | `itws_parser` (`:778`) | 4 (+1) |
+| `itws-alerts` / `itws-<zone>` | `itws_parser` (`:778`); 2026-12-26: the only ITWS topics, behind the episode gate, `escalating_only=False` | 4 (+1) |
 | `aim_fns-alerts` / `aim_fns-<zone>` | `aim_parser` residual (~~`:490`~~ `:542`, 2026-10-25) | 3 (+1) |
 | `stdds-alerts`, ~~`stdds-dca`/`-iad`/`-bwi`, `stdds-<zone>`~~ (corrected 2026-10-15: since 2026-10-13 every tracked airport fires its zone topic `stdds-<zone>`, so DCA/IAD/BWI now reach `stdds-zdc`; per-airport topics exist only in the priority zones zdc, zny, zatl, zob: `stdds-dca`/`-iad`/`-bwi`, `-jfk`/`-lga`/`-ewr`, `-atl`, `-cle`/`-pit`/`-dtw`) | `smes_parser` (`:407` PCT, ~~`:607`~~ `:623` surface, ~~`:1031`~~ `:1048` safety — silenced, ~~`:1283`~~ ~~`:1310`~~ `:1323` taxi; 2026-10-25) | 1–3 |
 | `flight-alerts` | `watchlist_event_hit` (flight entries, incl. `identity_resolved`, OOOI, `departure_overdue`, inbound tracker `inbound_*`, `fdps_tail_change` / `tdes_tail_change` and their `_rejected` notes; §5); web watchlist add/remove; pusher landings (p4); `local_airspace` proximity; `acars_watcher` and `ais_watcher` (`NTFY_TOPIC` default `flight-alerts`; 2026-10-16: `acars_watcher`'s ACARS Drama Jumpseat thread polls only the LADD-filtered list from `GET /api/v1/watchlist/registrations` -- ~~every watched registration from `GET /api/v1/watchlist`~~ -- and polls nothing when that route is unavailable; local UDP and airframes.io matching keep the full set); ingest ACARS flag pushes `acars_tfr_area` / `acars_diversion` for watched flights (2026-10-18, next relay; p4, p5 when VIP-listed; §5) | ~~2–4~~ 2–5 |
@@ -147,12 +147,30 @@ applied, so the tag was on 100% of what reached the phone. Now:
 
 ### ITWS (`itws_parser.py`)
 
-`check_itws_alerts`: severity ≥ `ITWS_ALERT_SEVERITY` (4) → `wx-alerts` p4,
+~~`check_itws_alerts`: severity ≥ `ITWS_ALERT_SEVERITY` (4) → `wx-alerts` p4,
 deduped by `PushDedup("itws-alerts", dedup_secs=1200)` via
 `should_push_periodic()` on `{airport}:{product_type}` — a changed content
 hash fires at once, an unchanged still-active hazard re-fires after 20 min;
 plus
-`fire_family_alert("itws", …, base_priority=4)`.
+`fire_family_alert("itws", …, base_priority=4)`.~~
+
+(corrected 2026-12-26, operator) `check_itws_alerts`: severity ≥ 4 →
+`fire_family_alert("itws", …, base_priority=4, escalating_only=False)`, so
+`itws-alerts` and `itws-<zone>` only. The gate is an episode for each airport
+and family (`atis` = microburst + wind shear, `gust_front`, `storms` = SM SEP +
+hazard text), kept as `ep:<airport>:<family>` in the same state file. The
+countdown minutes and the cell position are not in the key. One push for each
+episode, and again only for a countdown that resets to its peak or higher, a
+higher severity, a closer range, a new ATIS status or a cell count above its
+peak. An episode ends after a clear that holds 3 min or 30 min with no active
+report. No still-active reminder.
+
+Cross-links (`shared/wx_crosslink.py`): an ITWS push adds
+"NWS: <warning> <office> #<ETN> until HH:MMZ (see wx-alerts)" when an active
+NWS warning polygon holds the airport, or comes within 10 nm of the ITWS cell.
+An NWS push on `wx-alerts` adds "ITWS: <airport> <families> (see itws-alerts)"
+when an ITWS episode is open at an airport inside the polygon. Each push is
+complete without the other source.
 
 ### TBFM (`tbfm_parser.py`)
 

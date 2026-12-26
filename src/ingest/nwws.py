@@ -407,6 +407,15 @@ async def run(cfg: NwwsConfig, stop: asyncio.Event, heartbeat: int) -> None:
             # `wfo` the same way is_core_wfo does before the membership
             # check, so a configured wfo_filter gets the identical
             # K-stripping benefit the comment above always claimed it had.
+            # 2026-12-26 (operator): storm-based warnings from ANY office push to wx-alerts when their
+            # polygon holds a tier 1-3 airport (ingest.nws_warnings). This runs before the regional
+            # filter below, which still decides what nws_alerts stores. Cheap: only products with a polygon.
+            if "LAT...LON" in (body or ""):
+                try:
+                    from ingest import nws_warnings
+                    nws_warnings.handle_product(body)
+                except Exception as e:   # noqa: BLE001 -- a warning push never stops the feed
+                    log.error("NWWS storm warning handler error (%s %s): %s", awips, wfo, e)
             w = (wfo or "").upper()
             if len(w) == 4 and w.startswith("K"):
                 w = w[1:]

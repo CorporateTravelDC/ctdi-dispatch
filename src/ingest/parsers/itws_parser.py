@@ -78,7 +78,7 @@ from datetime import datetime, timezone
 
 from common import db
 from common.push_dedup import PushDedup
-from shared.watchlist import _fire_ntfy_dual  # reuse ntfy infra for ITWS alerts
+from shared.watchlist import _fire_ntfy_dual  # noqa: F401 -- kept for callers and tests; ITWS no longer pushes wx-alerts (2026-12-26)
 
 log = logging.getLogger("ingest.parsers.itws")
 
@@ -1121,6 +1121,18 @@ def _itws_episode_decide(ep: dict, a: dict, now: float) -> tuple[bool, dict, str
     return False, rec, ""
 
 
+_RE_CELL = re.compile(r"near (?P<lat>-?\d+(?:\.\d+)?),(?P<lon>-?\d+(?:\.\d+)?)")
+
+
+def _itws_cell_point(detail: str) -> tuple[float, float] | None:
+    """The storm cell position from an SM SEP detail, when ITWS gives it in decimal degrees."""
+    m = _RE_CELL.search(detail or "")
+    if not m:
+        return None
+    lat, lon = float(m.group("lat")), float(m.group("lon"))
+    return (lat, lon) if -90 <= lat <= 90 and -180 <= lon <= 180 else None
+
+
 def _itws_episode_core(ep: dict) -> dict:
     """The fields that change a decision. last_seen alone is refreshed on the touch interval."""
     return {k: ep.get(k) for k in ("open", "first_seen", "off_since", "max_sev", "max_rank",
@@ -1145,11 +1157,10 @@ def check_itws_alerts(alerts: list[dict]) -> None:
     """Fire ntfy for high-severity ITWS alerts (severity >= 4) once per episode
     and again only on an escalation (see the episode gate above).
 
-    2026-08-03: ADDED a second push through
-    shared.sector_coalesce.fire_family_alert("itws", ...) -- "itws-alerts"
-    (escalating-only aggregate) and "itws-<zone>" per-zone. The direct
-    "wx-alerts" push stays. 2026-12-26: both pushes sit behind the same
-    episode gate, so a countdown tick is no longer an event for either."""
+    Topics (2026-12-26): "itws-alerts" and "itws-<zone>" only, through
+    shared.sector_coalesce.fire_family_alert. The direct "wx-alerts" push is
+    removed: wx-alerts carries the NWS warnings. When an NWS warning covers
+    the airport or the ITWS cell, the push adds a line that names it."""
     now = time.time()
     for a in alerts:
         airport = a.get("airport")
@@ -1175,15 +1186,23 @@ def check_itws_alerts(alerts: list[dict]) -> None:
             log.debug("itws: same episode %s, no escalation", slot)
             continue
         detail = a.get("detail") or product_type
+        link = ""
+        try:
+            from shared import wx_crosslink
+            link = wx_crosslink.nws_line_for_itws(airport, _itws_cell_point(detail), now)
+        except Exception as e:   # noqa: BLE001 -- a missing link never stops the push
+            log.debug("itws: NWS cross-link unavailable: %s", e)
+        if link:
+            detail = f"{detail}\n{link}"
         title = f"ITWS {product_type} — {airport} (sev {sev})"
         dispatch = f"{airport}: {product_type} severity {sev} ({reason})"
         _itws_dedup.set_raw(slot, rec)    # before the push: a failed push never re-fires each tick
-        try:
-            _fire_ntfy_dual("wx-alerts", title, detail, dispatch, priority=4)
-        except Exception as e:
-            log.error("itws: ntfy error for %s/%s: %s", airport, product_type, e)
+        # 2026-12-26 (operator): ITWS is FAA content and goes to its own topics only. wx-alerts carries the NWS
+        # warnings (ingest.nws_warnings). The episode gate above already decided that this is worth a push, so
+        # the family push no longer waits for a burst (escalating_only=False): every itws topic stands alone.
         try:
             from shared.sector_coalesce import fire_family_alert
-            fire_family_alert("itws", "itws", airport, title, detail, dispatch, base_priority=4)
+            fire_family_alert("itws", "itws", airport, title, detail, dispatch, base_priority=4,
+                              escalating_only=False)
         except Exception as e:
             log.error("itws: family-alert fire failed for %s/%s: %s", airport, product_type, e)
