@@ -135,3 +135,15 @@ def test_registration_hook_is_wired_and_installed():
     root_copies = (ROOT / "scripts" / "install-root-copies.sh").read_text()
     assert "scripts/ctdc-claude-no-registration-hook.py" in root_copies.split("SCRIPTS=(", 1)[1].split(")", 1)[0]
     assert "registration hook" in (ROOT / "scripts" / "claude-policy-check.sh").read_text()
+
+
+def test_auto_compact_window_is_400k_for_every_model():
+    """2026-12-26 (operator): compact at 400K, with the context guardian kept. Claude Code 2.1.358 writes
+    modelSettings.<model>.autoCompactWindow = "auto", and a per-model value wins over the top-level key, so
+    the baseline pins both. "auto" is 400K on Opus and 1M on Fable, so it must never appear here."""
+    base = json.loads((ROOT / "config" / "claude-code" / "user-settings.baseline.json").read_text())
+    assert base["autoCompactWindow"] == 400000
+    per_model = base.get("modelSettings", {})
+    assert per_model, "modelSettings must pin the window per model"
+    for model, entry in per_model.items():
+        assert entry.get("autoCompactWindow") == 400000, model
