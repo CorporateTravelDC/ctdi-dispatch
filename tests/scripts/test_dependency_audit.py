@@ -53,6 +53,38 @@ class DependencyAudit(unittest.TestCase):
         self.assertEqual(s([err])[0], 3)                              # could not run at all
         self.assertEqual(s([err, npm()])[0], 0)                       # partial run, nothing found
         self.assertEqual(s([err, npm(high=2)])[0], 1)
+        # 2026-12-26: a broken tool is never a pass, even beside a clean target.
+        broken = {"repo": "r", "target": "requirements.txt", "error": "No module named 'pip_audit'", "tool": True}
+        self.assertEqual(s([broken, npm()])[0], 3)
+        self.assertEqual(s([broken, npm(high=1)])[0], 1)
+
+    def test_broken_pip_audit_is_an_error_not_a_clean_run(self):
+        """2026-12-26: the venv lost pip_audit after a host Python upgrade; empty stdout read as 'no findings'."""
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as d:
+            req = Path(d) / "requirements.txt"
+            req.write_text("pkg==1.0\n")
+            cases = [
+                mock.Mock(returncode=1, stdout="", stderr="ModuleNotFoundError: No module named 'pip_audit'"),
+                mock.Mock(returncode=2, stdout="{}", stderr=""),
+                mock.Mock(returncode=0, stdout="not json", stderr=""),
+                mock.Mock(returncode=0, stdout="{}", stderr=""),
+            ]
+            for res in cases:
+                with mock.patch.object(self.m, "PIP_AUDIT", Path(d) / "requirements.txt"), \
+                     mock.patch.object(self.m.subprocess, "run", return_value=res):
+                    out = self.m.pip_audit(req)
+                self.assertIn("error", out, res.stdout)
+                self.assertTrue(out.get("tool"))
+                if "No module named" in res.stderr:
+                    self.assertIn("run --setup", out["error"])
+            good = mock.Mock(returncode=1, stderr="", stdout=(
+                '{"dependencies": [{"name": "pkg", "version": "1.0", "vulns": '
+                '[{"id": "X-1", "fix_versions": []}]}]}'))
+            with mock.patch.object(self.m, "PIP_AUDIT", req), mock.patch.object(self.m.subprocess, "run", return_value=good):
+                out = self.m.pip_audit(req)
+            self.assertEqual(out["findings"], [{"package": "pkg", "version": "1.0", "id": "X-1", "fix": ""}])
+            self.assertEqual(out["blocking"], 0)
 
     def test_daily_list_covers_the_private_repos(self):
         listed = [l.split("#", 1)[0].strip() for l in (REPO / "scripts/lib/dependency-audit-repos.txt").read_text().splitlines()]

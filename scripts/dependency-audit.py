@@ -82,16 +82,24 @@ def npm_audit(lockfile: Path) -> dict:
 
 def pip_audit(req: Path, no_deps: bool = False) -> dict:
     if not PIP_AUDIT.exists():
-        return {"error": f"pip-audit not installed ({PIP_AUDIT}); run --setup"}
+        return {"error": f"pip-audit not installed ({PIP_AUDIT}); run --setup", "tool": True}
     cmd = [str(PIP_AUDIT), "-r", str(req), "-f", "json", "--progress-spinner", "off", "--cache-dir", str(CACHE)]
     if no_deps:
         cmd += ["--no-deps", "--disable-pip"]
     r = subprocess.run(cmd, capture_output=True, text=True, timeout=900)
+    # 2026-12-26: never read an empty or broken run as "no findings". The venv broke when the host Python moved to
+    # 3.15 (pip-audit: "No module named 'pip_audit'"), stdout was empty, `json.loads(r.stdout or "{}")` gave {}, and
+    # every Python target printed "ok ... advisories=0" for about a week while GitHub listed a Pillow advisory.
+    # pip-audit exits 0 (clean) or 1 (vulnerabilities found); anything else, or output without a dependency list,
+    # is a broken tool.
+    err_tail = (r.stderr or "").strip().splitlines()[-1][:200] if (r.stderr or "").strip() else ""
     try:
-        data = json.loads(r.stdout or "{}")
+        data = json.loads(r.stdout) if (r.stdout or "").strip() else None
     except ValueError:
-        return {"error": (r.stderr or "unparseable pip-audit output").strip().splitlines()[-1][:200]
-                if (r.stderr or "").strip() else "pip-audit failed"}
+        data = None
+    if r.returncode not in (0, 1) or not isinstance(data, dict) or not isinstance(data.get("dependencies"), list):
+        hint = "; run --setup" if "No module named" in err_tail else ""
+        return {"error": (err_tail or f"pip-audit exit {r.returncode}, no JSON") + hint, "tool": True}
     vulns = {}
     for dep in data.get("dependencies", []):
         for v in dep.get("vulns", []):
@@ -175,7 +183,10 @@ def summarize(results: list[dict]) -> tuple[int, list[str]]:
             lines.append(f"  {mark:>2} {r['repo']}:{r['target']}  python advisories={len(r['findings'])} (fixable {r['blocking']})")
             for f in r["findings"][:8]:
                 lines.append(f"       {f['package']} {f['version']} {f['id']} -> {f['fix'] or 'no fix yet'}")
-    rc = 1 if blocking else (3 if errors and not any("error" not in r for r in results) else 0)
+    # 2026-12-26: a broken audit tool (missing, crashed, no JSON) is "audit unavailable" even when other targets ran;
+    # a partial run for any other reason (a network blip) still passes when nothing is found.
+    tool_broken = any(r.get("tool") for r in results if "error" in r)
+    rc = 1 if blocking else (3 if errors and (tool_broken or not any("error" not in r for r in results)) else 0)
     return rc, lines
 
 
@@ -204,7 +215,8 @@ def ntfy(title: str, body: str, priority: int) -> None:
 
 def setup() -> int:
     VENV.parent.mkdir(parents=True, exist_ok=True)
-    subprocess.run([sys.executable, "-m", "venv", str(VENV)], check=True)
+    # 2026-12-26: --clear, so a rerun rebuilds a venv left behind by a host Python upgrade.
+    subprocess.run([sys.executable, "-m", "venv", "--clear", str(VENV)], check=True)
     # 2026-10-07 (review 05): from the hash-locked tools lock, not "--upgrade pip-audit".
     # SUPERSEDED 2026-10-07: pip install -q --upgrade pip-audit
     subprocess.run([str(VENV / "bin" / "pip"), "install", "-q", "--require-hashes", "--no-deps", "--only-binary=:all:",
