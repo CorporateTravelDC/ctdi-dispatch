@@ -227,6 +227,47 @@ def _parse_date(s: str | None) -> float | None:
 
 # ── Scoring ───────────────────────────────────────────────────────────────────
 
+# 2026-12-26 (operator, the market-intel scope fix proposed 2026-12-22). The market-intel scope searched for
+# "corporate travel management", which is also the name of a listed company (ticker CTD). Stock-content sites then
+# filled the feed (30 of 43 items from one site). Two guards, for every scope:
+#   1. _DROP_OUTLETS: an item from one of these outlets is never stored. The match is on the outlet name (the Google
+#      News "Headline - Outlet" split, else the feed title) and on the item's host, case ignored.
+#   2. Exclude terms: a query term that starts with "-" is an exclusion ('-ASX, -"price target"'). An item whose title
+#      or summary holds an excluded phrase is skipped, whatever else it matches.
+_DROP_OUTLETS = frozenset({
+    "kalkine", "kalkine media", "traders union", "simply wall st", "simply wall st.", "tradingview",
+    "engine.online", "crypto briefing",
+})
+_DROP_HOST_PARTS = ("kalkine", "tradersunion", "simplywall.st", "tradingview", "engine.online", "cryptobriefing")
+
+
+def _split_terms(raw_terms: list[str]) -> tuple[list[str], list[str]]:
+    """(include, exclude). An exclusion starts with "-"; quotes around a phrase are removed."""
+    inc, exc = [], []
+    for t in raw_terms:
+        t = t.strip()
+        if t.startswith("-"):
+            phrase = t[1:].strip().strip('"').strip("'").strip()
+            if phrase:
+                exc.append(phrase)
+        elif t:
+            inc.append(t)
+    return inc, exc
+
+
+def _excluded(item: dict, exclude: list[str]) -> bool:
+    text = ((item.get("title") or "") + " " + (item.get("summary") or "")).lower()
+    return any(re.search(r"\b" + re.escape(x.lower()) + r"\b", text) for x in exclude)
+
+
+def _dropped_outlet(outlet: str | None, url: str | None) -> bool:
+    name = (outlet or "").strip().lower()
+    if name in _DROP_OUTLETS:
+        return True
+    host = (urlparse(url or "").hostname or "").lower()
+    return any(part in host for part in _DROP_HOST_PARTS)
+
+
 def _score_item(item: dict, terms: list[str], scope_type: str = "keyword") -> tuple[int, str]:
     """
     Deterministic relevance score 0–10.
@@ -531,6 +572,7 @@ def main(force: bool = False) -> None:
     total_pushed   = 0
     total_scored   = 0
     total_seen     = 0   # already stored: skipped before the model
+    total_dropped  = 0   # 2026-12-26: from an outlet on the drop list
     model_used     = OLLAMA_MODEL if LLAMA_BASE_URL else MODEL
 
     try:
@@ -539,6 +581,13 @@ def main(force: bool = False) -> None:
             db.osint_prune_items(MAX_AGE_DAYS)
         except Exception:
             pass
+        # 2026-12-26: items already stored from a dropped outlet go too (the CTD stock flood).
+        try:
+            n_dropped = db.osint_delete_items_by_outlet(sorted(_DROP_OUTLETS), _DROP_HOST_PARTS)
+            if n_dropped:
+                log.info("osint: removed %d stored item(s) from dropped outlets", n_dropped)
+        except Exception as exc:
+            log.debug("osint: dropped-outlet cleanup failed (%s)", exc)
 
         for scope in scopes:
             scope_id    = scope["id"]
@@ -557,8 +606,7 @@ def main(force: bool = False) -> None:
             # matched as a substring/word-boundary in _score_item exactly
             # like a single-word term always was -- multi-word terms just
             # work correctly now instead of needing to be avoided.
-            terms       = [t.strip() for t in
-                           scope["query_terms"].split(",") if t.strip()]
+            terms, exclude = _split_terms(scope["query_terms"].split(","))
             if not terms:
                 continue
 
@@ -575,6 +623,13 @@ def main(force: bool = False) -> None:
                     url   = item.get("url", "")
                     if not title or not url:
                         continue
+
+                    if exclude and _excluded(item, exclude):
+                        continue   # 2026-12-26: an excluded phrase (stock and market chatter)
+                    headline, outlet = _split_headline_outlet(title, item.get("source_name"))
+                    if _dropped_outlet(outlet, url):
+                        total_dropped += 1
+                        continue   # 2026-12-26: an outlet on the drop list, for every scope
 
                     score, score_label = _score_item(item, terms, scope_type)
                     total_scored += 1
@@ -595,9 +650,6 @@ def main(force: bool = False) -> None:
                         # fail open to the old path: the save is still
                         # idempotent on content_hash
                         log.debug("osint: existence check failed (%s) -- continuing", exc)
-                    headline, outlet = _split_headline_outlet(
-                        title, item.get("source_name")
-                    )
                     story_key = _story_key(headline)
 
                     # Build narrative (Ollama for HIGH+, deterministic fallback)

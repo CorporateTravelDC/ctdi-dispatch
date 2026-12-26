@@ -4272,6 +4272,24 @@ def osint_mark_pushed(item_id: int) -> None:
                   (_time.time(), item_id))
 
 
+def osint_delete_items_by_outlet(outlets: list[str], host_parts: tuple[str, ...] = ()) -> int:
+    """2026-12-26: delete stored items whose outlet (case ignored) is in `outlets`, or whose URL holds one of
+    `host_parts`. Returns count deleted. Used for the osint drop list (stock-content sites)."""
+    names = [o.lower() for o in outlets if o]
+    clauses, args = [], []
+    if names:
+        clauses.append(f"LOWER(COALESCE(outlet, '')) IN ({','.join('?' * len(names))})")
+        args += names
+    for part in host_parts:
+        clauses.append("LOWER(COALESCE(url, '')) LIKE ?")
+        args.append(f"%://%{part.lower()}%")
+    if not clauses:
+        return 0
+    with conn() as c:
+        cur = c.execute(f"DELETE FROM osint_items WHERE {' OR '.join(clauses)}", args)
+    return cur.rowcount
+
+
 def osint_prune_items(max_age_days: int = 30) -> int:
     """Delete items older than max_age_days. Returns count deleted."""
     import time as _time

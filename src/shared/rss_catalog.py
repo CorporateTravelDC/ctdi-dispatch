@@ -58,6 +58,13 @@ _RSS_CATALOG: dict[str, list[dict]] = {
         {"name": "Skift",                   "url": "https://skift.com/feed/"},
         {"name": "Federal News Network",    "url": "https://federalnewsnetwork.com/feed/"},
         {"name": "The Air Current",         "url": "https://theaircurrent.com/feed/"},
+        # 2026-12-26 (operator, the market-intel scope fix of 2026-12-22): more corporate travel voices beside Skift,
+        # so no single trade voice sets the tone. Each checked from this Pi 2026-12-26 (one request each, 200 with
+        # items). BTN and PhocusWire refuse this network (403), and the catalogue takes no search-company feed.
+        {"name": "The Company Dime",        "url": "https://www.thecompanydime.com/feed/"},
+        {"name": "Business Travel Executive", "url": "https://www.businesstravelexecutive.com/feed/"},
+        {"name": "View from the Wing",      "url": "https://viewfromthewing.com/feed/"},
+        {"name": "Cranky Flier",            "url": "https://crankyflier.com/feed/"},
     ],
     "marketing_intel": [
         {"name": "Robb Report Travel",      "url": "https://robbreport.com/category/travel/feed/"},
