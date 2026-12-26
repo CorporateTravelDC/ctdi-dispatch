@@ -375,21 +375,76 @@ def prior_programs_fn(c, now: float):
 _CANCEL_RX = re.compile(r"\b(CNX|CNXL|CANCEL(?:LED|LATION)?)\b")
 
 
+class WxReports:
+    """ops_plan's weather reader over wx_reports (NWWS METAR/SPECI/TAF, nationwide; pg_schema/0111). Times are epoch
+    seconds; the table stores ISO UTC text, which sorts in time order. Cached for one pass."""
+
+    def __init__(self, c):
+        self.c, self._m, self._t = c, {}, {}
+
+    @staticmethod
+    def _iso(t: float) -> str:
+        return dt.datetime.fromtimestamp(t, tz=dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    def metars(self, icao: str, t0: float, t1: float) -> list[str]:
+        k = (icao, int(t0), int(t1))
+        if k not in self._m:
+            try:
+                self._m[k] = [r["raw"] for r in _rows(
+                    self.c, "SELECT raw FROM wx_reports WHERE airport = ? AND kind IN ('METAR', 'SPECI') "
+                            "AND issued_at >= ? AND issued_at <= ? ORDER BY issued_at", (icao, self._iso(t0),
+                                                                                         self._iso(t1)))]
+            except Exception:   # noqa: BLE001 -- no table yet: the cause check says "unknown"
+                self._m[k] = []
+        return self._m[k]
+
+    def taf(self, icao: str, issued_before: float, at: float) -> list:
+        from common import cause_check as cc
+        k = (icao, int(issued_before))
+        if k not in self._t:
+            try:
+                rows = _rows(self.c, "SELECT raw, issued_at FROM wx_reports WHERE airport = ? AND kind = 'TAF' "
+                                     "AND issued_at <= ? AND issued_at >= ? ORDER BY issued_at DESC LIMIT 1",
+                             (icao, self._iso(issued_before), self._iso(issued_before - 30 * 3600)))
+                self._t[k] = cc.parse_taf(rows[0]["raw"], _iso_epoch(rows[0]["issued_at"]) or issued_before) \
+                    if rows else []
+            except Exception:   # noqa: BLE001
+                self._t[k] = []
+        return cc.conditions_at(self._t[k], at)
+
+
 def ops_plan_signals(c, now: float) -> list[nd.Signal]:
-    """The five ops-plan rules over today's (UTC) operations plans in nas_advisories. Recorded signals only
-    (level None: they never open an event or push) until each rule is backtested (spec v4 section 4)."""
+    """The six ops-plan rules over today's (UTC) operations plans in nas_advisories, and R7 (altitude capping, possible,
+    probable or required, while EDCT programs are in force) over all of today's advisories. R6 and R1 check each
+    stated cause against the NWWS METARs and TAFs in wx_reports. Recorded signals only (level None: they never open an
+    event or push) until each rule is backtested (spec v4 section 4)."""
     from common import ops_plan as op
     day0 = now - now % 86400
-    rows = _rows(c, "SELECT advisory_number, body, received_at FROM nas_advisories WHERE received_at >= ? "
-                    "AND received_at <= ? ORDER BY received_at", (day0, now))
+    rows = _rows(c, "SELECT advisory_number, title, facilities, body, received_at FROM nas_advisories "
+                    "WHERE received_at >= ? AND received_at <= ? ORDER BY received_at", (day0, now))
     plans = [op.parse(r["body"], float(r["received_at"])) for r in rows if op.is_ops_plan(r["body"])]
-    if not plans:
-        return []
-    tr = tracon_map(c)
-    hits = op.evaluate(plans, facility_of=tr.get, prior_programs=prior_programs_fn(c, now))
     day = dt.datetime.fromtimestamp(day0, tz=dt.timezone.utc).strftime("%Y-%m-%d")
+    hits = []
+    if plans:
+        tr = tracon_map(c)
+        hits = op.evaluate(plans, facility_of=tr.get, prior_programs=prior_programs_fn(c, now), wx=WxReports(c),
+                           now=now)
+    hits += op.capped_under_programs([{"number": r["advisory_number"], "title": r["title"],
+                                       "facilities": r["facilities"], "body": r["body"]} for r in rows])
     return [nd.Signal(h.rule, f"{h.key}|{day}", None, now, "tfms",
                       {"text": h.text, "airports": h.places, **h.detail, "plans": len(plans)}) for h in hits]
+
+
+def tripwire_candidate_signals(now: float) -> list[nd.Signal]:
+    """The hourly tripwire-candidate step (common.tripwire_candidates): the live 28-day baseline, new candidates and
+    their Calls, Call scoring. Its own connection, so a failure there never aborts this pass's transaction. Returns
+    a recorded signal (level None) for each promoted rule whose anomaly appeared."""
+    from common import db, tripwire_candidates as tc
+    with db.conn() as c2:
+        res = tc.run(c2, now, wx=WxReports(c2), facility_of=tracon_map(c2).get)
+    return [nd.Signal("tripwire_rule", s["key"], None, now, "tfms",
+                      {"signature": s["signature"], "hour": s["hour"], "score": s["score"]})
+            for s in res.get("signals", [])]
 
 
 # ---------------------------------------------------------------------------------------------- pushes
@@ -723,6 +778,7 @@ def collect(c, now: float, gs_report: dict | None) -> tuple[list[nd.Signal], dic
     sig += _try("eram", _eram, [])
     sig += nd.breadth_signal(esc, now)
     sig += _try("ops_plan", lambda: ops_plan_signals(c, now), [])
+    sig += _try("tripwire_candidates", lambda: tripwire_candidate_signals(now), [])
 
     nd.gate(sig, health, read_failover(), read_load_tier())
     picture = {"sites": sites, "levels": {k: v[1] for k, v in levels.items()}, "baselines": bases,

@@ -1,5 +1,5 @@
-"""common.ops_plan -- ATCSCC operations-plan reading and the five ops-plan rules (NAS tripwire spec v4, operator
-2026-12-08 markups on the 11-13 national ground stop).
+"""common.ops_plan -- ATCSCC operations-plan reading, the six ops-plan rules and the capping rule (NAS tripwire spec
+v4, operator 2026-12-08 markups on the 11-13 national ground stop).
 
 An ATCSCC operations plan is a general advisory whose body carries fixed section headers (TERMINAL CONSTRAINTS,
 TERMINAL ACTIVE, TERMINAL PLANNED, EN ROUTE CONSTRAINTS, EN ROUTE ACTIVE/PLANNED, CDRS/SWAP/.../DIVERSION RECOVERY).
@@ -18,6 +18,20 @@ parse() reads one into plain data; the rules below are pure functions over one p
                             the plan's en route constraints list, or config/ops-plan-initiative-facilities.json);
                             weather cited for some other centre no longer silences it. An unmapped initiative keeps
                             the plan-wide check.
+  R6 major_hubs_unsupported measures (possible or planned GS/DP, active programs) at major hubs nationwide (FAA large
+                            and medium hubs and the cargo hubs, weighted: ops_plan_major_hubs.json) whose stated cause
+                            is missing, or is not borne out by the hub's METARs before the plan and its TAF for the
+                            planned time, while nothing has firmed up to probable and the recovery section is NONE.
+                            Fires at a weight and spread bar (backtest). Once the planned times pass, the same check
+                            runs again on the METARs at those times (majorhubs_lookback). Operator 2026-12-26: "any
+                            major hub on either coast or mid-country ... in abundance, with no plan filed for escapes,
+                            and nothing that shows it being firm", from the 2026-12-08 advisory-review markup of the
+                            11-13 plans ("You're not going to have that much craziness without having recovery routes
+                            already built in"). Cause checks: common.cause_check.
+  R7 capped_under_programs  (any advisory, not only plans) altitude capping that is possible, probable or required, on
+                            a day with EDCT programs active (AFP, GDP). Flights that file low to stay clear of the EDCTs
+                            are held at that altitude when the cap is required: they cannot request higher on those
+                            routes (operator 2026-12-26). Each capping line is read on its own for its level.
 
 The rules only describe the plan; they never assert what happened. Thresholds are first guesses to be backtested
 (spec section 4: the false-positive count is written beside each rule after 30 days). Nothing here pushes.
@@ -34,12 +48,25 @@ BREADTH_MIN_AIRPORTS = 4          # R1/R4: at least this many airports with a po
 BREADTH_MIN_UNCAUSED = 3          # ... and at least this many with no cited cause
 CHURN_MIN_SHIFT_H = 2.0           # R2: a planned time moving at least this far counts as a move
 CHURN_MIN_AIRPORTS = 2            # R2: at least this many airports moving later and back
+MAJOR_MIN_HUBS = 3                # R6: at least this many major hubs with an unsupported measure ...
+MAJOR_MIN_WEIGHT = 15             # ... whose weights add up to at least this ...
+MAJOR_MIN_REGIONS = 3             # ... spread over this many of east coast, west coast and mid-country
+# 2026-12-26 backtest (342 days with a plan, IEM METAR/TAF for the 64 hubs): weight 15 alone fired on 15 mornings;
+# with the three-region spread, 6 mornings (8 days on any plan), 11-13 and 11-20 among them.
 PATTERN_DAYS = 28
 
 WEATHER_RX = re.compile(r"\b(TSTMS?|TS|SHRA|SHSN|SHRS|RA|SN|FZRA|FG|BR|WIND|WINDS|LOW\s+CIGS?|LOW\s+VIS|CIGS?|VIS|"
                         r"ICE|ICING|TURB|CONVECTION|WX|WEATHER|SNOW|RAIN|FOG|HAZE|DUST|THUNDERSTORMS?)\b", re.I)
 NONWX_CAUSE_RX = re.compile(r"\b(LAUNCH|REENTRY|STARSHIP|SPACE|MILITARY|DAHLGREN|W-?\d+|VOLUME|EQUIPMENT|EQ|STAFFING|"
                             r"CONSTRUCTION|RWY|RUNWAY|VIP|SECURITY|CAPACITY|SYSTEM\s+CAPACITY|OUTAGE|SEASONAL)\b", re.I)
+PROBABLE_RX = re.compile(r"\b(PROBABLE|EXPECTED|LIKELY)\b", re.I)
+CAP_REQUIRED_RX = re.compile(r"(MUST\s+COMPLY\s+WITH\s+ALTITUDE|DO\s+NOT\s+REQUEST\s+HIGHER|CAN\s+EXPECT\s+TO\s+BE\s+"
+                             r"CAPPED|CAPPING/TUNNELING_RQD|CAPPING\s+RQD|WILL\s+BE\s+CAPPED)", re.I)
+CAP_PROBABLE_RX = re.compile(r"\b(PROBABLE|EXPECTED|LIKELY)\b", re.I)
+CAP_POSSIBLE_RX = re.compile(r"(\bPOSSIBLE\b|\bPOSS\b|_FYI\b|\bFYI\b|MAY\s+BE\s+CAPPED|COULD\s+BE\s+CAPPED)", re.I)
+CAP_FL_RX = re.compile(r"(?:AOB|AT\s+OR\s+BELOW|RESTRICTIONS\s+OF|CAPPED\s+AT)\s*(?:\(AOB\)\s*)?FL\s?(\d{3})", re.I)
+EDCT_PROGRAM_RX = re.compile(r"\b(AIRSPACE\s+FLOW\s+PROGRAM|GROUND\s+DELAY\s+PROGRAM|AFP|GDP)\b", re.I)
+EDCT_CANCEL_RX = re.compile(r"\b(CNX|CNXL|CANCEL(?:LED|LATION)?|PROPOSED)\b", re.I)
 VOLUME_RX = re.compile(r"\bVOLUME\b", re.I)
 PROGRAM_RX = re.compile(r"(GROUND\s+STOP|GROUND\s+DELAY\s+PROGRAM|DELAY\s+PROGRAM|GDP|GS)\b", re.I)
 # 2026-12-15 (backtest 12-13/12-14): R3 matched "NATIONWIDE" as if it were an airport. R3 judges airports only.
@@ -377,15 +404,220 @@ def enroute_without_weather(plan: Plan, table=None, earlier=None) -> list[Hit]:
     return hits
 
 
-def evaluate(plans: list[Plan], facility_of=None, metar_supports=None, prior_programs=None) -> list[Hit]:
-    """All five rules on the newest plan (R2 over the whole list, oldest first). De-duplicated on Hit.key."""
+MAJOR_HUBS_FILE = Path(__file__).resolve().parent / "ops_plan_major_hubs.json"
+_major_table: dict[str, dict] | None = None
+
+
+def major_hubs() -> dict[str, dict]:
+    """{hub: {'weight', 'region', 'icao'}} from ops_plan_major_hubs.json (it ships inside src/). An unreadable file
+    gives {}, so R6 never fires blindly."""
+    global _major_table
+    if _major_table is None:
+        try:
+            data = json.loads(MAJOR_HUBS_FILE.read_text(encoding="utf-8"))
+            table = {}
+            for k, v in (data.get("hubs") or {}).items():
+                row = {"weight": int(v.get("weight", 1)), "region": v.get("region", "interior"),
+                       "icao": (v.get("icao") or "K" + k).upper()}
+                for name in [k] + list(v.get("aka") or []):            # aka: a former code still in older plans
+                    table[name.upper()] = row
+            _major_table = table
+        except (OSError, ValueError, AttributeError, TypeError):
+            _major_table = {}
+    return _major_table
+
+
+def _has_probable(plan: Plan) -> bool:
+    return any(PROBABLE_RX.search(pl.what) and PROGRAM_RX.search(pl.what) for pl in plan.plan_lines("terminal_planned"))
+
+
+def _planned_at(plan: Plan, hhmm: str | None) -> float | None:
+    """A plan line's HHMM as a time: on the plan's own UTC day, or the next day when it is more than 12 h earlier
+    than the plan (an overnight time)."""
+    if plan.issued_at is None:
+        return None
+    h = _hours(hhmm)
+    if h is None:
+        return plan.issued_at
+    day0 = plan.issued_at - plan.issued_at % 86400
+    t = day0 + h * 3600
+    return t + 86400 if t < plan.issued_at - 12 * 3600 else t
+
+
+def _measures(plan: Plan) -> dict[str, float]:
+    """airport -> the time its measure applies: each possible or planned GS/DP (its planned time) and each active
+    program (the plan's time). The earliest time wins."""
+    out: dict[str, float] = {}
+    for name in ("terminal_planned", "terminal_active"):
+        for pl in plan.plan_lines(name):
+            if not PROGRAM_RX.search(pl.what):
+                continue
+            t = _planned_at(plan, pl.t1) if name == "terminal_planned" else plan.issued_at
+            for p in pl.places:
+                p = p.upper()
+                if t is not None and (p not in out or t < out[p]):
+                    out[p] = t
+    return out
+
+
+def _cause_for(a: str, cons: dict[str, str], facility_of=None) -> str:
+    fac = facility_of(a) if facility_of else None
+    return (cons.get(a) or (cons.get(fac) if fac else "") or "").strip()
+
+
+def hub_verdicts(plan: Plan, wx=None, facility_of=None, now: float | None = None, hubs: dict | None = None) -> dict:
+    """Per major hub with a measure in the plan: its stated cause and two verdicts from common.cause_check.
+      live      the METARs of the 90 minutes before the plan, and the TAF in force at the measure's planned time
+      lookback  the METARs from 30 minutes before to 90 minutes after the planned time (only once that has passed)
+    wx: an object with metars(icao, t0, t1) -> [raw] and taf(icao, issued_before, at) -> [Obs] (common.cause_check
+    Obs). Without wx a weather cause is 'unknown'; a missing cause is still 'no_cause'."""
+    from common import cause_check as cc
+    table = major_hubs() if hubs is None else hubs
+    cons = {**plan.narrative_causes(), **plan.constraints("terminal_constraints")}
+    out = {}
+    for a, t in sorted(_measures(plan).items()):
+        h = table.get(a) or table.get(a[1:] if len(a) == 4 and a[0] == "K" else a)
+        if not h:
+            continue
+        why = _cause_for(a, cons, facility_of)
+        icao = h["icao"]
+        live_m = [cc.parse_metar(r) for r in (wx.metars(icao, plan.issued_at - 5400, plan.issued_at) if wx else [])]
+        live_t = wx.taf(icao, plan.issued_at, t) if wx else []
+        row = {"cause": why or None, "weight": h["weight"], "region": h["region"], "at": t,
+               "live": cc.verdict(why, [m for m in live_m if m], live_t)}
+        if wx and now is not None and now >= t + 5400:
+            back = [cc.parse_metar(r) for r in wx.metars(icao, t - 1800, t + 5400)]
+            row["lookback"] = cc.verdict(why, [m for m in back if m], [])
+        out[a] = row
+    return out
+
+
+UNSUPPORTED = ("unsupported", "no_cause")
+
+
+def major_hubs_unsupported(plan: Plan, wx=None, facility_of=None, now: float | None = None,
+                           hubs: dict | None = None) -> list[Hit]:
+    """R6. Measures at major hubs whose cause is missing or not borne out by the hub's METAR and TAF, with no exit:
+    nothing firmed up to probable and the recovery section NONE. Fires when the unsupported hubs' weight reaches
+    MAJOR_MIN_WEIGHT across at least MAJOR_MIN_HUBS hubs, spread over MAJOR_MIN_REGIONS of east coast, west coast and
+    mid-country. A second hit (key majorhubs_lookback) fires on the same bar
+    once the planned times have passed, from the METARs at those times."""
+    if not plan.recovery_none() or _has_probable(plan):
+        return []
+    v = hub_verdicts(plan, wx, facility_of, now, hubs)
+    hits = []
+    for mode, key in (("live", "majorhubs"), ("lookback", "majorhubs_lookback")):
+        bad = sorted(a for a, r in v.items() if r.get(mode) in UNSUPPORTED)
+        weight = sum(v[a]["weight"] for a in bad)
+        regions = sorted({v[a]["region"] for a in bad})
+        spread = len(set(regions) & {"east", "west", "interior"})
+        if len(bad) < MAJOR_MIN_HUBS or weight < MAJOR_MIN_WEIGHT or spread < MAJOR_MIN_REGIONS:
+            continue
+        hits.append(Hit("ops_plan_major_hubs_unsupported" + ("" if mode == "live" else "_lookback"), key, bad,
+                        f"measures at {len(bad)} major hubs (weight {weight}, {', '.join(regions)}) with no cause, or "
+                        f"a cause the {'METAR and TAF do' if mode == 'live' else 'METARs at the planned times did'} "
+                        f"not bear out; nothing probable yet and no recovery plan listed",
+                        {"mode": mode, "weight": weight, "regions": regions,
+                         "no_cause": [a for a in bad if v[a][mode] == "no_cause"],
+                         "unsupported": [a for a in bad if v[a][mode] == "unsupported"],
+                         "hubs_with_measures": len(v),
+                         "supported": sorted(a for a, r in v.items() if r.get(mode) == "supported")}))
+    return hits
+
+
+def metar_supports_fn(plan: Plan, wx, facility_of=None):
+    """R1's hook: airport -> False when its METAR (90 minutes before the plan) does not bear out the cause the plan
+    states for it, True when it does, None when it cannot say."""
+    from common import cause_check as cc
+    cons = {**plan.narrative_causes(), **plan.constraints("terminal_constraints")}
+
+    def fn(a: str):
+        why = _cause_for(a, cons, facility_of)
+        icao = (major_hubs().get(a) or {}).get("icao") or ("K" + a if len(a) == 3 else a)
+        obs = [cc.parse_metar(r) for r in wx.metars(icao, plan.issued_at - 5400, plan.issued_at)]
+        r = cc.verdict(why, [o for o in obs if o], [])
+        return {"supported": True, "unsupported": False}.get(r)
+    return fn
+
+
+_CAP_LINE_RX = re.compile(r"(CAPP(?:ED|ING)|\bCAPS\b)", re.I)
+_CAP_HEADER_RX = re.compile(r"CDRS/SWAP/CAPPING/TUNNELING/HOTLINE/DIVERSION\s+RECOVERY", re.I)
+CAP_LEVELS = ("possible", "probable", "required")
+
+
+def cap_level(text: str) -> str | None:
+    """The level a capping line states: probable, possible, or required (RQD, must comply, do not request higher,
+    or a capping line with no qualifier, which is in force; an "AFTER hhmm" line with no qualifier is planned, so
+    probable). None: the line is not about capping."""
+    t = _CAP_HEADER_RX.sub(" ", text or "")
+    if CAP_REQUIRED_RX.search(t):
+        return "required"
+    if not _CAP_LINE_RX.search(t):
+        return None
+    if CAP_PROBABLE_RX.search(t):
+        return "probable"
+    if CAP_POSSIBLE_RX.search(t):
+        return "possible"
+    if re.match(r"^\s*AFTER\b", t, re.I):
+        return "probable"                  # planned from a time, not yet in force
+    return "required"
+
+
+def capped_under_programs(advisories: list[dict]) -> list[Hit]:
+    """R7 over one day's advisories [{'number','title','facilities','body'}]: altitude capping that is possible,
+    probable or required (operator 2026-12-26: all three) on a day with an EDCT program (AFP or GDP) in force. Each
+    line that names capping is read on its own; its centres are the centre codes in that line, else the advisory's
+    facilities. One hit per (level, centres), keyed on those (never an advisory number or time)."""
+    programs = [a for a in advisories if EDCT_PROGRAM_RX.search(a.get("title") or "")
+                and not EDCT_CANCEL_RX.search(a.get("title") or "")]
+    if not programs:
+        return []
+    found: dict[tuple, dict] = {}
+    for a in advisories:
+        title = a.get("title") or ""
+        lines = [title] + (a.get("body") or "").splitlines()
+        for ln in lines:
+            lvl = cap_level(ln)
+            if not lvl:
+                continue
+            u = ln.upper()
+            centres = sorted(set(re.findall(r"\bZ[A-Z]{2}\b", u)))
+            facs = centres or sorted({f.strip().upper() for f in re.split(r"[/,\s]+", a.get("facilities") or "")
+                                      if f.strip()})
+            fls = sorted({int(x) for x in CAP_FL_RX.findall(f"{title}\n{a.get('body') or ''}")}) if lvl == "required" \
+                else []
+            k = (lvl, "/".join(facs) or "?")
+            row = found.setdefault(k, {"facs": facs, "advisories": [], "fls": set()})
+            if a.get("number") not in row["advisories"]:
+                row["advisories"].append(a.get("number"))
+            row["fls"] |= set(fls)
+    hits = []
+    for (lvl, fkey), row in sorted(found.items(), key=lambda kv: (-CAP_LEVELS.index(kv[0][0]), kv[0][1])):
+        fls = sorted(row["fls"])
+        hits.append(Hit("advzy_capped_under_programs", f"capped|{lvl}|{fkey}", row["facs"],
+                        f"{lvl} altitude capping{' at or below FL' + str(fls[0]) if fls else ''}"
+                        f"{' for ' + fkey if fkey != '?' else ''} while {len(programs)} EDCT program advisories are in "
+                        f"force: flights that file low to stay clear of the EDCTs "
+                        f"{'cannot' if lvl == 'required' else 'may not be able to'} request higher on these routes",
+                        {"level": lvl, "advisories": row["advisories"][:20], "flight_levels": fls,
+                         "programs": len(programs)}))
+    return hits
+
+
+def evaluate(plans: list[Plan], facility_of=None, metar_supports=None, prior_programs=None, wx=None,
+             now: float | None = None) -> list[Hit]:
+    """The six plan rules on the newest plan (R2 over the whole list, oldest first). De-duplicated on Hit.key.
+    wx (see hub_verdicts) feeds R6's cause check and, when metar_supports is not given, R1's METAR hook."""
     if not plans:
         return []
     last = plans[-1]
+    if metar_supports is None and wx is not None and last.issued_at is not None:
+        metar_supports = metar_supports_fn(last, wx, facility_of)
     hits: list[Hit] = []
     for h in (breadth_without_cause(last, facility_of, metar_supports), no_recovery_plan(last), plan_churn(plans)):
         if h:
             hits.append(h)
+    hits += major_hubs_unsupported(last, wx, facility_of, now)
     hits += volume_off_pattern(last, prior_programs)
     hits += enroute_without_weather(last, earlier=plans[:-1])
     seen, out = set(), []

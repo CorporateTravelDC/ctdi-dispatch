@@ -70,6 +70,8 @@ class RawFeed:
     callsign_col: str | None    # a watched flight's rows are kept
     dest_col: str | None        # a tier 1-3 destination keeps the row too
     env: str                    # window knob, hours
+    default_hours: float = DEFAULT_WINDOW_HOURS   # the window when the knob is unset
+    keep_major_hubs: bool = False   # also keep every major hub's rows (ops_plan R6 and its backtests read them)
 
 
 RAW_FEEDS: dict[str, RawFeed] = {
@@ -82,17 +84,23 @@ RAW_FEEDS: dict[str, RawFeed] = {
     "itws": RawFeed("itws_forecast_accuracy", "received_at", ("airport", "generation_time"), None, None,
                     "ITWS_RAW_WINDOW_HOURS"),
     "rvr": RawFeed("stdds_rvr_history", "recorded_at", ("id",), None, None, "RVR_RAW_WINDOW_HOURS"),
+    # 2026-12-26: METAR, SPECI and TAF from NWWS, every station (ingest.nwws_wx, pg_schema/0111). A week stays on the
+    # box so ops_plan R6 can check a stated cause against the METAR at the planned time; older national hours are
+    # spooled to Borg before delete, like every raw feed. Tier 1-3 airports, watched airports and the major hubs
+    # keep theirs.
+    "nwws_wx": RawFeed("wx_reports", "issued_at", ("id",), None, None, "NWWS_WX_RAW_WINDOW_HOURS", 168.0, True),
 }
 
 
 def window_hours(feed: str) -> float:
-    """The rolling window for a national airport's raw rows. A missing, bad or non-positive value gives 24 h."""
+    """The rolling window for a national airport's raw rows. A missing, bad or non-positive value gives the feed's
+    default (24 h unless the feed sets one)."""
     spec = RAW_FEEDS[feed]
     try:
-        v = float(os.environ.get(spec.env, "") or DEFAULT_WINDOW_HOURS)
+        v = float(os.environ.get(spec.env, "") or spec.default_hours)
     except ValueError:
-        v = DEFAULT_WINDOW_HOURS
-    return v if v > 0 else DEFAULT_WINDOW_HOURS
+        v = spec.default_hours
+    return v if v > 0 else spec.default_hours
 
 
 def _iso(epoch: float) -> str:
@@ -235,8 +243,19 @@ def batch_reference(feed: str, airport: str, rows: list[dict], window: float) ->
             "key_last": _key(spec, rows[-1]) if rows else None, "sha256": h.hexdigest(), "window_hours": window}
 
 
+def major_hub_forms() -> frozenset:
+    """Every major hub (common.ops_plan_major_hubs.json) in its FAA, ICAO and station forms. {} when unreadable."""
+    try:
+        from common import ops_plan
+        return frozenset(f for k, v in ops_plan.major_hubs().items() for f in (k, v["icao"]))
+    except Exception:   # noqa: BLE001
+        return frozenset()
+
+
 def _exclusions(spec: RawFeed, keep_apts, keep_calls) -> tuple[str, list]:
     sql, args = "", []
+    if spec.keep_major_hubs:
+        keep_apts = frozenset(keep_apts or ()) | major_hub_forms()
     if keep_apts:
         marks = ",".join("?" * len(keep_apts))
         sql += f" AND airport NOT IN ({marks})"

@@ -190,6 +190,10 @@ PG_TABLES: frozenset[str] = frozenset({
     "event_series", "event_editions", "event_mentions",
     # 2026-12-24: busy-feed minute counts and purge references (pg_schema/0110)
     "feed_minute_counts", "feed_discard_refs",
+    # 2026-12-26: METAR, SPECI and TAF reports from NWWS, nationwide (pg_schema/0111)
+    "wx_reports",
+    # 2026-12-26: tripwire candidates, their Calls, the add-only rule list and its hash-chained ledger (pg_schema/0112)
+    "tripwire_candidates", "tripwire_calls", "tripwire_rules", "tripwire_ledger",
     "demo_archive_days",
     # 2026-11-24: created by 0085-0089 without being registered here, so test_pg_migrate's table-set check
     # failed on the operator's scratch schema (it skips without one). The only reader of this set is

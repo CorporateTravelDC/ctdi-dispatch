@@ -20,7 +20,7 @@ import time
 from datetime import datetime, timezone
 
 from common import db
-from ingest import failover
+from ingest import failover, nwws_wx
 from ingest.config import NwwsConfig
 from ingest.parsers.geo_filter import is_core_wfo
 
@@ -356,6 +356,13 @@ async def run(cfg: NwwsConfig, stop: asyncio.Event, heartbeat: int) -> None:
             ttaaii = x.get("ttaaii", "")
             wfo   = x.get("cccc", "")
             body  = (x.text or "").strip()
+
+            # 2026-12-26 (operator): METAR, SPECI and TAF collectives from EVERY office are stored (ingest.nwws_wx),
+            # before any regional filter. They were dropped until now. Nationwide is the default for every parser.
+            wx_kind = nwws_wx.kind_of(awips, ttaaii)
+            if wx_kind:
+                nwws_wx.handle(wx_kind, body)
+                return
 
             # WPC national products (source KWNO) -- bypass local WFO filter
             #

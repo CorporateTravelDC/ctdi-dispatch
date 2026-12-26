@@ -1,0 +1,328 @@
+{
+ "_note": "Major hubs for ops_plan R6 (operator 2026-12-26): FAA large and medium hubs plus the cargo hubs, nationwide. weight 3 = large hub and major international gateway, 2 = other large hub or cargo hub, 1 = medium hub. Weights are a first guess; the R6 bar (MAJOR_MIN_WEIGHT) is set by the 2026 backtest. Palm Beach International is coded DJT (KDJT).",
+ "hubs": {
+  "ABQ": {
+   "weight": 1,
+   "region": "interior",
+   "icao": "KABQ"
+  },
+  "ANC": {
+   "weight": 2,
+   "region": "offshore",
+   "icao": "PANC"
+  },
+  "ATL": {
+   "weight": 3,
+   "region": "east",
+   "icao": "KATL"
+  },
+  "AUS": {
+   "weight": 2,
+   "region": "interior",
+   "icao": "KAUS"
+  },
+  "BDL": {
+   "weight": 1,
+   "region": "east",
+   "icao": "KBDL"
+  },
+  "BNA": {
+   "weight": 2,
+   "region": "interior",
+   "icao": "KBNA"
+  },
+  "BOI": {
+   "weight": 1,
+   "region": "interior",
+   "icao": "KBOI"
+  },
+  "BOS": {
+   "weight": 3,
+   "region": "east",
+   "icao": "KBOS"
+  },
+  "BUR": {
+   "weight": 1,
+   "region": "west",
+   "icao": "KBUR"
+  },
+  "BWI": {
+   "weight": 2,
+   "region": "east",
+   "icao": "KBWI"
+  },
+  "CLE": {
+   "weight": 1,
+   "region": "interior",
+   "icao": "KCLE"
+  },
+  "CLT": {
+   "weight": 2,
+   "region": "east",
+   "icao": "KCLT"
+  },
+  "CMH": {
+   "weight": 1,
+   "region": "interior",
+   "icao": "KCMH"
+  },
+  "CVG": {
+   "weight": 1,
+   "region": "interior",
+   "icao": "KCVG"
+  },
+  "DAL": {
+   "weight": 1,
+   "region": "interior",
+   "icao": "KDAL"
+  },
+  "DCA": {
+   "weight": 2,
+   "region": "east",
+   "icao": "KDCA"
+  },
+  "DEN": {
+   "weight": 3,
+   "region": "interior",
+   "icao": "KDEN"
+  },
+  "DFW": {
+   "weight": 3,
+   "region": "interior",
+   "icao": "KDFW"
+  },
+  "DJT": {
+   "weight": 1,
+   "region": "east",
+   "icao": "KDJT",
+   "aka": [
+    "PBI"
+   ]
+  },
+  "DTW": {
+   "weight": 2,
+   "region": "interior",
+   "icao": "KDTW"
+  },
+  "EWR": {
+   "weight": 3,
+   "region": "east",
+   "icao": "KEWR"
+  },
+  "FLL": {
+   "weight": 2,
+   "region": "east",
+   "icao": "KFLL"
+  },
+  "HNL": {
+   "weight": 2,
+   "region": "offshore",
+   "icao": "PHNL"
+  },
+  "HOU": {
+   "weight": 1,
+   "region": "interior",
+   "icao": "KHOU"
+  },
+  "IAD": {
+   "weight": 3,
+   "region": "east",
+   "icao": "KIAD"
+  },
+  "IAH": {
+   "weight": 3,
+   "region": "interior",
+   "icao": "KIAH"
+  },
+  "IND": {
+   "weight": 1,
+   "region": "interior",
+   "icao": "KIND"
+  },
+  "JAX": {
+   "weight": 1,
+   "region": "east",
+   "icao": "KJAX"
+  },
+  "JFK": {
+   "weight": 3,
+   "region": "east",
+   "icao": "KJFK"
+  },
+  "LAS": {
+   "weight": 2,
+   "region": "interior",
+   "icao": "KLAS"
+  },
+  "LAX": {
+   "weight": 3,
+   "region": "west",
+   "icao": "KLAX"
+  },
+  "LGA": {
+   "weight": 2,
+   "region": "east",
+   "icao": "KLGA"
+  },
+  "MCI": {
+   "weight": 1,
+   "region": "interior",
+   "icao": "KMCI"
+  },
+  "MCO": {
+   "weight": 2,
+   "region": "east",
+   "icao": "KMCO"
+  },
+  "MDW": {
+   "weight": 2,
+   "region": "interior",
+   "icao": "KMDW"
+  },
+  "MEM": {
+   "weight": 2,
+   "region": "interior",
+   "icao": "KMEM"
+  },
+  "MIA": {
+   "weight": 3,
+   "region": "east",
+   "icao": "KMIA"
+  },
+  "MKE": {
+   "weight": 1,
+   "region": "interior",
+   "icao": "KMKE"
+  },
+  "MSP": {
+   "weight": 2,
+   "region": "interior",
+   "icao": "KMSP"
+  },
+  "MSY": {
+   "weight": 1,
+   "region": "interior",
+   "icao": "KMSY"
+  },
+  "OAK": {
+   "weight": 1,
+   "region": "west",
+   "icao": "KOAK"
+  },
+  "OGG": {
+   "weight": 1,
+   "region": "offshore",
+   "icao": "PHOG"
+  },
+  "OMA": {
+   "weight": 1,
+   "region": "interior",
+   "icao": "KOMA"
+  },
+  "ONT": {
+   "weight": 1,
+   "region": "west",
+   "icao": "KONT"
+  },
+  "ORD": {
+   "weight": 3,
+   "region": "interior",
+   "icao": "KORD"
+  },
+  "PDX": {
+   "weight": 1,
+   "region": "west",
+   "icao": "KPDX"
+  },
+  "PHL": {
+   "weight": 2,
+   "region": "east",
+   "icao": "KPHL"
+  },
+  "PHX": {
+   "weight": 2,
+   "region": "interior",
+   "icao": "KPHX"
+  },
+  "PIT": {
+   "weight": 1,
+   "region": "interior",
+   "icao": "KPIT"
+  },
+  "RDU": {
+   "weight": 1,
+   "region": "east",
+   "icao": "KRDU"
+  },
+  "RNO": {
+   "weight": 1,
+   "region": "interior",
+   "icao": "KRNO"
+  },
+  "RSW": {
+   "weight": 1,
+   "region": "east",
+   "icao": "KRSW"
+  },
+  "SAN": {
+   "weight": 2,
+   "region": "west",
+   "icao": "KSAN"
+  },
+  "SAT": {
+   "weight": 1,
+   "region": "interior",
+   "icao": "KSAT"
+  },
+  "SDF": {
+   "weight": 2,
+   "region": "interior",
+   "icao": "KSDF"
+  },
+  "SEA": {
+   "weight": 3,
+   "region": "west",
+   "icao": "KSEA"
+  },
+  "SFO": {
+   "weight": 3,
+   "region": "west",
+   "icao": "KSFO"
+  },
+  "SJC": {
+   "weight": 1,
+   "region": "west",
+   "icao": "KSJC"
+  },
+  "SJU": {
+   "weight": 1,
+   "region": "offshore",
+   "icao": "TJSJ"
+  },
+  "SLC": {
+   "weight": 2,
+   "region": "interior",
+   "icao": "KSLC"
+  },
+  "SMF": {
+   "weight": 1,
+   "region": "west",
+   "icao": "KSMF"
+  },
+  "SNA": {
+   "weight": 1,
+   "region": "west",
+   "icao": "KSNA"
+  },
+  "STL": {
+   "weight": 1,
+   "region": "interior",
+   "icao": "KSTL"
+  },
+  "TPA": {
+   "weight": 2,
+   "region": "east",
+   "icao": "KTPA"
+  }
+ }
+}

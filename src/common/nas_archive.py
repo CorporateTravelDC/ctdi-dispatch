@@ -8,7 +8,7 @@ adds the past ones and replays the ops-plan rules over any stored day:
       Verbatim FAA text saved by hand, each file listed with its source URL, retrieval time and hash;
       idempotent: the same number + content is stored once (store_advisory's key).
   python3 -m common.nas_archive replay --day 2026-11-13 [--json PATH]
-      the day's operations plans in issue order, with the five rules run after each plan as if live, and the national
+      the day's operations plans in issue order, with the six plan rules run after each plan as if live, and the national
       advisory trigger. Prints a timeline (UTC with ET beside it) and the first time each rule fired.
   python3 -m common.nas_archive backtest [--days 30 | --start 2026-11-13]
       every stored day: which rules fired, so ordinary days show the false-positive count (spec section 4).

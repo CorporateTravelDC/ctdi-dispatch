@@ -145,6 +145,13 @@ def _acars_messages(r):
     return [("acars", "all", "ALL", t), ("acars", "carrier", car, t)]
 
 
+def _nas_advisories(r):
+    """2026-12-26: the advisory archive, counted the way common.tripwire_candidates counts it live (the 400-day back
+    test for tripwire candidates)."""
+    from common.tripwire_candidates import advisory_features
+    return advisory_features({**r, "received_at": _epoch(r.get("received_at"))})
+
+
 PROFILES = {
     "flight_events": (("departure_time", "arrival_time", "first_seen_at", "updated_at", "origin", "destination",
                        "airline", "flight_num"), _flight_events),
@@ -153,7 +160,10 @@ PROFILES = {
     "nas_programs": (("type", "facility", "fetched_at"), _nas_programs),
     "notams": (("inserted_at", "effective_start", "facility"), _notams),
     "acars_messages": (("received_at", "timestamp", "created_at", "flight", "callsign"), _acars_messages),
+    "nas_advisories": (("title", "facilities", "received_at"), _nas_advisories),
 }
+# A table whose hourly counts are small (a few advisories an hour) needs a lower floor than ANOMALY_MIN.
+MIN_N = {"nas_advisories": 3}
 
 
 # ----------------------------------------------------------------------------------------------- reading the stream
@@ -291,7 +301,8 @@ def ingest(lines, table: str, archive: str) -> dict:
         raise SystemExit(f"no profile for {table}; known: {', '.join(sorted(PROFILES))}")
     counts, meta = aggregate(read_copy(lines, table), table)
     counts = top_dims(counts)
-    return {**store(table, archive, counts, meta, anomalies(counts)), "census_null_rate": meta["census_null_rate"],
+    anoms = anomalies(counts, min_n=MIN_N.get(table, ANOMALY_MIN))
+    return {**store(table, archive, counts, meta, anoms), "census_null_rate": meta["census_null_rate"],
             "span": [_fmt(meta["span"][0]), _fmt(meta["span"][1])]}
 
 
