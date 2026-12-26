@@ -69,13 +69,15 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
+import time
 import xml.etree.ElementTree as ET
 
 from ingest import census as _census
 from datetime import datetime, timezone
 
 from common import db
-from common.push_dedup import PushDedup, content_hash
+from common.push_dedup import PushDedup
 from shared.watchlist import _fire_ntfy_dual  # reuse ntfy infra for ITWS alerts
 
 log = logging.getLogger("ingest.parsers.itws")
@@ -997,43 +999,187 @@ def _write_product_records(records: dict) -> None:
 # Flag to the operator: if the 20-min repeats on long-lived unchanged
 # ITWS conditions are unwanted after all, this is a one-word change
 # (should_push_periodic -> should_push).
+#
+# 2026-12-26 (operator): SUPERSEDED. The 20-min still-active reminder and the
+# text hash are gone. check_itws_alerts now uses the episode gate below
+# (get_raw/set_raw on this same state file, keys "ep:<airport>:<family>").
 _itws_dedup = PushDedup("itws-alerts", dedup_secs=1200)  # 20 min
 
 
+# ── Episode gate (operator 2026-12-26) ──────────────────────────────────────
+# The old gate hashed the alert text. The ATIS text holds the countdown
+# ("Wind Shear ATIS: WS ALERT (17 min)"), the gust front text holds its ETI
+# and the storm cell text holds a position that moves with each scan. So each
+# tick of a countdown was a new hash and a new push, and each push also went
+# to the escalation tracker in sector_coalesce as one more event. The gate
+# below keys each alert to an episode for one airport and one product family.
+# A second push in the same episode goes out only for an escalation. The
+# families are: atis (microburst + wind shear), gust_front, storms (SM SEP +
+# hazard text, all three ranges). A second push needs one of:
+#   - a higher severity, or a closer product range (Long Range < TRACON < 5nm),
+#   - a new ATIS status (for example a microburst after a wind shear),
+#   - a countdown that resets to the episode's peak or higher
+#     (20, 19, ... 3, then 20 again = a new event; 17 after 20 = no push),
+#   - a cell or hazard count above the episode's peak.
+# An episode ends when every active product in it reports clear for
+# ITWS_EPISODE_OFF_HOLD_SECS,
+# or when no active report arrives for ITWS_EPISODE_IDLE_SECS. The next active
+# report after that is a new episode and pushes once. There is no still-active
+# reminder: the operator asked for one push per countdown peak.
+ITWS_EPISODE_OFF_HOLD_SECS = 180      # clear must hold 3 min; a one-scan flicker is the same episode
+ITWS_EPISODE_IDLE_SECS = 1800         # no active report for 30 min: the episode is over
+_ITWS_EPISODE_TOUCH_SECS = 300        # refresh last_seen on disk at most once per 5 min per slot
+
+# product -> (family, range rank, magnitude kind)
+_ITWS_FAMILY: dict[str, tuple[str, int, str]] = {
+    "Microburst ATIS Product": ("atis", 2, "countdown"),
+    "Wind Shear ATIS Product": ("atis", 2, "countdown"),
+    "Gust Front ETI Product": ("gust_front", 2, "countdown"),
+    "SM SEP Long Range Product": ("storms", 1, "count"),
+    "SM SEP TRACON Product": ("storms", 2, "count"),
+    "SM SEP 5nm Product": ("storms", 3, "count"),
+    "Hazard Text Long Range Product": ("storms", 1, "count"),
+    "Hazard Text TRACON Product": ("storms", 2, "count"),
+    "Hazard Text 5nm Product": ("storms", 3, "count"),
+}
+
+_RE_ATIS = re.compile(r":\s*(?P<status>.+?)\s*\((?P<mag>-?\d+) min\)\s*$")
+_RE_ETI = re.compile(r"ETI (?P<mag>-?\d+) min")
+_RE_COUNT = re.compile(r":\s*(?P<mag>\d+) (?:tracked|active)")
+
+
+def _itws_episode_fields(product_type: str, detail: str) -> tuple[str, int, str, str, int | None]:
+    """(family, rank, kind, status, magnitude) for one alert. The status and the
+    magnitude come out of the detail text, so the countdown minutes and the cell
+    position never reach the episode key."""
+    family, rank, kind = _ITWS_FAMILY.get(product_type, (product_type, 2, "none"))
+    status, mag = "", None
+    m = None
+    if family == "atis":
+        m = _RE_ATIS.search(detail)
+        if m:
+            status = m.group("status").upper()
+    elif family == "gust_front":
+        m = _RE_ETI.search(detail)
+    elif kind == "count":
+        m = _RE_COUNT.search(detail)
+    if m:
+        mag = int(m.group("mag"))
+    if kind == "none":
+        status = detail                     # an unmapped product keeps its old text key
+    return family, rank, kind, status, mag
+
+
+def _itws_episode_decide(ep: dict, a: dict, now: float) -> tuple[bool, dict, str]:
+    """Pure decision: (fire, new_episode_record, reason). `ep` is the stored record
+    for this airport and family ({} when none). Nothing here writes or pushes."""
+    product_type = a["product_type"]
+    sev = a.get("severity") or 0
+    family, rank, kind, status, mag = _itws_episode_fields(product_type, a.get("detail") or product_type)
+    off_since = ep.get("off_since")
+    idle = now - (ep.get("last_seen") or 0) >= ITWS_EPISODE_IDLE_SECS
+    ended = (not ep.get("open")) or idle or (off_since is not None and now - off_since >= ITWS_EPISODE_OFF_HOLD_SECS)
+    if ended:
+        rec = {"open": True, "first_seen": now, "last_seen": now, "max_sev": sev, "max_rank": rank,
+               "statuses": [status] if status else [], "peak": {}, "last": {},
+               "active": [product_type]}
+        if mag is not None:
+            rec["peak"][product_type] = mag
+            rec["last"][product_type] = mag
+        return True, rec, "new episode"
+    rec = {**ep, "off_since": None, "last_seen": now,
+           "statuses": list(ep.get("statuses") or []),
+           "peak": dict(ep.get("peak") or {}), "last": dict(ep.get("last") or {}),
+           "active": sorted(set(ep.get("active") or []) | {product_type})}
+    reasons = []
+    if sev > (ep.get("max_sev") or 0):
+        reasons.append(f"severity {ep.get('max_sev')} -> {sev}")
+        rec["max_sev"] = sev
+    if rank > (ep.get("max_rank") or 0):
+        reasons.append("closer range")
+        rec["max_rank"] = rank
+    if status and status not in rec["statuses"]:
+        rec["statuses"].append(status)
+        if family == "atis" or kind == "none":
+            reasons.append(f"new status {status}")
+    if mag is not None:
+        peak = rec["peak"].get(product_type)
+        last = rec["last"].get(product_type)
+        if kind == "countdown":
+            if peak is None:
+                reasons.append(f"{product_type} countdown {mag} min")
+            elif mag >= peak and last is not None and mag > last:
+                reasons.append(f"countdown reset to {mag} min (peak {peak})")
+            rec["peak"][product_type] = mag if peak is None else max(peak, mag)
+        elif kind == "count":
+            if peak is not None and mag > peak:
+                reasons.append(f"count {peak} -> {mag}")
+            rec["peak"][product_type] = mag if peak is None else max(peak, mag)
+        rec["last"][product_type] = mag
+    if reasons:
+        return True, rec, "; ".join(reasons)
+    return False, rec, ""
+
+
+def _itws_episode_core(ep: dict) -> dict:
+    """The fields that change a decision. last_seen alone is refreshed on the touch interval."""
+    return {k: ep.get(k) for k in ("open", "first_seen", "off_since", "max_sev", "max_rank",
+                                    "statuses", "peak", "last", "active")}
+
+
+def _itws_episode_clear(ep: dict, product_type: str, now: float) -> dict | None:
+    """A clear report from one product. The off hold starts only when every product
+    that was active in the episode reports clear (a quiet Long Range scan does not
+    end a TRACON storm). None = nothing to write."""
+    active = set(ep.get("active") or [])
+    if not ep.get("open") or product_type not in active:
+        return None
+    active.discard(product_type)
+    rec = {**ep, "active": sorted(active)}
+    if not active and ep.get("off_since") is None:
+        rec["off_since"] = now
+    return rec
+
+
 def check_itws_alerts(alerts: list[dict]) -> None:
-    """Fire ntfy for high-severity ITWS alerts (severity >= 4), deduped per
-    (airport, product_type) slot so an unchanged, still-active condition
-    doesn't re-fire on every SWIM message re-broadcasting the same state.
+    """Fire ntfy for high-severity ITWS alerts (severity >= 4) once per episode
+    and again only on an escalation (see the episode gate above).
 
     2026-08-03: ADDED a second push through
     shared.sector_coalesce.fire_family_alert("itws", ...) -- "itws-alerts"
-    (escalating-only aggregate) and "itws-<zone>" per-zone, giving ITWS the
-    same escalation-threshold + per-topic throttle protection as
-    tbfm/tfms/fdps. The existing direct "wx-alerts" push is left in place
-    unchanged (not replaced) -- wx-alerts is shared with NWS/METAR-derived
-    weather content, not ITWS-exclusive, so removing ITWS from it would be
-    a visibility regression for anyone only watching that one topic. Flag
-    to the operator if wx-alerts should drop ITWS content once the new
-    itws-alerts/itws-<zone> topics are confirmed live-subscribed."""
+    (escalating-only aggregate) and "itws-<zone>" per-zone. The direct
+    "wx-alerts" push stays. 2026-12-26: both pushes sit behind the same
+    episode gate, so a countdown tick is no longer an event for either."""
+    now = time.time()
     for a in alerts:
+        airport = a.get("airport")
+        product_type = a.get("product_type")
+        if not airport or not product_type or not itws_alerts_for(airport):
+            continue          # 2026-12-24: a national site is stored, not pushed
         sev = a.get("severity") or 0
+        family = _ITWS_FAMILY.get(product_type, (product_type,))[0]
+        slot = f"ep:{airport}:{family}"
+        ep = _itws_dedup.get_raw(slot)
+        if sev <= 0:
+            cleared = _itws_episode_clear(ep, product_type, now)
+            if cleared is not None:
+                _itws_dedup.set_raw(slot, cleared)
+            continue
         if sev < ITWS_ALERT_SEVERITY:
             continue
-        airport = a["airport"]
-        if not itws_alerts_for(airport):
-            continue          # 2026-12-24: a national site is stored, not pushed
-        product_type = a["product_type"]
-        detail = a.get("detail") or product_type
-        dedup_key = f"{airport}:{product_type}"
-        hash_key = content_hash(f"{sev}:{detail}")
-        if not _itws_dedup.should_push_periodic(dedup_key, hash_key):
-            log.debug("itws: suppressing duplicate alert %s (unchanged within window)", dedup_key)
+        fire, rec, reason = _itws_episode_decide(ep, a, now)
+        if not fire:
+            if (_itws_episode_core(rec) != _itws_episode_core(ep)
+                    or now - (ep.get("last_seen") or 0) >= _ITWS_EPISODE_TOUCH_SECS):
+                _itws_dedup.set_raw(slot, rec)
+            log.debug("itws: same episode %s, no escalation", slot)
             continue
+        detail = a.get("detail") or product_type
         title = f"ITWS {product_type} — {airport} (sev {sev})"
-        dispatch = f"{airport}: {product_type} severity {sev}"
+        dispatch = f"{airport}: {product_type} severity {sev} ({reason})"
+        _itws_dedup.set_raw(slot, rec)    # before the push: a failed push never re-fires each tick
         try:
             _fire_ntfy_dual("wx-alerts", title, detail, dispatch, priority=4)
-            _itws_dedup.record(dedup_key, hash_key)
         except Exception as e:
             log.error("itws: ntfy error for %s/%s: %s", airport, product_type, e)
         try:
