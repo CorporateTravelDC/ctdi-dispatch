@@ -48,6 +48,16 @@
 # This script doesn't take any corrective action itself -- it only
 # watches and alerts.
 #
+# 2026-12-26 (operator): a HOLD per channel. The VDL antenna failed on
+# 2026-12-25 and VDLM is disabled pending new hardware, so its silence is
+# known and must not push. A hold is the file ${STATE_DIR}/<CHANNEL>.hold
+# (first line = the reason). While it exists, a silent channel is logged,
+# never pushed. When the channel has traffic again (a nonzero delta in the
+# last period), this script removes the hold itself and pushes ONE
+# "<CHANNEL> feed back" message, so nobody has to remember to clear it.
+#   acars-feed-silence-watchdog.sh --hold CHANNEL "reason"   # set a hold
+#   acars-feed-silence-watchdog.sh --release CHANNEL         # clear it by hand
+#
 # Usage:
 #   acars-feed-silence-watchdog.sh            # normal run (called by the timer)
 #   acars-feed-silence-watchdog.sh --status   # print current per-channel state, no alerting
@@ -61,7 +71,7 @@ set -uo pipefail
 # sets NAME=(-H @/dev/fd/N) for ONE curl call (re-run it before each call).
 authhdr() { local -n _ah="$1"; [[ -n "${_AUTHHDR_FD:-}" ]] && exec {_AUTHHDR_FD}<&-; exec {_AUTHHDR_FD}<<<"Authorization: Bearer $2"; _ah=(-H "@/dev/fd/${_AUTHHDR_FD}"); }
 
-STATE_DIR="/var/lib/corporatetraveldc/acars-feed-silence-watch"
+STATE_DIR="${ACARS_SILENCE_STATE_DIR:-/var/lib/corporatetraveldc/acars-feed-silence-watch}"   # override for tests only
 LOG_FILE="${STATE_DIR}/watch.log"
 LOCK_FILE="/run/user/$(id -u)/acars-feed-silence-watchdog.lock"
 ENV_FILE="/etc/corporatetraveldc/dispatch.env"
@@ -168,6 +178,21 @@ for raw in sys.stdin:
 '
 }
 
+if [[ "${1:-}" == "--hold" || "${1:-}" == "--release" ]]; then
+    ch="${2:-}"
+    valid=0; for c in "${CHANNELS[@]}"; do [[ "${c}" == "${ch}" ]] && valid=1; done
+    (( valid )) || { echo "usage: $0 --hold CHANNEL \"reason\" | --release CHANNEL  (CHANNEL: ${CHANNELS[*]})" >&2; exit 2; }
+    hold_file="${STATE_DIR}/${ch}.hold"
+    if [[ "$1" == "--hold" ]]; then
+        printf '%s (set %s)\n' "${3:-held by operator}" "$(date -u +%Y-%m-%dT%H:%MZ)" > "${hold_file}"
+        log "info" "${ch}: hold set -- $(head -1 "${hold_file}")"
+    else
+        rm -f "${hold_file}"
+        log "info" "${ch}: hold released by hand"
+    fi
+    exit 0
+fi
+
 if [[ "${1:-}" == "--status" ]]; then
     parsed="$(parse_summaries)"
     for ch in "${CHANNELS[@]}"; do
@@ -179,6 +204,7 @@ if [[ "${1:-}" == "--status" ]]; then
         else
             echo "  no state recorded yet"
         fi
+        [[ -f "${STATE_DIR}/${ch}.hold" ]] && echo "  HOLD: $(head -1 "${STATE_DIR}/${ch}.hold")"
     done
     exit 0
 fi
@@ -202,10 +228,10 @@ for ch in "${CHANNELS[@]}"; do
     tmpfile=$(mktemp)
     echo "${ch_lines}" > "${tmpfile}"
 
-    alert_output=$(python3 - "${state_file}" "${now_ts}" "${SILENCE_STREAK_MIN}" "${ALERT_COOLDOWN_SECS}" "${tmpfile}" "${ch}" <<'PYEOF'
-import json, sys
+    alert_output=$(python3 - "${state_file}" "${now_ts}" "${SILENCE_STREAK_MIN}" "${ALERT_COOLDOWN_SECS}" "${tmpfile}" "${ch}" "${STATE_DIR}/${ch}.hold" <<'PYEOF'
+import json, os, sys
 
-state_file, now_ts, streak_min, cooldown, ts_file, channel = sys.argv[1:7]
+state_file, now_ts, streak_min, cooldown, ts_file, channel, hold_file = sys.argv[1:8]
 now_ts = int(now_ts)
 streak_min = int(streak_min)
 cooldown = int(cooldown)
@@ -255,8 +281,30 @@ state["peak_total"] = peak_total
 state["last_run_ts"] = now_ts
 state["last_total"] = latest_total
 
+# 2026-12-26: hold (see the header). Traffic again clears the hold.
+hold_reason = None
+if os.path.exists(hold_file):
+    try:
+        with open(hold_file) as f:
+            hold_reason = (f.readline().strip() or "held")
+    except OSError:
+        hold_reason = "held"
+back = None
+if hold_reason is not None and rows[-1][1] > 0:
+    try:
+        os.remove(hold_file)
+    except OSError:
+        pass
+    back = (f"{channel} feed back: {rows[-1][1]} new messages in the last "
+            f"5-min period. The hold ({hold_reason}) is cleared, and silence "
+            f"alerts are on again for {channel}.")
+    hold_reason = None
+
 message = None
-if armed and trailing is not None and all(delta == 0 for _, delta in trailing):
+silent = armed and trailing is not None and all(delta == 0 for _, delta in trailing)
+if silent and hold_reason is not None:
+    pass
+elif silent:
     last_alert = state.get("last_alert_ts") or 0
     if now_ts - last_alert >= cooldown:
         minutes = streak_min * 5
@@ -279,8 +327,12 @@ if armed and trailing is not None and all(delta == 0 for _, delta in trailing):
 with open(state_file, "w") as f:
     json.dump(state, f)
 
+if back:
+    print("BACK:" + back)
 if message:
     print("ALERT:" + message)
+elif silent and hold_reason is not None:
+    print(f"LOG:{channel}: silent, on hold ({hold_reason}) -- no push")
 elif not armed:
     print(f"LOG:{channel}: not armed yet (total={latest_total}, no decoder/traffic seen so far) -- no action")
 elif trailing is None:
@@ -299,6 +351,9 @@ PYEOF
         elif [[ "${line}" == ALERT:* ]]; then
             log "warn" "${line#ALERT:}"
             ntfy_send "${ch} feed silent" "${line#ALERT:}" 3
+        elif [[ "${line}" == BACK:* ]]; then
+            log "info" "${line#BACK:}"
+            ntfy_send "${ch} feed back" "${line#BACK:}" 2
         fi
     done
 done
