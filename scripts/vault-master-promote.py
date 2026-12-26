@@ -718,7 +718,7 @@ def cmd_spec(cfg: dict, file: str | None = None, plan_only: bool = False, alert=
     done = st.setdefault("promoted", {})
     changes = (sp.parse_changes(Path(file).read_text(encoding="utf-8")) if file
                else spec_changes(spec, read_contributions(spec["contributions"])))
-    if not changes:
+    if not changes and (plan_only or not st.get("feeds")):       # a feed that waits is tried again at every run
         print("== spec: no change is filed")
         return 0
     targets, docs, etags = spec["targets"], {}, {}
@@ -728,7 +728,7 @@ def cmd_spec(cfg: dict, file: str | None = None, plan_only: bool = False, alert=
     blocked = []
     for c in list(changes):         # one blocked change waits alone; it never stops the others
         try:
-            gate(f"{c['text']}\n{c['approval']}", source=f"vault-master-promote:spec:{c['id']}")
+            gate("\n".join([c["text"], c["approval"], *(n for n, _ in c["feeds"])]), source=f"vault-master-promote:spec:{c['id']}")
         except ScrubGateBlocked:
             changes.remove(c)
             blocked.append((c, "refused", "blocked by the scrub gate"))
@@ -736,6 +736,8 @@ def cmd_spec(cfg: dict, file: str | None = None, plan_only: bool = False, alert=
     res["waiting"] += [b for b in blocked if b[0]["id"] not in done]
     for c in res["promoted"]:
         print(f"== spec: {'would promote' if plan_only else 'promoting'} {c['id']} into {c['target']} {c['section']} ({c['mode']})")
+        for name, url in c["feeds"] if plan_only else ():
+            print(f"   feed: {name or '(no name)'} ({sp.feed_host(url) or 'no host'}): {sp.feed_fault(name, url) or 'would be tried'}")
     for c, status, why in res["waiting"]:
         print(f"   {status}: {c['id'] or '(no id)'}: {why}")
     if plan_only:
@@ -754,6 +756,10 @@ def cmd_spec(cfg: dict, file: str | None = None, plan_only: bool = False, alert=
             continue
         live += mine
         done.update({c["id"]: c["sha"] for c in mine})
+        for c in mine:
+            for i, (fname, url) in enumerate(c["feeds"]):
+                st.setdefault("feeds", {}).setdefault(url, {"name": fname, "genre": c["genre"], "hint": c["text"][:600],
+                                                            "id": c["id"], "since": now.timestamp(), "over": i >= sp.MAX_FEEDS})
         _spec_save(st)          # before the index and the report: a failure there must not promote it again
         with get_conn() as conn:
             index_note(conn, rel(path), title=base[:-3], content=new, tags=f"{name},spec,promoted", ingest_method="promotion")
@@ -761,19 +767,23 @@ def cmd_spec(cfg: dict, file: str | None = None, plan_only: bool = False, alert=
     done.update({k: v for d in docs.values() for k, v in sp.MARK_RE.findall(d)})
     res["promoted"] = live
     rss = _spec_rss(sp, live, when)
+    feed_news, feed_lines = _spec_feeds(sp, st, now.timestamp())
     waiting = sorted(f"{s}:{c['id']}:{c['sha']}" for c, s, _ in res["waiting"])
-    if live or waiting != st.get("waiting", []):     # a quiet run files nothing and sends nothing
+    if live or feed_news or waiting != st.get("waiting", []):     # a quiet run files nothing and sends nothing
         out = Path(os.environ.get("SPEC_PROMOTE_REPORT_DIR", spec["report_dir"]))
         out.mkdir(parents=True, exist_ok=True)
-        text = sp.report(res, rss, when)
+        text = sp.report(res, rss, when, feed_lines)
         for fname in (f"spec-promotions-{stamp}.md", "CURRENT.md"):
             (out / fname).write_text(text, encoding="utf-8")
         if alert is None:
             from common.reconcile_alert import alert
         bits = [f"live: {', '.join(c['id'] for c in live)}"] if live else []
         bits += [f"waiting: {', '.join(c['id'] or 'no id' for c, _, _ in res['waiting'])}"] if res["waiting"] else []
-        bits += rss
-        alert(f"spec-promote-{stamp}", f"Lane spec: {len(live)} promoted, {len(res['waiting'])} waiting",
+        bits = feed_news + bits + rss           # a host to allow comes first: the push keeps 200 characters
+        title = f"Lane spec: {len(live)} promoted, {len(res['waiting'])} waiting"
+        if feed_news:
+            title += f", {len(feed_news)} feed update(s)"
+        alert(f"spec-promote-{stamp}", title,
               "; ".join(bits) or "no change waits now", kind="spec_promoted")
     st["waiting"] = waiting
     _spec_save(st)
@@ -798,6 +808,84 @@ def _spec_rss(sp, live: list[dict], when: str) -> list[str]:
     except Exception as exc:  # noqa: BLE001
         print(f"   (RSS lane context not updated: {type(exc).__name__})")
         return [f"RSS lane context not updated ({type(exc).__name__})"]
+
+
+FEED_GIVE_UP_S = 14 * 86400
+FEEDS_PER_RUN = 12
+
+
+def _host_addresses(host: str) -> set[str]:
+    import socket
+    return {i[4][0] for i in socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)}
+
+
+def _feed_items(url: str) -> int:
+    """How many items the address gives. Raises on an unsafe address, a refusal or a network fault."""
+    from shared.feed_parse import FEED_HEADERS, FEED_HEADERS_PLAIN, RETRY_PLAIN_STATUS, parse_feed
+    from shared.ssrf_guard import safe_get
+    resp = safe_get(url, headers=FEED_HEADERS)
+    if resp.status_code in RETRY_PLAIN_STATUS:
+        resp = safe_get(url, headers=FEED_HEADERS_PLAIN)
+    if resp.status_code != 200:
+        raise RuntimeError(f"HTTP {resp.status_code}")
+    return len(parse_feed(resp.content))
+
+
+def _try_feed(sp, url: str, f: dict) -> tuple[str, str]:
+    """('added' | 'dropped' | 'blocked' | 'retry', what to report) for one feed of a promoted change."""
+    from shared import news_lanes, rss_catalog
+    fault = f"more than {sp.MAX_FEEDS} feeds in one change" if f.get("over") else sp.feed_fault(f["name"], url)
+    if fault is None and rss_catalog.is_private_feed(url):
+        fault = "the address carries a private key; the operator adds such a feed in the Intel tab"
+    if fault:
+        return "dropped", fault
+    genre = f["genre"] or news_lanes.suggest_category(f["hint"])
+    category = rss_catalog.find_existing_category(genre) if genre else None
+    if category is None:
+        return "dropped", f"no RSS category fits (genre: {f['genre'] or 'none'}); name a known one in a new change"
+    if url.rstrip("/") in {u.rstrip("/") for u in rss_catalog.all_feed_urls()}:
+        return "dropped", "the RSS pool has it already"
+    host = sp.feed_host(url)
+    try:
+        if _host_addresses(host) & {"0.0.0.0", "::"}:
+            return "blocked", f"Pi-hole blocks {host}. To allow it: sudo pihole allow --comment \"ctdc-research-feed:{f['id']}\" {host}"
+        if not _feed_items(url):
+            return "retry", "the address gives no readable feed"
+    except Exception as exc:  # noqa: BLE001
+        return "retry", str(exc) if type(exc) is RuntimeError else type(exc).__name__
+    got = rss_catalog.add_user_feed(f["name"], url, category["id"], f"vault-master-promote:{f['id']}")
+    if got == "added":
+        return "added", f"in {category['id']}"
+    return ("dropped", "the RSS pool has it already") if got == "exists" else ("retry", got)
+
+
+def _spec_feeds(sp, st: dict, now: float) -> tuple[list[str], list[str]]:
+    """Add the feeds of promoted changes to the RSS pool (operator 2026-12-26). Returns (what changed, for the push;
+    every line for the report). A feed that waits stays in the state and is tried at each run for 14 days; a line goes
+    out only when its state changes. The box asks for an allow entry; it never makes one."""
+    news, lines = [], []
+    feeds = st.get("feeds", {})
+    for url in sorted(feeds, key=lambda u: feeds[u].get("tried", 0))[:FEEDS_PER_RUN]:
+        f = feeds[url]
+        try:
+            state, why = _try_feed(sp, url, f)
+        except Exception as exc:  # noqa: BLE001 -- a feed never undoes or stops a promotion
+            state, why = "retry", type(exc).__name__
+        if state in ("blocked", "retry") and now - f["since"] > FEED_GIVE_UP_S:
+            state, why = "dropped", f"given up after 14 days; last: {why}"
+        label = f"{f['name'] or 'no name'} ({sp.feed_host(url) or 'no host'})"
+        if state != f.get("state") or state in ("added", "dropped"):
+            news.append(f"allow {sp.feed_host(url)} in Pi-hole (feed {f['name']}; the command is in the report)"
+                        if state == "blocked" else f"feed {label} {state}" + ("" if state == "added" else f": {why}"))
+        if state in ("added", "dropped"):
+            lines.append(f"{state}: {label}, {why} (from `{f['id']}`)")
+            del feeds[url]
+        else:
+            f.update(state=state, why=why, tried=now)
+    lines += [f"waiting: {f['name']} ({sp.feed_host(u)}), {f.get('why', 'not tried yet')} (from `{f['id']}`)" for u, f in feeds.items()]
+    for ln in lines:
+        print(f"   feed {ln}")
+    return news, lines
 
 
 def cmd_status() -> int:

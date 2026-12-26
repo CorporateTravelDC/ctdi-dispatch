@@ -16,7 +16,9 @@ step needed ever again.
 """
 import json
 import logging
+import os
 import re
+import uuid
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 log = logging.getLogger(__name__)
@@ -42,7 +44,14 @@ def redact_feed_url(url: str) -> str:
 
 
 def is_private_feed(url: str) -> bool:
-    return redact_feed_url(url) != (url or "")
+    """True when the URL carries a subscriber key, or cannot be read. 2026-12-26: not a comparison with the redacted
+    text any more, because that also differs when only the encoding of a harmless query changes."""
+    try:
+        parts = urlsplit(url or "")
+    except ValueError:
+        return True
+    return bool(re.search(r"/private/[^/]+", parts.path)) or any(
+        k.lower() in _SECRET_QUERY_KEYS for k, _ in parse_qsl(parts.query, keep_blank_values=True))
 
 _RSS_CATALOG: dict[str, list[dict]] = {
     "corporate_intel": [
@@ -373,12 +382,37 @@ def load_user_feeds() -> list[dict]:
         return []
 
 
-def save_user_feeds(feeds: list[dict]) -> None:
+def save_user_feeds(feeds: list[dict]) -> bool:
+    """Replace the list in one step, so a reader in another process never sees half a file. True when it is saved."""
+    tmp = f"{USER_FEEDS_PATH}.{os.getpid()}.tmp"
     try:
-        with open(USER_FEEDS_PATH, "w") as f:
+        with open(tmp, "w") as f:
             json.dump(feeds, f, indent=2)
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, USER_FEEDS_PATH)
+        return True
     except Exception as e:
         log.error("user_rss_feeds: save failed: %s", e)
+        return False
+
+
+def add_user_feed(name: str, url: str, category: str, created_by: str) -> str:
+    """Add one company-scope feed for a job outside the runner (2026-12-26: scripts/vault-master-promote.py). Returns
+    'added', 'exists' or 'failed: ...'. A list that exists and cannot be read is never overwritten."""
+    if url.rstrip("/") in {u.rstrip("/") for u in all_feed_urls()}:
+        return "exists"
+    try:
+        with open(USER_FEEDS_PATH) as f:
+            feeds = json.load(f)
+    except FileNotFoundError:
+        feeds = []
+    except (OSError, ValueError) as e:
+        return f"failed: the feed list cannot be read ({type(e).__name__})"
+    if not isinstance(feeds, list):
+        return "failed: the feed list has an unexpected form"
+    feeds.append({"id": str(uuid.uuid4()), "name": name or redact_feed_url(url), "url": url, "category": category,
+                  "scope": "company", "department": None, "owner": None, "created_by": created_by})
+    return "added" if save_user_feeds(feeds) else "failed: the feed list cannot be written"
 
 
 # ── User-defined categories + multi-operator visibility model ───────────────

@@ -118,7 +118,15 @@ The text to add.
   A `board` receipt also has the `brd-` id before the date. A prompt or tool approval names what was approved.
 - `genre` and `terms` are optional. They carry the topic to the news lanes (`shared.news_lanes`). If the genre is a
   known RSS category, the next RSS run also matches the new terms there. If no category fits, the report suggests a
-  new one. The box never creates a category or adds a feed address. Those stay signed catalog changes.
+  new one. The box never creates a category. That stays a signed catalog change.
+- `feeds` is optional (2026-12-26). It names new feeds: `feeds="Name|https://...; Name2|https://..."`, with a maximum
+  of 10 for each change. When the change is promoted, the same run tries each feed. It adds a feed at once if its
+  category is known, its host is open and the address gives a readable feed. The next RSS run then reads it.
+  - If Pi-hole blocks the host, the feed waits. The push names the host, and the report gives the exact `pihole allow`
+    command for that one host. The operator decides. The box never changes the allow list.
+  - A feed that waits is tried at each run for 14 days. A line goes out only when its state changes.
+  - The box refuses an address that is not https, a private feed address, and a site that refuses automated readers
+    (Reddit, the App Store review feeds). A feed that the operator removes later is not added again.
 
 **What the box refuses, with or without a receipt:** a protected section, a deletion, a new heading, a comment marker
 in the text, an unknown section or target, more than 8,000 characters, text that the scrub gate blocks, and an id

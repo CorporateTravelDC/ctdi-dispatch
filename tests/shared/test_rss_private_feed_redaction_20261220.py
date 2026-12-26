@@ -27,6 +27,9 @@ def test_secret_query_values_are_masked_and_others_kept():
 def test_a_public_feed_is_unchanged():
     url = "https://feeds.example.invalid/feed/"
     assert redact_feed_url(url) == url and not is_private_feed(url)
+    # 2026-12-26: a harmless query that is only encoded another way is not a key
+    assert not is_private_feed("https://feeds.example.invalid/rss?fields=title,link;x")
+    assert is_private_feed("https://[broken")
 
 
 def test_every_rss_log_line_and_the_vault_text_use_the_mask():

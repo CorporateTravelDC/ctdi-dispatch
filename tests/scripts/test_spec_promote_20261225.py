@@ -101,6 +101,7 @@ BOX = "ctdc-agent-example"
 
 @pytest.fixture
 def vault(monkeypatch, tmp_path):
+    monkeypatch.setenv("NEXTCLOUD_ADMIN_USER", "test-placeholder")   # import-time guard only; no request is made
     import second_brain.index_db as idx
     from shared import news_lanes
     files = {"m/SPEC.md": DOC, "m/RULES.md": "# R\n\n## Style\n\nA.\n"}
@@ -182,6 +183,113 @@ def test_config_only_the_lane_spec_is_automatic_and_hard_rules_are_protected():
     assert [n for n, t in spec["targets"].items() if t.get("auto")] == ["spec"]
     assert all(any("ard rules" in p for p in t["protected"]) for t in spec["targets"].values())
     assert spec["accounts"] == ["ctdc-agent-anthropic-cowork"]
+
+
+# -- feeds named by a promoted change (2026-12-26) ----------------------------------------------------------------------
+
+FEED = "https://feeds.example.test/a?x=1;y=2"
+
+
+def test_the_feeds_attribute_is_split_on_entries_and_not_inside_an_address():
+    ch = sp.parse_changes(block(extra=f'feeds="One|{FEED}; Two|https://b.test/rss"'))[0]
+    assert ch["feeds"] == [("One", FEED), ("Two", "https://b.test/rss")]
+    assert ch["sha"] == sp.parse_changes(block())[0]["sha"]                     # the text decides the id, not the feeds
+    assert sp.parse_changes(block())[0]["feeds"] == []
+
+
+@pytest.mark.parametrize("name,url,want", [
+    ("One", FEED, None), ("", FEED, "Name|"), ("One", "http://a.test/rss", "https"), ("One", "https://a$(id).test/", "https"),
+    ("One", "https://u@a.test/", "no login"), ("One", "https://a.test:8443/", "no port"), ("One", "https://[x/", "https"),
+    ("One", "https://www.reddit.com/r/x/.rss", "Reddit"), ("One", "https://notreddit.com/rss", None),
+])
+def test_feed_fault(name, url, want):
+    got = sp.feed_fault(name, url)
+    assert got is None if want is None else want in got
+
+
+@pytest.fixture
+def pool(vault, monkeypatch):
+    from shared import rss_catalog
+    path = vault.tmp / "feeds.json"
+    monkeypatch.setattr(rss_catalog, "USER_FEEDS_PATH", str(path))
+    monkeypatch.setattr(rss_catalog, "USER_CATEGORIES_PATH", str(vault.tmp / "cats.json"))
+    net = {"addr": {"192.0.2.1"}, "items": 3}
+    monkeypatch.setattr(vmp, "_host_addresses", lambda host: net["addr"])
+
+    def items(url):
+        if isinstance(net["items"], Exception):
+            raise net["items"]
+        return net["items"]
+    monkeypatch.setattr(vmp, "_feed_items", items)
+    return type("P", (), {"net": net, "path": path, "saved": staticmethod(
+        lambda: json.loads(path.read_text()) if path.exists() else [])})
+
+
+def feed_block(feeds=f"One|{FEED}", genre="gig_economy", **kw):
+    return block(extra=f'genre={genre} feeds="{feeds}"', **kw)
+
+
+def test_a_feed_of_a_promoted_change_is_added_once_and_stays_removed_when_the_operator_removes_it(vault, pool):
+    vault.file(feed_block())
+    assert vault.go(plan_only=True) == 0 and pool.saved() == []
+    assert vault.go() == 0
+    assert [(f["name"], f["url"], f["category"], f["scope"]) for f in pool.saved()] == [("One", FEED, "gig_economy", "company")]
+    assert "One (feeds.example.test) added" in vault.sent[0][1]
+    pool.path.write_text("[]")
+    assert vault.go() == 0 and pool.saved() == [] and len(vault.sent) == 1
+
+
+def test_a_feed_of_a_change_that_waits_is_not_added(vault, pool):
+    vault.file(feed_block(approval=""))
+    assert vault.go() == 0 and pool.saved() == []
+
+
+def test_a_blocked_host_waits_with_the_exact_command_and_is_added_after_the_operator_allows_it(vault, pool):
+    pool.net["addr"] = {"0.0.0.0", "::"}
+    vault.file(feed_block())
+    vault.go()
+    assert pool.saved() == [] and vault.sent[0][1].startswith("allow feeds.example.test in Pi-hole")
+    assert 'sudo pihole allow --comment "ctdc-research-feed:lane-b" feeds.example.test' in (vault.tmp / "out/CURRENT.md").read_text()
+    vault.go()
+    assert len(vault.sent) == 1                                                 # still blocked: silent
+    pool.net["addr"] = {"192.0.2.1"}
+    vault.go()
+    assert len(pool.saved()) == 1 and len(vault.sent) == 2
+
+
+def test_a_feed_that_fails_is_tried_again_and_given_up_after_14_days(vault, pool):
+    pool.net["items"] = RuntimeError("HTTP 503")
+    vault.file(feed_block())
+    vault.go(); vault.go()
+    assert len(vault.sent) == 1 and "HTTP 503" in vault.sent[0][1]
+    st = json.loads(vmp.SPEC_STATE.read_text())
+    st["feeds"][FEED]["since"] -= vmp.FEED_GIVE_UP_S + 60
+    vmp.SPEC_STATE.write_text(json.dumps(st))
+    vault.go()
+    assert "given up after 14 days" in vault.sent[1][1] and json.loads(vmp.SPEC_STATE.read_text())["feeds"] == {}
+
+
+def test_refused_feeds_are_named_and_a_private_key_never_reaches_the_report(vault, pool):
+    vault.file(feed_block("Sub|https://www.reddit.com/r/x/.rss; Priv|https://p.test/private/SYNTHETICKEY/rss"))
+    vault.go()
+    text = (vault.tmp / "out/CURRENT.md").read_text() + vault.sent[0][1]
+    assert pool.saved() == [] and "Reddit refuses" in text and "private key" in text and "SYNTHETICKEY" not in text
+
+
+def test_an_unknown_genre_and_a_known_feed_are_not_added(vault, pool):
+    from shared.rss_catalog import _RSS_CATALOG
+    known = _RSS_CATALOG["gig_economy"][0]["url"]
+    vault.file(feed_block(genre="no_such_genre") + feed_block(f"Known|{known}", id="lane-c"))
+    vault.go()
+    text = (vault.tmp / "out/CURRENT.md").read_text()
+    assert pool.saved() == [] and "no RSS category fits" in text and "has it already" in text
+
+
+def test_a_feed_list_that_cannot_be_read_is_never_overwritten(vault, pool):
+    pool.path.write_text("{broken")
+    vault.file(feed_block())
+    vault.go()
+    assert pool.path.read_text() == "{broken" and "cannot be read" in vault.sent[0][1]
 
 
 def test_the_sentinel_promotes_only_when_switched_on():

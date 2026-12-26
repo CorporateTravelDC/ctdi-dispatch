@@ -23,6 +23,9 @@ A change is one block in a contribution of the configured task and account:
     the new text; the old text must occur exactly once in the section.
   * the scheduled run writes only a target whose config says auto (the lane spec). Any other target (the platform
     rules, which bind every account) waits for an operator's own run.
+  * feeds="Name|https://...; Name2|https://..." is optional (operator 2026-12-26): the feeds of a promoted change are
+    added to the RSS pool in the same run, when the host is open and the address gives a readable feed. A host that
+    Pi-hole blocks waits, and the report gives the exact allow command. The box never changes the allow list.
   * a block inside a code fence is an example and is never read as a change.
   * protected sections, deletions, new top-level headings and unknown sections are refused.
   * a change that was promoted once is never promoted again, so an operator who removes it by hand stays the winner.
@@ -31,6 +34,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+from urllib.parse import urlsplit
 
 BLOCK_RE = re.compile(r"<!--\s*spec-change:\s*(?P<attrs>.*?)-->(?P<body>.*?)<!--\s*/spec-change\s*-->", re.S)
 _ATTR_RE = re.compile(r'(\w+)=(?:"([^"]*)"|(\S+))')
@@ -40,6 +44,13 @@ _WITH_RE = re.compile(r"^\s*<!--\s*with\s*-->\s*$", re.M)
 _FENCE_RE = re.compile(r"^(```|~~~).*?^\1[^\n]*$", re.S | re.M)      # an example in a code fence is not a change
 MARK_RE = re.compile(r"<!-- promoted-id: (\S+) sha: ([0-9a-f]{8})")
 MAX_TEXT = 8000
+MAX_FEEDS = 10          # for each change
+_FEED_SPLIT_RE = re.compile(r";\s*(?=[^;|]+\|)")       # a ';' inside an address does not split it
+# The same rule as DOMAIN_RE in config/pihole/profiles/app-allow/apply.sh: the host goes into a command.
+_HOST_RE = re.compile(r"[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+")
+# Sites that refuse every automated reader in robots.txt (read 2026-12-26). An allow entry does not change that.
+_REFUSED_HOSTS = {"reddit.com": "Reddit refuses automated readers; it needs an approved API application",
+                  "itunes.apple.com": "Apple refuses automated readers of its review feeds"}
 
 
 def sha8(text: str) -> str:
@@ -60,8 +71,43 @@ def parse_changes(text: str, source: str = "") -> list[dict]:
                     "mode": a.get("mode", "add"), "approval": a.get("approval", ""), "old": old, "text": new,
                     "genre": a.get("genre", ""), "lane": a.get("lane", ""),
                     "terms": [t.strip() for t in a.get("terms", "").split(",") if t.strip()],
+                    "feeds": parse_feeds(a.get("feeds", "")),
                     "sha": sha8(f"{a.get('mode', 'add')}|{old}|{new}"), "source": source})
     return out
+
+
+def parse_feeds(value: str) -> list[tuple[str, str]]:
+    """[(name, address)] of a feeds attribute. An entry with no '|' comes back with an empty name; feed_fault()
+    names what is wrong with it."""
+    out = []
+    for entry in _FEED_SPLIT_RE.split(value or ""):
+        name, bar, url = entry.strip().rpartition("|")
+        if url.strip():
+            out.append((name.strip() if bar else "", url.strip()))
+    return out
+
+
+def feed_host(url: str) -> str:
+    try:
+        return (urlsplit(url).hostname or "").lower()
+    except ValueError:
+        return ""
+
+
+def feed_fault(name: str, url: str) -> str | None:
+    """None when the entry can be tried, else why it is refused."""
+    if not name:
+        return "write the feed as Name|https://address"
+    host = feed_host(url)
+    if not url.startswith("https://") or not _HOST_RE.fullmatch(host):
+        return "the address must be https with a host name"
+    parts = urlsplit(url)
+    if parts.netloc.lower() != host:
+        return "the address must have no port and no login"
+    for site, why in _REFUSED_HOSTS.items():
+        if host == site or host.endswith("." + site):
+            return why
+    return None
 
 
 def receipt(approval: str, today: str) -> str | None:
@@ -185,7 +231,7 @@ def add_lane_context(ctx: dict, changes: list[dict], find_category, suggest, whe
     return lines
 
 
-def report(result: dict, rss_lines: list[str], when: str) -> str:
+def report(result: dict, rss_lines: list[str], when: str, feed_lines: list[str] | tuple = ()) -> str:
     """The markdown report the reconcile reads (mirrored into the vault)."""
     out = [f"# Spec promotions, {when}", "",
            "Written by scripts/vault-master-promote.py. Promoted text is live for the next run of every session.", "",
@@ -198,4 +244,5 @@ def report(result: dict, rss_lines: list[str], when: str) -> str:
         out += [f"- `{c['id'] or 'no id'}` {c['target']} {c['section']}: {why} (from {c['source'] or 'operator run'})"
                 for c, s, why in result["waiting"] if s == status] or ["- none"]
     out += ["", "## RSS feed lanes", ""] + ([f"- {ln}" for ln in rss_lines] or ["- no new category suggested"])
+    out += ["", "## RSS feeds", ""] + ([f"- {ln}" for ln in feed_lines] or ["- no feed was named or waits"])
     return "\n".join(out) + "\n"
