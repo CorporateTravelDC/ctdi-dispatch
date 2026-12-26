@@ -1,0 +1,57 @@
+# config/pihole/profiles/app-allow/social-research.allow -- 2026-12-26 (operator: allow the social sites and driver
+# forums, for research). Read by apply.sh; never sourced. One rule per line: KIND VALUE (see whatsapp.allow).
+#
+# An allow entry applies to every device that uses this Pi-hole. It opens the site for a person who reads it. It does
+# not give the box a feed, and it does not change what a site permits: Reddit refuses automated readers, and X and
+# Instagram have no open feed. Pi-hole sees a host name and not a path, so one subreddit cannot be allowed by itself.
+#
+# Measured 2026-12-26 from this Pi. Blocked before: x.com, twitter.com, instagram.com and their web hosts. Open before:
+# reddit.com, uberpeople.net and ridesharingforum.com. Those are here so that a later blocklist does not close them.
+# X and Twitter use exact names, never "wild": an allow beats a block, and "wild" would also open their ad and
+# analytics hosts.
+
+# X / Twitter
+exact   x.com
+exact   www.x.com
+exact   mobile.x.com
+exact   api.x.com
+exact   twitter.com
+exact   www.twitter.com
+exact   mobile.twitter.com
+exact   t.co
+exact   abs.twimg.com
+exact   pbs.twimg.com
+exact   video.twimg.com
+# Instagram
+exact   instagram.com
+exact   www.instagram.com
+exact   i.instagram.com
+wild    cdninstagram.com
+# Reddit
+exact   reddit.com
+exact   www.reddit.com
+exact   old.reddit.com
+exact   oauth.reddit.com
+exact   i.redd.it
+exact   v.redd.it
+exact   www.redditstatic.com
+# Driver forums and the hosts of the feeds that the box reads (src/shared/rss_catalog.py, gig_economy)
+wild    uberpeople.net
+wild    ridesharingforum.com
+exact   gridwise.io
+exact   feed.podbean.com
+# A Lyft driver site that the operator named
+wild    lyftpeople.com
+
+allowed x.com
+allowed www.twitter.com
+allowed www.instagram.com
+allowed www.reddit.com
+allowed www.uberpeople.net
+allowed www.ridesharingforum.com
+allowed feed.podbean.com
+blocked ads-api.x.com
+blocked analytics.twitter.com
+blocked ads-twitter.com
+blocked static.ads-twitter.com
+blocked facebook.com

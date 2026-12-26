@@ -48,6 +48,21 @@ def test_whatsapp_rules_open_whatsapp_and_nothing_else_on_facebook_domains():
         assert not allowed(name, rs), name
 
 
+def test_social_research_opens_the_named_sites_and_not_their_ad_hosts():
+    rc, rs, err = rules("social-research")
+    assert rc == 0, err
+    opens = [r for r in rs if r[0] in ("wild", "regex", "exact")]
+    for name in ("x.com", "www.twitter.com", "www.instagram.com", "static.cdninstagram.com", "www.reddit.com",
+                 "www.uberpeople.net", "www.ridesharingforum.com", "feed.podbean.com"):
+        assert allowed(name, opens), name
+    blocked = [v for k, v in rs if k == "blocked"]
+    assert {"ads-api.x.com", "analytics.twitter.com", "ads-twitter.com", "facebook.com"} <= set(blocked)
+    for name in blocked + ["ads.reddit.com", "events.reddit.com", "x.com.evil.test", "notuberpeople.net"]:
+        assert not allowed(name, opens), name
+    for name in (v for k, v in rs if k == "allowed"):
+        assert allowed(name, opens), name
+
+
 def test_bad_rules_are_refused(tmp_path):
     (tmp_path / "apply.sh").write_text((D / "apply.sh").read_text())
     for body in ("regex ^.*\\.facebook\\.com$\n", "wild facebook.com;x\n", "regex ^demo.*\n", "nope demo.test\n",
