@@ -34,6 +34,11 @@ def item(title, link="https://news.example.com/1", when=NOW, desc=""):
     ("Data broker settles privacy case", "", {"compliance_governance": "privacy_governance"}),
     ("Man charged after airport shooting", "", {}),
     ("Investor alert: airline class action deadline", "", {}),
+    ("Uber sends drivers to the wrong address", "", {"gig_economy": "gig_app_faults"}),
+    ("Google Maps outage hits commuters", "", {"gig_economy": "gig_app_faults"}),
+    ("Lyft opens an office", "GPS is not working", {"gig_economy": "gig_news"}),   # the fault is not in the headline
+    ("Google Maps adds a new colour", "", {}),                                  # an app, no fault
+    ("GPS satellite launched", "", {}),                                         # a fault word, no app
 ])
 def test_match(title, desc, want):
     assert nl.match(title, desc) == want

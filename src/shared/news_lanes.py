@@ -98,6 +98,16 @@ _CHAUFFEUR = (
 _GIG = (
     r"gig (?:workers?|economy|work)|platform work(?:ers?)?|rideshar\w+|ride-hailing|ride-sharing|Uber|Lyft|DoorDash|"
     r"Instacart|Deliveroo|Glovo|Just Eat|independent contractors?|misclassif\w+|delivery riders?")
+# 2026-12-26 (operator, research lane G): faults in the driver and navigation apps. The lane needs an app name and a
+# fault word, both in the headline. Bare "crash", "pin", "wrong way" and "navigation" are left out: they match road
+# accidents and other news.
+_GIG_APPS = (
+    r"Uber|Lyft|DoorDash|Dashers?|Instacart|Grubhub|Amazon Flex|Spark Driver|Google Maps|Apple Maps|Waze|"
+    r"rideshare (?:apps?|drivers?)|driver app|delivery app")
+_APP_FAULTS = (
+    r"wrong (?:address(?:es)?|locations?|places?|house|turn|pin|destinations?)|GPS|glitch\w*|outages?|"
+    r"app (?:crash\w*|down|bugs?|update|fail\w*)|navigation (?:bugs?|errors?|fail\w*)|map pins?|misplaced pins?|"
+    r"misrout\w*|geocod\w*|spoof\w*|not working|stopped working")
 # (lane, RSS category, sector terms, a legal word is needed). The categories stay separate: what happens to the
 # companies around us is industry_legal; the frame our own controls answer to is compliance_governance.
 LANES: list[tuple[str, str, str, bool]] = [
@@ -121,6 +131,7 @@ LANES: list[tuple[str, str, str, bool]] = [
      r"data brokers?|privacy law|AI governance|AI Act|ISO 42001|data protection|location data|GDPR", True),
     ("private_aviation_news", "aviation", _PRIVATE_AVIATION, False),
     ("chauffeur_news", "travel_trends", _CHAUFFEUR, False),
+    ("gig_app_faults", "gig_economy", _GIG_APPS, False),          # before gig_news: the first lane of a category wins
     ("gig_news", "gig_economy", _GIG, False),
 ]
 # Law-firm shareholder alerts and local crime: a sector word in the headline, nothing about the sector.
@@ -135,6 +146,7 @@ def _rx(terms: str) -> re.Pattern:
 
 _LEGAL_RX = _rx(_LEGAL)
 _LANES_RX = [(lane, cat, _rx(terms), legal) for lane, cat, terms, legal in LANES]
+_NEEDS = {"gig_app_faults": _rx(_APP_FAULTS)}                      # lane -> a second word that the headline must have
 _LEGAL_CATEGORIES = frozenset({"industry_legal", "compliance_governance"})
 
 
@@ -178,7 +190,9 @@ def context_lanes(ctx: dict) -> list[tuple[str, str, re.Pattern, bool]]:
 def suggest_category(text: str) -> str:
     """The RSS category whose sector words the text uses most, or ''. For a spec change that names no genre."""
     score: dict[str, int] = {}
-    for _, cat, rx, legal in _LANES_RX:
+    for lane, cat, rx, legal in _LANES_RX:
+        if lane in _NEEDS and not _NEEDS[lane].search(text or ""):
+            continue
         n = len(rx.findall(text or ""))
         if n and (not legal or _LEGAL_RX.search(text)):
             score[cat] = score.get(cat, 0) + n
@@ -197,7 +211,7 @@ def match(title: str, desc: str, lanes=None) -> dict[str, str]:
     legal_any = legal_title or bool(_LEGAL_RX.search(desc))
     out: dict[str, str] = {}
     for lane, cat, rx, legal in (lanes if lanes is not None else _LANES_RX):
-        if cat in out or (legal and not legal_any):
+        if cat in out or (legal and not legal_any) or (lane in _NEEDS and not _NEEDS[lane].search(title)):
             continue
         if rx.search(title) or (legal and legal_title and rx.search(desc)):
             out[cat] = lane

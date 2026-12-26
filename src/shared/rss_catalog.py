@@ -166,8 +166,8 @@ _RSS_CATALOG: dict[str, list[dict]] = {
     "gig_economy": [
         {"name": "The Rideshare Guy",         "url": "https://therideshareguy.com/feed/"},
         # 2026-12-25 (operator): platform and labour news beyond one creator. Checked from this Pi 2026-12-25.
-        # Gridwise and the Uber/Lyft newsroom and investor pages expose no working feed from here (404). Their
-        # exchange filings arrive through shared.news_lanes.
+        # The Uber/Lyft newsroom and investor pages expose no working feed from here (404). Their exchange filings
+        # arrive through shared.news_lanes.
         {"name": "TechCrunch Transportation", "url": "https://techcrunch.com/category/transportation/feed/"},
         {"name": "TechCrunch: Uber",          "url": "https://techcrunch.com/tag/uber/feed/"},
         {"name": "Rest of World",             "url": "https://restofworld.org/feed/latest/"},
@@ -178,6 +178,15 @@ _RSS_CATALOG: dict[str, list[dict]] = {
          "url": "https://www.federalregister.gov/api/v1/documents.rss?conditions%5Bagencies%5D%5B%5D=labor-department"},
         {"name": "NLRB Press Releases",        "url": "https://www.nlrb.gov/rss/rssPressReleases.xml"},
         {"name": "OnLabor",                    "url": "https://onlabor.org/feed/"},
+        # 2026-12-26 (operator, research lane G): what drivers report about the apps themselves, for example a wrong
+        # pin or a wrong address. Checked from this Pi 2026-12-26. Read through their public feeds only: UberPeople.net
+        # refuses named AI crawlers on its pages, and Rideshare Forum refuses its category and topic feeds.
+        # Not here: Reddit and the App Store review feeds (robots.txt refuses all automated readers), and X and
+        # Instagram (no open feed).
+        {"name": "UberPeople.net",             "url": "https://www.uberpeople.net/forums/-/index.rss"},
+        {"name": "Rideshare Forum",            "url": "https://www.ridesharingforum.com/latest.rss"},
+        {"name": "Gridwise",                   "url": "https://gridwise.io/blog/rss.xml"},
+        {"name": "Rideshare Rodeo Podcast",    "url": "https://feed.podbean.com/uberlyftdrivers/feed.xml"},
     ],
     # Added 2026-08-07, same request -- concierge/luxury/private-travel deal
     # sourcing is directly relevant to the operator's own executive-services
