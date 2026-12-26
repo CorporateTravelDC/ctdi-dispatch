@@ -54,7 +54,12 @@ DIRECT_FEEDS: list[tuple[str, str]] = [(f"SEC filings: {n}", _SEC + cik) for n, 
     ("Joby Aviation", "0001819848"), ("Archer Aviation", "0001824502"), ("Strata (formerly Blade)", "0001779128"),
     ("Uber", "0001543151"), ("Lyft", "0001759509"), ("Royal Caribbean", "0000884887"), ("Carnival", "0000815097"),
     ("Airbnb", "0001559720"), ("Global Business Travel Group", "0001820872"), ("Marriott", "0001048286"),
-    ("Hilton", "0001585689"), ("Hyatt", "0001468174"))] + [(f"Court opinions: {n}", _CL.format(q)) for n, q in (
+    ("Hilton", "0001585689"), ("Hyatt", "0001468174"),
+    # 2026-12-26 (lane H): energy companies; their filings go to energy_transition (DIRECT_CATEGORY). CIKs checked
+    # against SEC's own company name on 2026-12-26.
+    ("Oklo", "0001849056"), ("NuScale Power", "0001822966"), ("Constellation Energy", "0001868275"),
+    ("Vistra", "0001692819"), ("Centrus Energy", "0001065059"), ("Nano Nuclear Energy", "0001923891"),
+    ("Plug Power", "0001093691"))] + [(f"Court opinions: {n}", _CL.format(q)) for n, q in (
     ("private aviation", "NetJets+OR+Flexjet+OR+VistaJet+OR+%22Wheels+Up%22+OR+flyExclusive+OR+%22Surf+Air%22"),
     ("gig platforms", "Uber+OR+Lyft+OR+DoorDash+OR+Instacart"),
     ("ground transport", "limousine+OR+motorcoach+OR+chauffeur"),
@@ -83,6 +88,10 @@ WORLD_FEEDS: list[tuple[str, str]] = [
     ("European Commission", "https://ec.europa.eu/commission/presscorner/api/rss?language=en"),
 ]
 
+# 2026-12-26 (lane H): a direct feed whose items belong to a category other than industry_legal.
+DIRECT_CATEGORY: dict[str, str] = {f"SEC filings: {n}": "energy_transition" for n in (
+    "Oklo", "NuScale Power", "Constellation Energy", "Vistra", "Centrus Energy", "Nano Nuclear Energy", "Plug Power")}
+
 _LEGAL = (
     r"lawsuit|sued|sues|suing|settle[sd]?|settlement|court|judge|ruling|fined|fines|penalt(?:y|ies)|regulators?|"
     r"enforcement|investigat\w+|indict\w+|charged|sanction\w*|bankrupt\w*|insolven\w+|chapter 11|administration order|"
@@ -108,6 +117,46 @@ _APP_FAULTS = (
     r"wrong (?:address(?:es)?|locations?|places?|house|turn|pin|destinations?)|GPS|glitch\w*|outages?|"
     r"app (?:crash\w*|down|bugs?|update|fail\w*)|navigation (?:bugs?|errors?|fail\w*)|map pins?|misplaced pins?|"
     r"misrout\w*|geocod\w*|spoof\w*|not working|stopped working")
+# 2026-12-26 (operator, research lane H): energy as a whole and where it meets the business. One category, seven
+# angles, the narrow ones first (the first lane of a category wins). Company names that make product news every day
+# (Joby, Tesla) are left out, so a headline needs an energy word.
+_ENERGY_AVIATION = (
+    r"sustainable aviation fuels?|SAF|e-SAF|e-fuels?|power-to-liquids?|biojet|"
+    r"hydrogen[- ](?:powered |electric )?(?:aircraft|planes?|aviation|flights?|airliners?)|"
+    r"(?:battery|electric)[- ](?:powered |electric )?(?:aircraft|planes?|aviation|flights?|air taxis?|eVTOLs?)|"
+    r"ZeroAvia|Heart Aerospace|Eviation|H2FLY|Universal Hydrogen|ZEROe|jet fuel")
+_ENERGY_EV = (
+    r"electric vehicles?|EVs?|EV (?:charging|chargers?|batter(?:y|ies)|sales|tax|fees?|registration)|"
+    r"charging (?:stations?|networks?|corridors?)|NACS|road (?:user|usage) charges?|mileage[- ]based (?:fees?|tax\w*)|"
+    r"congestion pricing|solid-state batter(?:y|ies)|electric (?:trucks?|buses|fleets?)")
+_ENERGY_DATACENTER = (
+    r"data cent(?:er|re)s?|hyperscal\w+|AI (?:power|energy|electricity) (?:demand|use|needs)|"
+    r"power purchase agreements?|behind-the-meter")
+_ENERGY_NUCLEAR = (
+    r"nuclear (?:power|plants?|reactors?|energy|fuel|fusion|startups?|projects?)|small modular reactors?|SMRs?|"
+    r"microreactors?|advanced reactors?|Natrium|TerraPower|NuScale|Oklo|X-energy|Kairos Power|Holtec|Westinghouse|"
+    r"AP1000|HALEU|uranium|Centrus|fusion (?:energy|power|reactors?|startups?)|Commonwealth Fusion|Helion")
+_ENERGY_HYDROGEN = (
+    r"hydrogen|electroly[sz]\w+|fuel cells?|green ammonia|Plug Power|Ballard Power|Nel ASA")
+_ENERGY_OIL_SHIPPING = (
+    r"oil prices?|crude(?: oil)?|Brent|WTI|OPEC\+?|refiner(?:y|ies|s)|diesel|gasoline prices?|petrol prices?|"
+    r"bunker fuel|LNG|oil tankers?|tankers?|tanker rates|freight rates|container rates|"
+    r"shipping (?:delays?|costs?|rates|disruptions?|routes?)|Red Sea|Strait of Hormuz|Hormuz|Suez Canal|Panama Canal|"
+    r"Houthis?|shadow fleet|oil supply|fuel (?:prices?|costs?|bills)|fuel surcharges?")
+_ENERGY_RENEWABLES = (
+    r"solar|wind (?:power|farms?|energy|turbines?|projects?)|offshore wind|renewables?|renewable energy|"
+    r"battery storage|energy storage|grid (?:operators?|reliability|interconnection|capacity)|power grids?|"
+    r"transmission lines?|geothermal|clean energy|energy transition|FERC|PJM|ERCOT")
+# The lean into luxury and maritime: a luxury or shipping word in the headline, and an energy or delay word too.
+_LUXURY = (
+    r"superyachts?|yachts?|private jets?|business jets?|cruise (?:ships?|lines?)|luxury (?:travel|hotels?|resorts?|"
+    r"brands?)|five-star")
+_SHIPPING = (
+    r"oil tankers?|tankers?|container ships?|cargo ships?|shipping (?:lines?|companies|industry|lanes?)|shipowners?|"
+    r"ports?|cruise (?:ships?|lines?)|superyachts?|freight")
+_ENERGY_HOOK = (
+    r"fuel|fuels|SAF|surcharges?|emissions|carbon|hydrogen|electric|LNG|oil prices?|diesel|bunker\w*|net zero|"
+    r"batter(?:y|ies)|delays?|disruptions?|freight rates|Red Sea|Hormuz|Suez|Panama Canal|rerout\w+")
 # (lane, RSS category, sector terms, a legal word is needed). The categories stay separate: what happens to the
 # companies around us is industry_legal; the frame our own controls answer to is compliance_governance.
 LANES: list[tuple[str, str, str, bool]] = [
@@ -133,6 +182,15 @@ LANES: list[tuple[str, str, str, bool]] = [
     ("chauffeur_news", "travel_trends", _CHAUFFEUR, False),
     ("gig_app_faults", "gig_economy", _GIG_APPS, False),          # before gig_news: the first lane of a category wins
     ("gig_news", "gig_economy", _GIG, False),
+    ("energy_aviation", "energy_transition", _ENERGY_AVIATION, False),
+    ("energy_ev", "energy_transition", _ENERGY_EV, False),
+    ("energy_data_centers", "energy_transition", _ENERGY_DATACENTER, False),
+    ("energy_nuclear", "energy_transition", _ENERGY_NUCLEAR, False),
+    ("energy_hydrogen", "energy_transition", _ENERGY_HYDROGEN, False),
+    ("energy_oil_shipping", "energy_transition", _ENERGY_OIL_SHIPPING, False),
+    ("energy_renewables", "energy_transition", _ENERGY_RENEWABLES, False),
+    ("luxury_energy", "concierge_luxury_travel", _LUXURY, False),
+    ("maritime_energy", "trains_yachts", _SHIPPING, False),
 ]
 # Law-firm shareholder alerts and local crime: a sector word in the headline, nothing about the sector.
 _SPAM = re.compile(r"\b(?:shareholder alert|deadline alert|investor alert|class action deadline|levi & korsinsky|"
@@ -146,7 +204,7 @@ def _rx(terms: str) -> re.Pattern:
 
 _LEGAL_RX = _rx(_LEGAL)
 _LANES_RX = [(lane, cat, _rx(terms), legal) for lane, cat, terms, legal in LANES]
-_NEEDS = {"gig_app_faults": _rx(_APP_FAULTS)}                      # lane -> a second word that the headline must have
+_NEEDS = {"gig_app_faults": _rx(_APP_FAULTS), "luxury_energy": _rx(_ENERGY_HOOK), "maritime_energy": _rx(_ENERGY_HOOK)}                      # lane -> a second word that the headline must have
 _LEGAL_CATEGORIES = frozenset({"industry_legal", "compliance_governance"})
 
 
@@ -288,7 +346,8 @@ class Collector:
                 self._add(cat, lane, it, source, via)
 
     def add_direct(self, it: dict, source: str) -> None:
-        self._add("industry_legal", "filings_and_courts", it, source, "direct")
+        cat = DIRECT_CATEGORY.get(source, "industry_legal")
+        self._add(cat, "filings_and_courts" if cat == "industry_legal" else "filings", it, source, "direct")
 
     def read_gdelt(self, get, deadline: float, clock=time.monotonic) -> str:
         """Every archive minute since the last run, up to GDELT_LAG_MIN ago. get(url) -> (status, bytes). Stops at the

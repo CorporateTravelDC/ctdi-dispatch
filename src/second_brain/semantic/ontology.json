@@ -1,6 +1,6 @@
 {
   "$schema_note": "Hand-authored, human-reviewed source of truth for the second-brain semantic layer. Plain JSON on purpose: PyYAML is installed on the host but is NOT a declared dependency of this repo and is not guaranteed inside the skill/web containers, and CLAUDE.md already establishes JSON-not-YAML as house style for declarative registries (watchlists). Rationale that would otherwise be a YAML comment is carried as real `definition` / `scope_note` / `rationale` FIELDS instead, so it survives into every export (SKOS definitions, the LLM context pack) rather than being lost at parse time.",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "namespace": "https://example.com/ns/second-brain/",
   "prefix": "sb",
   "governance": {
@@ -44,6 +44,11 @@
         "version": "1.5.0",
         "date": "2026-12-25",
         "change": "Additive only: two new domain concepts, `aviation_safety` (narrower than aviation, for the new aviation_safety RSS category) and `industry_legal` (Industry Legal and Compliance), for the new industry_legal RSS category in shared/rss_catalog.py (operator 2026-12-25: legal and compliance issues across private aviation, maritime, chauffeur operations, rail, gig work and hospitality). `compliance_governance` gains its own RSS category (observed_as.rss_category), the alt_label compliancegovernance, and a related link to industry_legal: two separate islands, one crossfeed (operator 2026-12-25). No existing concept id, alt_label, pref_label or assignment rule was changed or removed. The new hotel feeds went into the existing concierge_luxury_travel category, which already owns hotel and hospitality."
+      },
+      {
+        "version": "1.6.0",
+        "date": "2026-12-26",
+        "change": "Additive only: one new domain concept, `energy_transition` (Energy and the Energy Transition), for the new energy_transition RSS category in shared/rss_catalog.py (operator 2026-12-26, research lane H: nuclear including small modular reactors and Natrium, solar and other renewables, hydrogen, and how each applies to EVs, eVTOLs and aviation, data centres, and oil, fuel and shipping, with a lean into luxury and maritime). Related links to aviation, advanced_air_mobility, trains_yachts, concierge_luxury_travel and autonomy_tech_capital. No existing concept id, alt_label, pref_label or assignment rule was changed or removed."
       }
     ]
   },
@@ -741,6 +746,45 @@
         "vault_paths": [
           "Docs/"
         ]
+      }
+    },
+    {
+      "id": "energy_transition",
+      "facet": "domain",
+      "pref_label": "Energy and the Energy Transition",
+      "definition": "Energy supply and the move to new sources where it meets the business: nuclear (small modular reactors, Natrium, microreactors, fusion), solar and other renewables, hydrogen, EV charging and road charges, battery and hydrogen aircraft and sustainable aviation fuel, the power behind data centres, and oil, fuel prices and shipping costs and delays.",
+      "scope_note": "Added 2026-12-26 (operator, research lane H). One concept for energy as a whole, with the angles kept as news lanes (shared.news_lanes: energy_aviation, energy_ev, energy_data_centers, energy_nuclear, energy_hydrogen, energy_oil_shipping, energy_renewables). The lean into luxury and maritime is two crossfeed lanes that file into concierge_luxury_travel and trains_yachts, not into this concept. 'natrum' is kept as an alt_label because it is the speech-to-text form of Natrium. Fed by the energy_transition RSS category: trade feeds, energy companies' SEC filings and matched world news.",
+      "alt_labels": [
+        "energy_transition",
+        "energytransition",
+        "energy transition",
+        "energy",
+        "clean energy",
+        "renewables",
+        "renewable energy",
+        "nuclear",
+        "nuclear energy",
+        "smr",
+        "smrs",
+        "small modular reactors",
+        "natrium",
+        "natrum",
+        "hydrogen",
+        "saf",
+        "sustainable aviation fuel",
+        "sustainableaviationfuels",
+        "data center power",
+        "oil and gas"
+      ],
+      "related": [
+        "aviation",
+        "advanced_air_mobility",
+        "trains_yachts",
+        "concierge_luxury_travel",
+        "autonomy_tech_capital"
+      ],
+      "observed_as": {
+        "rss_category": "energy_transition"
       }
     },
     {

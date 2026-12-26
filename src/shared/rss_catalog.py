@@ -356,6 +356,37 @@ _RSS_CATALOG: dict[str, list[dict]] = {
     # The rest of this category comes from shared.news_lanes: exchange filings and court opinions of the big players,
     # and world news matched on our own sector and legal terms. There is no Google News or Bing search in this file:
     # their terms allow personal use only, and one search host would be a single point of dependence.
+    # 2026-12-26 (operator, research lane H): energy as a whole and where it meets the business: nuclear (small modular
+    # reactors, Natrium, microreactors), solar and other renewables, hydrogen, and how each applies to EVs, eVTOLs
+    # and aviation (battery and hydrogen aircraft, sustainable aviation fuel), to data centres (their power and the
+    # reactors built for them), and to oil, fuel and shipping (tanker rates, delays) with a lean into luxury and
+    # maritime. Checked from this Pi 2026-12-26: 200 with items, newest item within a week. Not added: NRC and EIA
+    # (403 from here), Hydrogen Insight, Data Center Frontier, Heatmap and Ship & Bunker (404), Offshore Energy (429),
+    # H2 View (empty feed), SAF Magazine (no answer), GreenAir News (newest item 2026-09-30), Aviation Week (2025),
+    # FreightWaves (2022). gCaptain, Splash247 and Maritime Executive are already in trains_yachts; world news, SEC
+    # filings and the lane terms in shared.news_lanes fill the rest.
+    "energy_transition": [
+        {"name": "Canary Media",               "url": "https://www.canarymedia.com/rss.rss"},
+        {"name": "Utility Dive",               "url": "https://www.utilitydive.com/feeds/news/"},
+        {"name": "POWER Magazine",             "url": "https://www.powermag.com/feed/"},
+        {"name": "World Nuclear News",         "url": "https://www.world-nuclear-news.org/rss"},
+        {"name": "ANS Nuclear Newswire",       "url": "https://www.ans.org/news/feed/"},
+        {"name": "DOE Office of Nuclear Energy", "url": "https://www.energy.gov/ne/rss.xml"},
+        {"name": "CleanTechnica",              "url": "https://cleantechnica.com/feed/"},
+        {"name": "pv magazine",                "url": "https://www.pv-magazine.com/feed/"},
+        {"name": "Solar Power World",          "url": "https://www.solarpowerworldonline.com/feed/"},
+        {"name": "Electrek",                   "url": "https://electrek.co/feed/"},
+        {"name": "InsideEVs",                  "url": "https://insideevs.com/rss/articles/all/"},
+        {"name": "electrive",                  "url": "https://www.electrive.com/feed/"},
+        {"name": "Charged EVs",                "url": "https://chargedevs.com/feed/"},
+        {"name": "Hydrogen Fuel News",         "url": "https://www.hydrogenfuelnews.com/feed/"},
+        {"name": "FuelCellsWorks",             "url": "https://fuelcellsworks.com/feed/"},
+        {"name": "Data Center Dynamics",       "url": "https://www.datacenterdynamics.com/en/rss/"},
+        {"name": "Data Center Knowledge",      "url": "https://www.datacenterknowledge.com/rss.xml"},
+        {"name": "OilPrice.com",               "url": "https://oilprice.com/rss/main"},
+        {"name": "Rigzone",                    "url": "https://www.rigzone.com/news/rss/rigzone_latest.aspx"},
+        {"name": "Hellenic Shipping News",     "url": "https://www.hellenicshippingnews.com/feed/"},
+    ],
     "industry_legal": [
         # Not FMCSA's rss.xml: that feed is a list of process agents, mostly people's names. The newsroom page is read
         # instead (its items carry no date).
@@ -495,6 +526,10 @@ _CONCEPT_ALIASES: dict[str, set[str]] = {
     "industry_legal": {
         "industrylegal", "legal", "litigation", "lawsuit", "lawsuits", "enforcement", "listingnotice"},
     "compliance_governance": {"compliancegovernance", "compliance", "governance", "regulatory"},
+    "energy_transition": {
+        "energytransition", "energy", "cleanenergy", "renewables", "renewableenergy", "nuclear", "nuclearenergy",
+        "smr", "smrs", "smallmodularreactors", "natrium", "natrum",   # "natrum": speech-to-text form of Natrium
+        "hydrogen", "saf", "sustainableaviationfuel", "sustainableaviationfuels", "datacenterpower", "oilandgas"},
     "executive_protection": {
         "executiveprotection", "ep", "closeprotection", "protectivedetail",
         "counteruas", "counteruav", "cuas"},

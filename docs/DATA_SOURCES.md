@@ -359,8 +359,9 @@ No `/api/v1/feeds` row.
 
 | Source | Reader | Goes to |
 |---|---|---|
-| 119 feeds in 15 categories (`src/shared/rss_catalog.py`), plus the feeds that a user adds | `shared.feed_parse` | Intel tab, vault `00-Inbox/rss/` |
+| ~~119 feeds in 15 categories~~ 143 feeds in 16 categories on 2026-12-26 (`src/shared/rss_catalog.py`), plus the feeds that a user adds | `shared.feed_parse` | Intel tab, vault `00-Inbox/rss/` |
 | 15 exchange-filing feeds (SEC EDGAR 8-K) and 6 court-opinion feeds (CourtListener) | the same, kept whole | category `industry_legal` |
+| 7 energy companies' exchange-filing feeds (SEC EDGAR 8-K; 2026-12-26, research lane H) | the same, kept whole | category `energy_transition` (`news_lanes.DIRECT_CATEGORY`) |
 | World news feeds (broadcasters, agencies and papers on several continents) | the same, then the lane matcher | the category of the lane that matches |
 | GDELT Global Article List, one file each minute, about two hours late | `shared.news_lanes.Collector.read_gdelt` | the same |
 
@@ -369,6 +370,10 @@ No `/api/v1/feeds` row.
 - Not covered: sites behind a script challenge or a login, newsletters sent only by email, iCal calendars, and
   documents that exist only as PDF.
 - No feed depends on a search company. A test holds this.
+- Research lane H (2026-12-26): the category `energy_transition` has seven lanes, matched in this order: aviation
+  energy (SAF, battery and hydrogen aircraft), EVs and road charges, data centre power, nuclear, hydrogen, oil and
+  shipping, renewables. Two crossfeed lanes need a luxury or shipping word and an energy or delay word in the
+  headline: `luxury_energy` files into `concierge_luxury_travel` and `maritime_energy` into `trains_yachts`.
 - GDELT needs a citation and a link. Each item says "via GDELT" and each note names the
   [GDELT Project](https://www.gdeltproject.org/). It is about 150 MB each day. One run reads 40 MB at most.
 - The GDELT reader and the matcher run only with `NEWS_LANES_ENABLED=1`. The default is 0.
