@@ -3843,6 +3843,13 @@ _ITWS_PRODUCTS_DDL = (
         grid_row INTEGER, grid_col INTEGER, levels_json TEXT NOT NULL,
         changed_at TEXT NOT NULL, last_seen TEXT NOT NULL,
         PRIMARY KEY (airport, location))""",
+    # 2026-12-26: TRACON hazard map detections (pg_schema/0113_itws_detections.sql)
+    """CREATE TABLE IF NOT EXISTS itws_detections (
+        site TEXT NOT NULL, product TEXT NOT NULL, generation_time TEXT NOT NULL,
+        radar TEXT NOT NULL DEFAULT '', det_key TEXT NOT NULL, kind TEXT NOT NULL,
+        value_kt DOUBLE PRECISION, radius_m DOUBLE PRECISION, range_nm DOUBLE PRECISION, forecasts INTEGER,
+        fields_json TEXT NOT NULL, received_at TEXT NOT NULL,
+        PRIMARY KEY (site, product, generation_time, radar, det_key))""",
 )
 
 
@@ -3866,6 +3873,24 @@ def add_itws_forecast_accuracy(rows: list[dict]) -> None:
                 ON CONFLICT (airport, generation_time) DO NOTHING
             """, (r["airport"], r["generation_time"], r.get("sa30"), r.get("sa60"), r.get("sr30"),
                   r.get("sr60"), r.get("wa30"), r.get("wa60"), r.get("wr30"), r.get("wr60"), now))
+
+
+def add_itws_detections(rows: list[dict]) -> None:
+    """2026-12-26: one row per (site, product, generation time, radar, detection); a re-delivered map is ignored
+    (insert-once). Written only when a map holds a detection, so a quiet map costs nothing here."""
+    now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    with conn() as c:
+        _itws_products_ddl(c)
+        for r in rows:
+            c.execute("""
+                INSERT INTO itws_detections
+                    (site, product, generation_time, radar, det_key, kind, value_kt, radius_m, range_nm, forecasts,
+                     fields_json, received_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT (site, product, generation_time, radar, det_key) DO NOTHING
+            """, (r["site"], r["product"], r["generation_time"], r.get("radar") or "", r["det_key"], r["kind"],
+                  r.get("value_kt"), r.get("radius_m"), r.get("range_nm"), r.get("forecasts"),
+                  r.get("fields_json") or "{}", now))
 
 
 def upsert_itws_runway_alerts(rows: list[dict]) -> None:

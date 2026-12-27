@@ -42,6 +42,9 @@ FETCH_SCHEDULE: list[dict] = [
     # independent REST polling of tfr.faa.gov/tfrapi/getTfrList.
     {"name": "tfr",           "module": "poller.fetchers.tfr",           "interval": 300},
     {"name": "metar",         "module": "poller.fetchers.metar",         "interval": 300},
+    # 2026-12-26: METAR, SPECI and TAF for every US station into wx_reports (the cause check of ops_plan R6), the
+    # second source beside NWWS. Off unless WX_AWC_ENABLED=1 (the deployment turns it on after the land).
+    {"name": "wx_awc",        "module": "poller.fetchers.wx_awc",        "interval": 600},
     # push_feed removed 2026-07-23: was "tfms" (Traffic Flow Management -- carries
     # GDP/GS/TMI data, a real but partial overlap with NAS status, not a full
     # substitute -- nasstatus.faa.gov also carries airport closures TFMS doesn't).

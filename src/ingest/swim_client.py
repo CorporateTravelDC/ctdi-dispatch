@@ -1183,7 +1183,7 @@ async def run(cfg: NmsConfig, stop: asyncio.Event) -> None:
     """
     thread_stop = threading.Event()
     _start_counter_flush_thread()
-    _census.start_flush_thread()
+    _census.ensure_flush_thread()
 
     feed_sessions: list[tuple[str, _NmsFeedSession]] = []
 

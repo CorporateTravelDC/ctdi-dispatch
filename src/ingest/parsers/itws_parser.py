@@ -240,6 +240,29 @@ def _norm_airport(code: str | None) -> str | None:
     return code
 
 
+# 2026-12-26 (operator: "new SWIM feed message types ... tornadoes, gust fronts"): the TRACON-wide products (Tornado
+# Detections, Gust Front and Microburst TRACON Map, the precipitation and forecast grids) carry
+# product_header_airports "000" and name their ITWS site in product_header_itws_sites only (census samples
+# 12-25/26). The DC airport gate dropped every one of them before the census could count it, so they looked new
+# once the parsers went nationwide on 12-25. The site key is then the ITWS site: an all-letter airport site gets
+# the K prefix like every other airport here; a TRACON id (letters and digits, or one of the all-letter TRACON ids
+# below) is kept as sent, so a TRACON is never shown as an airport.
+_ALPHA_TRACON_IDS = frozenset({"PCT", "NCT", "SCT"})
+
+
+def _site_key(airports: str | None, sites: str | None) -> str | None:
+    """The airports field when it names one, else the ITWS site. A 4-letter code is kept; a 3-letter airport code
+    gets the K prefix; a TRACON id is kept as sent (12-26 samples also carry TRACON ids in the airports field)."""
+    code = (airports or "").strip().upper()
+    if not code.strip("0"):
+        code = (sites or "").strip().upper()
+    if not code:
+        return None
+    if len(code) == 3 and (not code.isalpha() or code in _ALPHA_TRACON_IDS):
+        return code
+    return _norm_airport(code)
+
+
 def _handle_atis_pmsg(body: ET.Element, label: str) -> tuple[int, str] | None:
     """atis_pmsg: pmsg_status (OFF when quiet), pmsg_timer (minutes).
     Shared by Microburst ATIS and Wind Shear ATIS -- same body shape,
@@ -628,11 +651,205 @@ def _record_wind_profile(root: ET.Element, airport: str):
     return 0, f"Wind profiles at {len(rows)} location(s){top}", {"wind_profiles": rows}
 
 
+# ── TRACON hazard maps and the grid summaries, 2026-12-26 ───────────────────────────────────────────────────
+# Structure from the census samples of 12-25/26 (every TRACON-scope product carries airports "000"; see
+# _site_key). Detections are stored one row each in itws_detections (insert-once per site, product,
+# generation time, radar and detection), only when there is one: a quiet map costs only its itws_alerts summary.
+# Positions stay in the product's own frame (metres east/north of the map origin, before the map rotation): the
+# range from the origin does not depend on the rotation, so it is the only derived distance. Severity stays at 3
+# or below: the ATIS, ETI and Tornado Alert products remain the push path; these maps record and corroborate.
+_NM_M = 1852.0
+
+
+def _range_nm(x: float | None, y: float | None) -> float | None:
+    if x is None or y is None:
+        return None
+    return round(((x * x + y * y) ** 0.5) / _NM_M, 1)
+
+
+def _origin(elem: ET.Element | None, prefix: str) -> tuple[float | None, float | None]:
+    lat, lon = _num(elem, f"{prefix}_latitude"), _num(elem, f"{prefix}_longitude")
+    return (round(lat / 1e6, 6) if lat is not None else None, round(lon / 1e6, 6) if lon is not None else None)
+
+
+def _flat(elem: ET.Element) -> dict:
+    """Every leaf under elem as tag -> text (first value per tag), for structures not yet seen live."""
+    out: dict = {}
+    for e in elem.iter():
+        if e is elem or len(e):
+            continue
+        tag = e.tag.split("}")[-1]
+        if tag not in out and (e.text or "").strip():
+            out[tag] = e.text.strip()
+    return out
+
+
+def _record_tornado_detections(root: ET.Element, airport: str):
+    """tornado_det > trn_ntornadoes, trn_dets_present, trn_tvs_seconds (radar TVS volume time). Every sample so far
+    is quiet, so a detection's own element is not known yet: each child element of tornado_det that is not one
+    of the counters is stored as sent (fields_json), and the full message is kept as a sample for the typed parser."""
+    td = _find30(root, "tornado_det")
+    gen = _generation_time(root)
+    if td is None or gen is None:
+        return None
+    n = _int(td, "trn_ntornadoes") or 0
+    present = (_child_text(td, "trn_dets_present") or "0") != "0"
+    if not n and not present:
+        return 0, "Tornado detections (radar TVS): none", {}
+    rows = []
+    for i, child in enumerate(e for e in td if len(e)):
+        rows.append({"site": airport, "product": "tornado", "generation_time": gen, "radar": None,
+                     "det_key": str(i), "kind": "detection", "value_kt": None, "radius_m": None,
+                     "range_nm": None, "forecasts": None, "fields_json": json.dumps(_flat(child), sort_keys=True)})
+    if not rows:
+        rows.append({"site": airport, "product": "tornado", "generation_time": gen, "radar": None, "det_key": "0",
+                     "kind": "detection", "value_kt": None, "radius_m": None, "range_nm": None, "forecasts": None,
+                     "fields_json": json.dumps(_flat(td), sort_keys=True)})
+    return 3, f"Tornado detections (radar TVS): {max(n, len(rows))}", {"detections": rows, "keep_sample": True}
+
+
+def _record_gust_front_map(root: ET.Element, airport: str):
+    """gft_map > gft_radar* (gft_rdr_id, gft_rdr_num_detections) > gft_detection* (gft_det_id, gft_det_ws_hazard kt,
+    gft_det_num_forecasts, gft_segment_points with gft_seg_first_point_x/y in metres)."""
+    gm = _find30(root, "gft_map")
+    gen = _generation_time(root)
+    if gm is None or gen is None:
+        return None
+    lat, lon = _origin(gm, "gft")
+    rows, radars = [], []
+    for rdr in gm.findall("gft_radar"):
+        rid = _child_text(rdr, "gft_rdr_id")
+        radars.append(rid or "?")
+        for det in rdr.findall("gft_detection"):
+            seg = det.find("gft_segment_points")
+            x, y = _num(seg, "gft_seg_first_point_x"), _num(seg, "gft_seg_first_point_y")
+            rows.append({"site": airport, "product": "gust_front", "generation_time": gen, "radar": rid,
+                         "det_key": _child_text(det, "gft_det_id") or str(len(rows)), "kind": "detection",
+                         "value_kt": _num(det, "gft_det_ws_hazard"), "radius_m": None, "range_nm": _range_nm(x, y),
+                         "forecasts": _int(det, "gft_det_num_forecasts"),
+                         "fields_json": json.dumps({"origin_lat": lat, "origin_lon": lon, "first_x_m": x,
+                                                    "first_y_m": y, "points": _int(det, "gft_det_num_seg_points")},
+                                                   sort_keys=True)})
+    if not rows:
+        return 0, f"Gust fronts: none ({', '.join(radars) or 'no radar'})", {}
+    kt = max((r["value_kt"] for r in rows if r["value_kt"] is not None), default=None)
+    near = min((r["range_nm"] for r in rows if r["range_nm"] is not None), default=None)
+    parts = [f"{len(rows)} gust front(s)"]
+    if kt is not None:
+        parts.append(f"wind shift up to {kt:g} kt")
+    if near is not None:
+        parts.append(f"nearest {near:g} nm from the map origin")
+    return 3, f"Gust fronts: {', '.join(parts)} ({', '.join(radars)})", {"detections": rows}
+
+
+def _record_microburst_map(root: ET.Element, airport: str):
+    """mbt_map > mbt_radar* (mbt_radar_id, mbt_radar_available, mbt_num_detections, mbt_num_predictions) >
+    mbt_detection* (mbt_det_x1/y1/x2/y2 m, mbt_det_radius m, mbt_det_max_velocity_loss kt). A prediction's element
+    has not been seen live: it is stored as sent (fields_json) like a tornado detection."""
+    mm = _find30(root, "mbt_map")
+    gen = _generation_time(root)
+    if mm is None or gen is None:
+        return None
+    lat, lon = _origin(mm, "mbt")
+    rows, down, radars = [], [], []
+    for rdr in mm.findall("mbt_radar"):
+        rid = _child_text(rdr, "mbt_radar_id")
+        radars.append(rid or "?")
+        if (_child_text(rdr, "mbt_radar_available") or "1") == "0":
+            down.append(rid or "?")
+        for i, det in enumerate(rdr.findall("mbt_detection")):
+            xs = [_num(det, t) for t in ("mbt_det_x1", "mbt_det_x2")]
+            ys = [_num(det, t) for t in ("mbt_det_y1", "mbt_det_y2")]
+            cx = sum(xs) / 2 if None not in xs else None
+            cy = sum(ys) / 2 if None not in ys else None
+            rows.append({"site": airport, "product": "microburst", "generation_time": gen, "radar": rid,
+                         "det_key": f"d{i}", "kind": "detection", "value_kt": _num(det, "mbt_det_max_velocity_loss"),
+                         "radius_m": _num(det, "mbt_det_radius"), "range_nm": _range_nm(cx, cy), "forecasts": None,
+                         "fields_json": json.dumps({"origin_lat": lat, "origin_lon": lon, "x1_m": xs[0],
+                                                    "y1_m": ys[0], "x2_m": xs[1], "y2_m": ys[1]}, sort_keys=True)})
+        for i, pr in enumerate(e for e in rdr if e.tag.split("}")[-1].startswith("mbt_prediction") and len(e)):
+            rows.append({"site": airport, "product": "microburst", "generation_time": gen, "radar": rid,
+                         "det_key": f"p{i}", "kind": "prediction", "value_kt": None, "radius_m": None,
+                         "range_nm": None, "forecasts": None, "fields_json": json.dumps(_flat(pr), sort_keys=True)})
+    down_txt = f"; radar down: {', '.join(down)}" if down else ""
+    dets = [r for r in rows if r["kind"] == "detection"]
+    if not rows:
+        return 0, f"Microbursts: none ({', '.join(radars) or 'no radar'}){down_txt}", {}
+    loss = max((r["value_kt"] for r in dets if r["value_kt"] is not None), default=None)
+    near = min((r["range_nm"] for r in dets if r["range_nm"] is not None), default=None)
+    parts = [f"{len(dets)} microburst(s)"]
+    if len(rows) > len(dets):
+        parts.append(f"{len(rows) - len(dets)} predicted")
+    if loss is not None:
+        parts.append(f"loss up to {loss:g} kt")
+    if near is not None:
+        parts.append(f"nearest {near:g} nm from the map origin")
+    out = {"detections": rows}
+    if len(rows) > len(dets):
+        out["keep_sample"] = True
+    return 3, f"Microbursts: {', '.join(parts)} ({', '.join(radars)}){down_txt}", out
+
+
+def _record_precip_max(root: ET.Element, airport: str, label: str):
+    """precip > prcp_nws_levels > prcp_grid_max_precip_level: the product states its own maximum NWS level, so the
+    TRACON (223 x 223) and Long Range (about 964 x 1196) grids are never decoded here (about 360,000 of these a day
+    nationally). Summary only; severity 3 at NWS level 5 or above, like the 5 nm product."""
+    p = _find30(root, "precip")
+    lv = _find30(p, "prcp_nws_levels")
+    if p is None or lv is None:
+        return None
+    mx = _int(lv, "prcp_grid_max_precip_level")
+    if mx is None:
+        return None
+    return (3 if mx >= 5 else 0), f"{label}: max NWS level {mx}", {}
+
+
+def _record_forecast_image(root: ET.Element, airport: str):
+    """forecast_image > fci_spacing (s) > fci_image* > fci_grid_max_precip_level: the forecast maximum NWS level at
+    each step ahead (grids not decoded)."""
+    fi = _find30(root, "forecast_image")
+    if fi is None:
+        return None
+    step = _int(fi, "fci_spacing") or 0
+    levels = [_int(im, "fci_grid_max_precip_level") for im in fi.findall("fci_image")]
+    if not levels:
+        return None
+    shown = " ".join(f"+{(i + 1) * step // 60}m:{lv if lv is not None else '?'}" for i, lv in enumerate(levels))
+    top = max((lv for lv in levels if lv is not None), default=0)
+    return (3 if top >= 5 else 0), f"Precipitation forecast max NWS level by step: {shown}", {}
+
+
+def _record_forecast_contour(root: ET.Element, airport: str):
+    """forecast_contour > fcc_num_contours > fc_con* (fccon_period s, fccon_type): contour counts per period and
+    type. The contour type codes are counted as sent; their meaning is not yet confirmed."""
+    fc = _find30(root, "forecast_contour")
+    if fc is None:
+        return None
+    by: dict[tuple[int, str], int] = {}
+    for con in fc.findall("fc_con"):
+        key = ((_int(con, "fccon_period") or 0) // 60, _child_text(con, "fccon_type") or "?")
+        by[key] = by.get(key, 0) + 1
+    if not by:
+        return 0, "Forecast contours: none", {}
+    shown = " ".join(f"+{m}m type {t}: {n}" for (m, t), n in sorted(by.items()))
+    return 0, f"Forecast contours: {shown}", {}
+
+
 _RECORDING_HANDLERS: dict[str, callable] = {
     "Forecast Accuracy Product": _record_forecast_accuracy,
     "Configured Alerts Product": _record_configured_alerts,
     "Precipitation 5nm Product": _record_precipitation,
     "Wind Profile Product": _record_wind_profile,
+    # 2026-12-26: out of _KNOWN_UNHANDLED_PRODUCTS (census 12-25 21Z to 12-26 23Z, all sites: 96,608 tornado
+    # detection, 60,318 gust front map and 11,424 microburst map messages, and 391,224 precipitation and forecast).
+    "Tornado Detections Product": _record_tornado_detections,
+    "Gust Front TRACON Map Product": _record_gust_front_map,
+    "Microburst TRACON Map Product": _record_microburst_map,
+    "Precipitation TRACON Product": lambda r, a: _record_precip_max(r, a, "Precipitation TRACON"),
+    "Precipitation Long Range Product": lambda r, a: _record_precip_max(r, a, "Precipitation long range"),
+    "AP Indicated Precipitation Product": lambda r, a: _record_precip_max(r, a, "Precipitation (AP indicated)"),
+    "Forecast Image Product": _record_forecast_image,
+    "Forecast Contour Product": _record_forecast_contour,
 }
 
 
@@ -674,12 +891,9 @@ _PRODUCT_HANDLERS: dict[str, callable] = {
 # in _PRODUCT_HANDLERS (see _handle_tornado_alert, _handle_hazard_text).
 # 2026-11-27: Precipitation 5nm, Forecast Accuracy, Wind Profile and Configured Alerts moved OUT of this
 # set into _RECORDING_HANDLERS (see "Recorded products" above).
+# 2026-12-26: the last seven moved OUT into _RECORDING_HANDLERS (TRACON hazard maps and grid summaries). The set
+# is empty now; it stays for the next product ITWS adds.
 _KNOWN_UNHANDLED_PRODUCTS = frozenset({
-    "Precipitation TRACON Product", "Precipitation Long Range Product",
-    "AP Indicated Precipitation Product",
-    "Forecast Image Product", "Forecast Contour Product",
-    "Gust Front TRACON Map Product",
-    "Tornado Detections Product",
     # "Terminal Weather Text Normal Product" moved OUT of this set
     # 2026-08-30 -- real captures landed for both the Normal and Special
     # text variants (tiny DC-local free-text payloads, nothing like the
@@ -788,7 +1002,8 @@ def parse_itws_message(xml_bytes: bytes) -> list[dict]:
     if not product_name:
         return []
 
-    airport = _norm_airport(_child_text(product_header, "product_header_airports"))
+    airport = _site_key(_child_text(product_header, "product_header_airports"),
+                        _child_text(product_header, "product_header_itws_sites"))
     if not airport:
         return []
     # 2026-12-24: ITWS_SCOPE=priority is the load fallback: only tiers 1-3 are parsed (measured 12-24: about 1.9
@@ -819,6 +1034,10 @@ def parse_itws_message(xml_bytes: bytes) -> list[dict]:
         if result is None:
             return []
         severity, detail, records = result
+        if records.pop("keep_sample", False):
+            # 2026-12-26: a detection whose element has not been seen live yet: keep one full message (redacted,
+            # 0600, once per product per process) so the typed parser is built on real structure.
+            _maybe_capture_product_sample(xml_bytes, f"{product_name} with detections")
     else:
         result = handler(root)
         if result is None:
@@ -958,6 +1177,7 @@ _RECORD_WRITERS = {
     "runway_alerts": "upsert_itws_runway_alerts",
     "wx_hourly": "add_itws_wx_hourly",
     "wind_profiles": "upsert_itws_wind_profiles",
+    "detections": "add_itws_detections",
 }
 
 
@@ -965,7 +1185,7 @@ def _write_product_records(records: dict) -> None:
     """2026-11-27: the recorded products' own tables (see "Recorded products"). One call per table per
     message; a failure is logged and never blocks the itws_alerts row."""
     for kind, rows in records.items():
-        if not rows:
+        if not rows or kind not in _RECORD_WRITERS:
             continue
         try:
             getattr(db, _RECORD_WRITERS[kind])(rows)

@@ -149,6 +149,8 @@ PG_TABLES: frozenset[str] = frozenset({
     "itws_alerts", "local_aircraft", "local_airspace_alerts",
     # 2026-11-27: ITWS recorded products (pg_schema/0090_itws_products)
     "itws_forecast_accuracy", "itws_runway_alerts", "itws_wx_hourly", "itws_wind_profiles",
+    # 2026-12-26: ITWS TRACON hazard map detections (pg_schema/0113)
+    "itws_detections",
     # 2026-11-27: TFMS de-icing and RAPT (pg_schema/0091)
     "tfms_deicing_status", "tfms_rapt_route_status",
     # 2026-11-27: FDPS holds (pg_schema/0092)

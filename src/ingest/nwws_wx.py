@@ -7,6 +7,7 @@ every parser defaults to nationwide; a DC-only run is a test stage, never the sh
   kind_of(awips, ttaaii)        -> "METAR" | "TAF" | None   (which products this module takes)
   parse_reports(kind, body, now) -> [{airport, kind, issued_at, valid_from, valid_to, raw}]   (pure)
   handle(kind, body)            -> rows stored (insert-once on (airport, kind, issued_at)); never raises
+  store(rows, now)              -> the insert-once write, shared with the national cache fetcher (poller.fetchers.wx_awc)
 
 A collective holds many reports, each ended by "=". A METAR collective can also mark single reports SPECI. Day
 and time come as DDHHMMZ with no month: the month is taken from `now`, and a day later than tomorrow is read as
@@ -68,7 +69,10 @@ def parse_reports(kind: str, body: str, now: float | None = None) -> list[dict]:
     """Pure. Every report in one collective. Reports without a station and a DDHHMMZ time are skipped."""
     ref = dt.datetime.fromtimestamp(time.time() if now is None else now, tz=dt.timezone.utc)
     out: list[dict] = []
-    text = re.sub(r"\s+", " ", (body or "").replace("\r", " "))
+    # 2026-12-26: a product can carry SOH/ETX framing (0x01/0x03) and no "=" after a report; ETX then ends the report,
+    # and every other control character is a space, so two reports never join into one row.
+    text = re.sub(r"[\x00-\x1f\x7f]", " ", (body or "").replace("\x03", "="))
+    text = re.sub(r"\s+", " ", text)
     for chunk in text.split("="):
         toks = chunk.strip().split(" ")
         report_kind = kind
@@ -115,22 +119,26 @@ def handle(kind: str, body: str, now: float | None = None) -> int:
     """Store every report in one collective, insert-once. Returns rows stored. Never raises (ingest hot path)."""
     try:
         rows = parse_reports(kind, body, now)
-        if not rows:
-            return 0
-        from common import db, feed_retention
-        got = _iso(dt.datetime.fromtimestamp(time.time() if now is None else now, tz=dt.timezone.utc))
-        stored = 0
-        with db.conn() as c:
-            _ensure(c)
-            for r in rows:
-                cur = c.execute(f"""INSERT INTO {TABLE} (airport, kind, issued_at, valid_from, valid_to, raw, received_at)
-                                    VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (airport, kind, issued_at) DO NOTHING""",
-                                (r["airport"], r["kind"], r["issued_at"], r["valid_from"], r["valid_to"], r["raw"],
-                                 got))
-                stored += max(0, getattr(cur, "rowcount", 0) or 0)
-        for r in rows:
-            feed_retention.count("nwws_wx", r["airport"], 1, now=now)
-        return stored
+        return store(rows, now) if rows else 0
     except Exception as e:   # noqa: BLE001 -- a weather report never stops the feed
         log.error("nwws_wx: store failed (%s)", type(e).__name__)
         return 0
+
+
+def store(rows: list[dict], now: float | None = None) -> int:
+    """Insert-once on (airport, kind, issued_at): the same report from NWWS and from the national cache is one row.
+    Raises on a database error (handle() and the fetcher catch it). Returns rows newly stored."""
+    from common import db, feed_retention
+    got = _iso(dt.datetime.fromtimestamp(time.time() if now is None else now, tz=dt.timezone.utc))
+    stored = 0
+    with db.conn() as c:
+        _ensure(c)
+        for r in rows:
+            cur = c.execute(f"""INSERT INTO {TABLE} (airport, kind, issued_at, valid_from, valid_to, raw, received_at)
+                                VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (airport, kind, issued_at) DO NOTHING""",
+                            (r["airport"], r["kind"], r["issued_at"], r.get("valid_from"), r.get("valid_to"),
+                             r["raw"], got))
+            stored += max(0, getattr(cur, "rowcount", 0) or 0)
+    for r in rows:
+        feed_retention.count("nwws_wx", r["airport"], 1, now=now)
+    return stored

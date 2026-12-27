@@ -20,6 +20,7 @@ import time
 from datetime import datetime, timezone
 
 from common import db
+from ingest import census as _census
 from ingest import failover, nwws_wx
 from ingest.config import NwwsConfig
 from ingest.parsers.geo_filter import is_core_wfo
@@ -360,6 +361,10 @@ async def run(cfg: NwwsConfig, stop: asyncio.Event, heartbeat: int) -> None:
             # 2026-12-26 (operator): METAR, SPECI and TAF collectives from EVERY office are stored (ingest.nwws_wx),
             # before any regional filter. They were dropped until now. Nationwide is the default for every parser.
             wx_kind = nwws_wx.kind_of(awips, ttaaii)
+            # 2026-12-26: count every product family NWWS sends (swim_message_census, feed "nwws", type
+            # "<AWIPS category>/<WMO TTAA>"), so what arrives is measured, not assumed. Counts only: no sample and
+            # no unhandled warning (most families are dropped by design by the regional filter below).
+            _census.record("nwws", f"{(x.get('awipsid', '') or '?')[:3].upper()}/{ttaaii[:4].upper() or '?'}", True)
             if wx_kind:
                 nwws_wx.handle(wx_kind, body)
                 return
@@ -438,6 +443,7 @@ async def run(cfg: NwwsConfig, stop: asyncio.Event, heartbeat: int) -> None:
             except Exception as e:
                 log.error("NWWS product handler error (%s %s): %s", awips, wfo, e)
 
+    _census.ensure_flush_thread()
     backoff = 5
     while not stop.is_set():
         client = _Client()

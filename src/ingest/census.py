@@ -365,6 +365,20 @@ def start_flush_thread() -> threading.Thread:
     return th
 
 
+_flush_thread: threading.Thread | None = None
+_flush_thread_lock = threading.Lock()
+
+
+def ensure_flush_thread() -> threading.Thread:
+    """2026-12-26: start the flush thread once per process. ingest-core runs NWWS with no SWIM session, so
+    swim_client never starts the thread there; nwws calls this, and a process with both keeps one thread."""
+    global _flush_thread
+    with _flush_thread_lock:
+        if _flush_thread is None or not _flush_thread.is_alive():
+            _flush_thread = start_flush_thread()
+        return _flush_thread
+
+
 def stop_flush_thread() -> None:
     _flush_stop.set()
 
