@@ -1360,7 +1360,85 @@ def _flight_hubs(airline: str, ctx: dict | None) -> list[tuple[str, str]]:
     return hubs
 
 
-def assign_geometry(conn) -> int:
+# 2026-12-27: geometry hung every run from 12-26 11:02Z (it took 160-580 s before; the unit is killed at about 1 h,
+# so no run committed and every downstream layer went stale). The phase now has a wall-clock budget. Past it, the
+# geometry writes roll back to a savepoint, the phase is reported as skipped, and the rest of the compile commits.
+# SEMANTIC_GEOMETRY_BUDGET_S overrides the default; 0 or less turns the budget off.
+GEOMETRY_BUDGET_S_DEFAULT = 1200
+_GEOMETRY_PROGRESS_S = 60
+_GEOMETRY_CHECK_EVERY = 5000      # edge rows between two clock checks
+
+
+# What the last assign_geometry() call did: {"skipped": bool, "reason": str}. compile_layer() reads it after the call.
+# A module-level report, not a new parameter, so that stage stubs with the old one-argument shape keep working.
+last_geometry_report: dict = {}
+
+
+class GeometryBudgetExceeded(Exception):
+    """Raised inside assign_geometry() when its wall-clock budget is spent."""
+
+
+def _geometry_budget_s() -> float:
+    raw = os.environ.get("SEMANTIC_GEOMETRY_BUDGET_S", "").strip()
+    if not raw:
+        return float(GEOMETRY_BUDGET_S_DEFAULT)
+    try:
+        return float(raw)
+    except ValueError:
+        return float(GEOMETRY_BUDGET_S_DEFAULT)
+
+
+class _GeoClock:
+    """Budget and progress for the geometry phase. Progress lines go to stderr, like step(), so the unit keeps them."""
+
+    def __init__(self, budget_s: float):
+        self.t0 = time.monotonic()
+        self.budget_s = budget_s
+        self.last_log = self.t0
+        self.stage = "start"
+
+    def elapsed(self) -> float:
+        return time.monotonic() - self.t0
+
+    def log(self, msg: str) -> None:
+        print(f"semantic compile: geometry {msg} at +{self.elapsed():.0f}s", file=sys.stderr, flush=True)
+
+    def check(self, stage: str, detail: str = "") -> None:
+        self.stage = stage
+        now = time.monotonic()
+        if self.budget_s > 0 and now - self.t0 > self.budget_s:
+            raise GeometryBudgetExceeded(f"stage={stage} {detail}".strip())
+        if now - self.last_log >= _GEOMETRY_PROGRESS_S:
+            self.last_log = now
+            self.log(f"progress stage={stage} {detail}".strip())
+
+
+def assign_geometry(conn, budget_s: float | None = None) -> int:
+    """Run the geometry phase inside a savepoint, within its wall-clock budget (2026-12-27).
+
+    Returns the edge count. When the budget is spent, every geometry write of this run rolls back, 0 is returned,
+    and last_geometry_report gets skipped=True and the reason. Any other error propagates as before."""
+    last_geometry_report.clear()
+    clock = _GeoClock(_geometry_budget_s() if budget_s is None else budget_s)
+    conn.execute("SAVEPOINT semantic_geometry")
+    try:
+        edges = _assign_geometry_body(conn, clock)
+    except GeometryBudgetExceeded as e:
+        conn.execute("ROLLBACK TO SAVEPOINT semantic_geometry")
+        conn.execute("RELEASE SAVEPOINT semantic_geometry")
+        reason = f"budget {clock.budget_s:.0f}s spent ({e})"
+        print(f"semantic compile: WARNING geometry skipped: {reason}; geometry rows rolled back, compile continues",
+              file=sys.stderr, flush=True)
+        _log.warning("semantic compile: geometry skipped: %s", reason)
+        last_geometry_report.update(skipped=True, reason=reason)
+        return 0
+    conn.execute("RELEASE SAVEPOINT semantic_geometry")
+    clock.log(f"done edges={edges}")
+    last_geometry_report.update(skipped=False)
+    return edges
+
+
+def _assign_geometry_body(conn, clock: _GeoClock) -> int:
     """Geometric reasoning Phase 0 (docs/GEOMETRIC_REASONING_DESIGN_2026-09-17.md)
     -- writes INTO semantic_note_derivations (relation='proximate_to',
     kind='geometric'), same table/graph as chronology and derivations, same
@@ -1438,72 +1516,126 @@ def assign_geometry(conn) -> int:
     # (path, instance_type, identifier, dt, epoch, lat, lon, source)
     facts: list[tuple] = []
     hubs_of: list[list[tuple[str, str]]] = []       # geometry v2: the hubs of facts[i], same index
-    for n in notes:
-        dt, ts_str = _resolve_note_ts(n["mtime"], n["indexed_at"])
-        epoch = dt.timestamp()
-        # Bounded read: a pathological single note shouldn't make extraction
-        # unbounded; 20k chars comfortably covers any real vault note's body.
-        text = _ALL_ANGLES_SPAN_RE.sub("", f"{n['title']}\n{n['content'][:20000]}")
+    kinds = {"flight": 0, "train": 0, "vessel": 0, "drone": 0}
+    scanned = 0
+    try:
+        for n in notes:
+            scanned += 1
+            clock.check("extract", f"notes={scanned} facts={len(facts)}")
+            _extract_note_facts(conn, n, valid_pairs, stations, facts, hubs_of, kinds)
+    finally:
+        notes.close()   # close the server-side cursor before any savepoint rollback
+    clock.log(f"extract done notes={scanned} facts={len(facts)} "
+              + " ".join(f"{k}={v}" for k, v in kinds.items()))
+    return _write_geometry(conn, clock, facts, hubs_of, stations, radius_km)
 
-        for airline, num in _extract_flight_refs(text, valid_pairs):
-            ctx = _lookup_flight_context(conn, airline, num, epoch)
-            pos = ctx["pos"] if ctx else None
-            lat, lon = pos if pos else (None, None)
-            source = "flight_events" if pos else None
-            facts.append((n["path"], "flight", f"{airline}{num}", dt, epoch, lat, lon, source, ts_str))
-            hubs_of.append(_flight_hubs(airline, ctx))
 
-        # 2026-12-16: each train takes the station written beside it (_train_station_anchors), not the note's first.
-        for train_num, anchor in sorted(_train_station_anchors(text, stations).items()):
-            lat, lon, source = (None, None, None)
-            if anchor:
-                lat, lon = stations[anchor]
-                source = "station_coordinates"
-            facts.append((n["path"], "train", train_num, dt, epoch, lat, lon, source, ts_str))
-            hubs_of.append([(f"station:{anchor}", "anchor")] if anchor else [])
+def _extract_note_facts(conn, n, valid_pairs, stations, facts, hubs_of, kinds) -> None:
+    """One note's instance-refs (unchanged logic, moved out of the loop 2026-12-27 for the budget check)."""
+    dt, ts_str = _resolve_note_ts(n["mtime"], n["indexed_at"])
+    epoch = dt.timestamp()
+    # Bounded read: a pathological single note shouldn't make extraction
+    # unbounded; 20k chars comfortably covers any real vault note's body.
+    text = _ALL_ANGLES_SPAN_RE.sub("", f"{n['title']}\n{n['content'][:20000]}")
 
-        for mmsi in sorted(_extract_vessel_refs(text)):
-            pos = _lookup_vessel_position(conn, mmsi, epoch)
-            lat, lon, source = pos if pos else (None, None, None)
-            facts.append((n["path"], "vessel", mmsi, dt, epoch, lat, lon, source, ts_str))
-            hubs_of.append([])
+    for airline, num in _extract_flight_refs(text, valid_pairs):
+        ctx = _lookup_flight_context(conn, airline, num, epoch)
+        pos = ctx["pos"] if ctx else None
+        lat, lon = pos if pos else (None, None)
+        source = "flight_events" if pos else None
+        facts.append((n["path"], "flight", f"{airline}{num}", dt, epoch, lat, lon, source, ts_str))
+        hubs_of.append(_flight_hubs(airline, ctx))
+        kinds["flight"] += 1
 
-        for uas_id in sorted(_extract_drone_refs(text)):
-            pos = _lookup_drone_position(conn, uas_id, epoch)
-            lat, lon = pos if pos else (None, None)
-            source = "drone_events" if pos else None
-            facts.append((n["path"], "drone", uas_id, dt, epoch, lat, lon, source, ts_str))
-            hubs_of.append([])
+    # 2026-12-16: each train takes the station written beside it (_train_station_anchors), not the note's first.
+    for train_num, anchor in sorted(_train_station_anchors(text, stations).items()):
+        lat, lon, source = (None, None, None)
+        if anchor:
+            lat, lon = stations[anchor]
+            source = "station_coordinates"
+        facts.append((n["path"], "train", train_num, dt, epoch, lat, lon, source, ts_str))
+        hubs_of.append([(f"station:{anchor}", "anchor")] if anchor else [])
+        kinds["train"] += 1
 
+    for mmsi in sorted(_extract_vessel_refs(text)):
+        pos = _lookup_vessel_position(conn, mmsi, epoch)
+        lat, lon, source = pos if pos else (None, None, None)
+        facts.append((n["path"], "vessel", mmsi, dt, epoch, lat, lon, source, ts_str))
+        hubs_of.append([])
+        kinds["vessel"] += 1
+
+    for uas_id in sorted(_extract_drone_refs(text)):
+        pos = _lookup_drone_position(conn, uas_id, epoch)
+        lat, lon = pos if pos else (None, None)
+        source = "drone_events" if pos else None
+        facts.append((n["path"], "drone", uas_id, dt, epoch, lat, lon, source, ts_str))
+        hubs_of.append([])
+        kinds["drone"] += 1
+
+
+def _densest_window(facts) -> int:
+    """The largest number of facts inside one GEO_TIME_WINDOW_MIN window (2026-12-27 diagnostic).
+
+    Time-only pairs grow with the square of this number, so a mass rewrite that resets many notes' mtimes shows here."""
+    epochs = sorted(f[4] for f in facts)
+    span = GEO_TIME_WINDOW_MIN * 60.0
+    best = lo = 0
+    for hi, e in enumerate(epochs):
+        while e - epochs[lo] > span:
+            lo += 1
+        best = max(best, hi - lo + 1)
+    return best
+
+
+def _budgeted(rows, clock: _GeoClock, stage: str, counts: dict):
+    """Yield rows unchanged; check the budget and log progress every _GEOMETRY_CHECK_EVERY rows."""
+    k = 0
+    for k, row in enumerate(rows, 1):
+        if k % _GEOMETRY_CHECK_EVERY == 0:
+            clock.check(stage, f"rows={k}")
+        yield row
+    counts[stage] = k
+
+
+def _write_geometry(conn, clock: _GeoClock, facts, hubs_of, stations, radius_km) -> int:
+    with_pos = sum(1 for f in facts if f[5] is not None)
+    clock.log(f"facts={len(facts)} with_position={with_pos} densest_{GEO_TIME_WINDOW_MIN}min_window="
+              f"{_densest_window(facts)}")
     refs_out = ((path, itype, ident, ts_str, lat, lon, source)
                 for path, itype, ident, _dt, _epoch, lat, lon, source, ts_str in facts)
     _write_batches(conn,
         "INSERT OR IGNORE INTO semantic_note_instance_refs VALUES (?,?,?,?,?,?,?)", refs_out)
+    clock.check("instance_refs", f"refs={len(facts)}")
+
+    # 2026-12-16: was an all-pairs loop (n^2/2 checks in Python; 22 min of the compile). The same pairs are now
+    # found as the union of two candidate sets, then put through the SAME tests in the SAME order (i, then j):
+    #   - time: facts sorted by epoch, so every j within GEO_TIME_WINDOW_MIN of i is a short forward scan;
+    #   - space: facts with coordinates bucketed on a grid whose cells are at least radius_km on each side, so
+    #     every j within radius_km of i sits in i's cell or one of the 8 around it.
+    # The output rows are identical to the old loop (tests/second_brain/test_geometry_sweep_20261216.py).
+    # 2026-12-17: station-anchored facts link once to their station's place node (_place_rows); the space-only
+    # pairs between them are no longer written (2,195,468 rows before the 12-16 parse fix, 592,016 after).
+    code_at = {(round(la, 6), round(lo, 6)): code for code, (la, lo) in stations.items()}
+
+    def place_of(k):
+        f = facts[k]
+        if f[7] != "station_coordinates" or f[5] is None:
+            return None
+        code = code_at.get((round(f[5], 6), round(f[6], 6)))
+        return f"station:{code}" if code else None
+
+    counts: dict = {}
 
     def edge_rows():
-        # 2026-12-16: was an all-pairs loop (n^2/2 checks in Python; 22 min of the compile). The same pairs are now
-        # found as the union of two candidate sets, then put through the SAME tests in the SAME order (i, then j):
-        #   - time: facts sorted by epoch, so every j within GEO_TIME_WINDOW_MIN of i is a short forward scan;
-        #   - space: facts with coordinates bucketed on a grid whose cells are at least radius_km on each side, so
-        #     every j within radius_km of i sits in i's cell or one of the 8 around it.
-        # The output rows are identical to the old loop (tests/second_brain/test_geometry_sweep_20261216.py).
-        # 2026-12-17: station-anchored facts link once to their station's place node (_place_rows); the space-only
-        # pairs between them are no longer written (2,195,468 rows before the 12-16 parse fix, 592,016 after).
-        code_at = {(round(la, 6), round(lo, 6)): code for code, (la, lo) in stations.items()}
+        yield from _budgeted(_geometry_edge_rows(facts, radius_km, place_of), clock, "pair_edges", counts)
+        yield from _budgeted(_place_rows(facts, radius_km, stations, place_of), clock, "place_edges", counts)
+        # 2026-12-18: v2 index version beside v1 (GEOMETRY_V2_KIND)
+        yield from _budgeted(_hub_rows(facts, hubs_of), clock, "hub_edges", counts)
 
-        def place_of(k):
-            f = facts[k]
-            if f[7] != "station_coordinates" or f[5] is None:
-                return None
-            code = code_at.get((round(f[5], 6), round(f[6], 6)))
-            return f"station:{code}" if code else None
-
-        yield from _geometry_edge_rows(facts, radius_km, place_of)
-        yield from _place_rows(facts, radius_km, stations, place_of)
-        yield from _hub_rows(facts, hubs_of)        # 2026-12-18: v2 index version beside v1 (GEOMETRY_V2_KIND)
-
-    return _write_batches(conn,
+    total = _write_batches(conn,
         "INSERT OR IGNORE INTO semantic_note_derivations VALUES (?,?,?,?,?)", edge_rows())
+    clock.log("edges " + " ".join(f"{k}={v}" for k, v in counts.items()))
+    return total
 
 
 # Geometric reasoning Phase 2 (design doc §3, "provable tier"). Both numbers
@@ -2775,7 +2907,11 @@ def compile_layer(db_path: str | None = None,
             result["chronology_edges"] = assign_chronology(conn)
             _log.info("semantic compile: phase=geometry started")
             phase = step("geometry")
+            last_geometry_report.clear()
             result["geometry_edges"] = assign_geometry(conn)
+            if last_geometry_report.get("skipped"):
+                # 2026-12-27: recorded in semantic_meta beside the counts, so a reader of the layer sees the gap.
+                result["geometry_skipped"] = last_geometry_report["reason"]
             # Phase 2 runs AFTER assign_geometry in the same pass, by necessity:
             # it aggregates the proximate_to edges that call just wrote. Running it
             # against a stale graph would measure the previous compile's geometry.
