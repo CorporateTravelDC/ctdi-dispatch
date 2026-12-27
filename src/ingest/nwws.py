@@ -27,6 +27,16 @@ from ingest.parsers.geo_filter import is_core_wfo
 
 log = logging.getLogger("ingest.nwws")
 
+
+NWWS_SAMPLE_ATTRS = ("cccc", "ttaaii", "awipsid", "issue", "id")
+NWWS_SAMPLE_BODY_CHARS = 4096
+
+
+def nwws_sample_text(x, body: str) -> str:
+    """The NWWS product attributes on one line, then the first NWWS_SAMPLE_BODY_CHARS of the text."""
+    head = " ".join(f'{a}="{x.get(a, "")}"' for a in NWWS_SAMPLE_ATTRS)
+    return f"<!-- nwws {head} -->\n{(body or '')[:NWWS_SAMPLE_BODY_CHARS]}\n"
+
 # ---------------------------------------------------------------------------
 # VTEC phenomenon + significance → (event_type, severity, certainty)
 # Covers the product set LWX, AKQ, CTP, PHI push for DC metro.
@@ -364,7 +374,11 @@ async def run(cfg: NwwsConfig, stop: asyncio.Event, heartbeat: int) -> None:
             # 2026-12-26: count every product family NWWS sends (swim_message_census, feed "nwws", type
             # "<AWIPS category>/<WMO TTAA>"), so what arrives is measured, not assumed. Counts only: no sample and
             # no unhandled warning (most families are dropped by design by the regional filter below).
-            _census.record("nwws", f"{(x.get('awipsid', '') or '?')[:3].upper()}/{ttaaii[:4].upper() or '?'}", True)
+            fam = f"{(x.get('awipsid', '') or '?')[:3].upper()}/{ttaaii[:4].upper() or '?'}"
+            _census.record("nwws", fam, True)
+            # 2026-12-27 (operator): one sample per family per UTC day, so a family such as "?/NTXX" (no AWIPS id,
+            # a placeholder WMO header) can be read, not guessed. NWWS products are public text.
+            _census.sample("nwws", fam, nwws_sample_text(x, body))
             if wx_kind:
                 nwws_wx.handle(wx_kind, body)
                 return

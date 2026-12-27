@@ -213,7 +213,19 @@ def sample(feed: str, msg_type: str, payload: bytes | str, now: float | None = N
         log.debug("census sample failed: %s", e)
 
 
-def _maybe_sample(feed: str, mt: str, payload: bytes | str, t: float) -> None:
+def sample(feed: str, msg_type: str | None, payload: bytes | str, per_day: int = 1,
+           now: float | None = None) -> None:
+    """2026-12-27: keep up to per_day samples of a type the census counts as handled. For a feed whose product
+    families are still being measured (NWWS): record() samples only unhandled types. Cheap after the cap; never raises."""
+    try:
+        t = time.time() if now is None else now
+        mt = (msg_type or "?").strip()[:64] or "?"
+        _maybe_sample(feed, mt, payload, t, per_day=per_day)
+    except Exception as e:  # never let the census break ingest
+        log.debug("census sample failed: %s", e)
+
+
+def _maybe_sample(feed: str, mt: str, payload: bytes | str, t: float, per_day: int | None = None) -> None:
     global _samples_disabled
     if _samples_disabled:
         return
@@ -222,7 +234,8 @@ def _maybe_sample(feed: str, mt: str, payload: bytes | str, t: float) -> None:
     with _lock:
         large = bool(LARGE_SAMPLE_RE.search(mt))
         n = _samples.get(k, 0)
-        if n >= (LARGE_SAMPLES_PER_TYPE_PER_DAY if large else SAMPLES_PER_TYPE_PER_DAY):
+        cap = LARGE_SAMPLES_PER_TYPE_PER_DAY if large else SAMPLES_PER_TYPE_PER_DAY
+        if n >= (cap if per_day is None else min(per_day, cap)):
             return
         _samples[k] = n + 1
     # 2026-11-20: the TFDM consumer hands over a bytearray; str() of it wrote "bytearray(b'...')"
