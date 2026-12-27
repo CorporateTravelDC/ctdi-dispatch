@@ -190,7 +190,7 @@ invocation on this box. Across **73,284 logged invocations spanning
   2026-08-27 cutover; the model column still reads `corporatetraveldc-pi5-*`
   (a naming convention, not a provider tag) but the serving process today
   is `corporatetraveldc-llama.service` (llama.cpp), currently
-  Qwen3-4B-Instruct-2507 (q4_0). The "local, not cloud" conclusion is
+  Qwen3.5-4B (q4_0) since 2026-12-27 (Qwen3-4B-Instruct-2507 before). The "local, not cloud" conclusion is
   unaffected — the provider changed, the zero-cloud-calls fact did not.
 - `deterministic` is the single most common value in the full log
   (22,431 of 73,284 rows, ~31%) — ~~the degraded/fallback path is a

@@ -293,6 +293,14 @@ def _isolate_load_baseline(monkeypatch, tmp_path):
         monkeypatch.delenv(k, raising=False)
 
 
+@pytest.fixture(autouse=True)
+def _isolate_thinking_trial(monkeypatch, tmp_path):
+    """2026-12-27: the thinking trial (common/thinking_trial.py) reads its kill switch and writes its ledger
+    under /var/lib/corporatetraveldc/thinking-trial. A test uses tmp_path, so a run inside the trial week never
+    writes the real ledger."""
+    monkeypatch.setenv("CTDC_THINKING_TRIAL_DIR", str(tmp_path / "thinking-trial"))
+
+
 # -- 2026-10-12: host-load stamps (operator: "if we infer it's load-related, track it") --
 # Session start/end, every failed, timed-out or slow (>60 s) test gets a load
 # stamp in ~/.local/state/ctdc-tests/load-stamps.jsonl (scripts/lib/load_stamp.py;

@@ -140,7 +140,8 @@ canary row: the canary refuses a row that disagrees with the quadlet).
 | Artifact | Upstream | Version | Digest recorded | Verified where | Update |
 |---|---|---|---|---|---|
 | `llama-server` + ~~18 libraries~~ (corrected 2026-10-25: 17 shared libraries and the `llama-quantize` tool) (`/usr/local/lib/ollama/`) | llama.cpp, installed with the former Ollama bundle on 2026-08-13 | `version: 1 (0b1bad14f)`, Clang 21.1.8, aarch64 | yes, `config/llama/artifacts.sha256` | the llama unit's `ExecStartPre`, every start: a mismatch means no start | replace deliberately, regenerate the digest file, review, sign |
-| `qwen3-4b-instruct-2507-q4_0.gguf` | **origin not recorded** (installed 2026-09-21) | Qwen3-4B-Instruct-2507, q4_0 | yes, same file | same | same |
+| `qwen3.5-4b-q4_0.gguf` | unsloth/Qwen3.5-4B-GGUF, file `Qwen3.5-4B-Q4_0.gguf` at revision e87f1764, Apache-2.0 (installed 2026-12-27) | Qwen3.5-4B, q4_0, 2,583,221,408 bytes | yes, same file | same | same |
+| `qwen3-4b-instruct-2507-q4_0.gguf` | **origin not recorded** (installed 2026-09-21) | Qwen3-4B-Instruct-2507, q4_0 | no: out of the digest list 2026-12-27, kept as the rollback until 2027-01-04 | — | remove at the trial review |
 | Codex CLI (codex-mode agent accounts) | OpenAI's Codex standalone installer, via the operator's install | 0.160.0, aarch64-unknown-linux-musl | yes, `config/codex/artifacts.sha256` | `plan.sh` checks it before copying into the account; no download on that path | install the new version as the operator, review, update the digest file, sign, re-run the activation step |
 | `phi3-mini-q4_0.gguf` | not recorded | — | no: no unit loads it | — | candidate for removal |
 | Debian packages | snapshot.debian.org | snapshot ~~`20261007T000000Z`~~ (superseded; corrected 2026-10-25: `20261022T051934Z`) | via apt's signed Release files | at build | `--apt-snapshot` |

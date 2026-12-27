@@ -203,7 +203,7 @@ Security contact: developer@csexecutiveservices.com (CS Executive Services LLC).
 | Operator console | `/console` on the tailnet name only (nginx tailnet vhost → web :8000); the public dispatch vhost 404s it (2026-11-23). Sign-in is an SSH-signed approval (kind `console-login`). See `docs/OPERATOR_CONSOLE.md`. |
 | Executive Standard members edition | `members.executivestandard.example.com` (gated by `auth_request` → `corporatetraveldc-execstandard-verifier` on 127.0.0.1:8787, running on 2026-11-23) and `invite.executivestandard.example.com` (invite host; returns 200, 2026-11-23). Logic in `src/common/es_invites.py`, migration 0072. Their nginx vhosts live in the `executivestandard-website` repo. |
 | FAA SWIM push feeds | All six (FDPS, STDDS, TFMS, TBFM, ITWS, AIM/FNS) connected: every `push:*` heartbeat was 3–26 s old against a 300 s stale threshold (2026-11-23 22:22Z, `GET /api/v1/feeds`); `push:amtrak` was 205 s old against its 660 s threshold. A seventh consumer, `corporatetraveldc-ingest-tfdm` (SWIM TFDM, added 2026-11-19), has a `push:tfdm` heartbeat that is optional for `/healthz` (21 s old at the same check). All eight `ingest-*` containers were running (status.json). Load-shed by `scripts/thermal-ingest-guard.py` under pressure (see below), so "connected" is not "always running". |
-| Local LLM | One user unit, `corporatetraveldc-llama.service`: `llama-server` bound to `100.x.x.x:8093`, model `qwen3-4b-instruct-2507-q4_0.gguf`, `-np 2 --kv-unified -c 12288`, `-t 2 -tb 2`, `CPUQuota=200%` (active, `/health` 200 on 2026-11-23). Ollama is gone (nothing on :11434). `corporatetraveldc-claude-weekly-llama-fallback` (Quadlet + timer, 00/06/12/18Z, added 2026-10-15) is meant to use this server to stand in for the weekly Claude dump when that run fails; its last run, 2026-11-23 18:00Z, succeeded. The persona `claude-weekly-fallback` exists in `src/common/personas.py:807` and `persona_key_for("corporatetraveldc-pi5-claude-weekly-fallback:latest")` resolves to it; see "Local LLM". |
+| Local LLM | One user unit, `corporatetraveldc-llama.service`: `llama-server` bound to `100.x.x.x:8093`, model `qwen3.5-4b-q4_0.gguf` (since 2026-12-27; thinking off by default, one-week thinking trial on the background jobs, `src/common/thinking_trial.py`), `-np 2 --kv-unified -c 12288`, `-t 2 -tb 2`, `CPUQuota=200%` (active, `/health` 200 on 2026-11-23). Ollama is gone (nothing on :11434). `corporatetraveldc-claude-weekly-llama-fallback` (Quadlet + timer, 00/06/12/18Z, added 2026-10-15) is meant to use this server to stand in for the weekly Claude dump when that run fails; its last run, 2026-11-23 18:00Z, succeeded. The persona `claude-weekly-fallback` exists in `src/common/personas.py:807` and `persona_key_for("corporatetraveldc-pi5-claude-weekly-fallback:latest")` resolves to it; see "Local LLM". |
 | ADS-B / ACARS / VDL2 receive | Up: ultrafeeder, acarsrouter, acarshub, dumpvdl2, acars-watcher and five aggregator feeders (airnavradar, fr24feed, opensky, piaware, planefinder; `corporatetraveldc-opensky` added since 2026-10-20) all running (2026-11-23 22:16Z, status.json). |
 | Signed-manifest integrity sweep | The last `corporatetraveldc-integrity-sweep.service` run (2026-11-23 22:03:22Z, status.json) ended `success`, and the timer runs it every 15 min; `MANIFEST.sha256` has 2,269 lines (HEAD `028505da`). The sweep also checks build provenance of running local images; those counts were not re-checked. The sweep fails while a batch's edited files are unsigned and clears at the next sign. Known verifier limits are in `SECURITY.md`. |
 | Team accounts (`/etc/ctdc-accounts.conf`) | Live registry (2026-11-23): seven lines. Agents in claude login mode: `ctdc-agent-anthropic-claude`, `ctdc-agent-anthropic-claude-ea` (uid 1007, the operator's executive-assistant agent) and `ctdc-agent-xai-grokbot` (preloaded). Services: `ctdc-agent-llama`, `ctdc-agent-dispatch` (preloaded), `ctdc-agent-anthropic-cowork` and `ctdc-agent-xai-grok`. Neither `ctdc-agent-openai-*` account is listed any more. Liveness is an AND of login, signer key, no token revocation and no kill order (`scripts/team-liveness.sh`). See `docs/AGENT_SEGMENTATION.md`, `docs/AGENT_TRUST_MODEL.md`. |
@@ -1158,7 +1158,8 @@ never drop or rename a column.
 ## Local LLM — llama.cpp
 
 - One host process, `corporatetraveldc-llama.service` (user unit, tracked at
-  `.config/systemd/user/`): `llama-server -m qwen3-4b-instruct-2507-q4_0.gguf
+  `.config/systemd/user/`): `llama-server -m qwen3.5-4b-q4_0.gguf
+  --chat-template-kwargs '{"enable_thinking":false}' --reasoning-budget 1024
   --host 100.x.x.x --port 8093 -np 2 --kv-unified -c 12288 -fa on
   -ctk q8_0 -ctv q8_0 -t 2 -tb 2 --cache-ram 1024 --cache-reuse 256 --no-webui`
   (cache flags: `.config/systemd/user/corporatetraveldc-llama.service:78`),
@@ -1174,8 +1175,10 @@ never drop or rename a column.
   `src/common/llama_pool.py` resolves one host/port
   for every tier (`HOT_PORT = CHAT_PORT = LLAMA_PORT`) and serialises
   long-running generations with a box-wide lock.
-- Models on disk: `qwen3-4b-instruct-2507-q4_0.gguf` (loaded, chosen
-  2026-09-21, `docs/MODEL_EVALUATION_2026-09-21.md`) and
+- Models on disk: `qwen3.5-4b-q4_0.gguf` (loaded since 2026-12-27, from
+  unsloth/Qwen3.5-4B-GGUF; benched on this box at about half Qwen3-4B's time per
+  brief), `qwen3-4b-instruct-2507-q4_0.gguf` (out of the digest list, kept only as
+  the rollback until the trial review on 2027-01-04, then removed) and
   `phi3-mini-q4_0.gguf` (kept, not loaded).
 - Per-skill behaviour is the 23 personas in `src/common/personas.py`
   (`PERSONAS`); a skill's `corporatetraveldc-pi5-<task>:latest` model string

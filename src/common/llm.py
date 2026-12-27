@@ -50,6 +50,7 @@ import pathlib
 import re
 import subprocess
 import time
+from datetime import datetime, timezone
 
 import httpx
 
@@ -781,12 +782,48 @@ def ollama_post_with_retry(
         "stream": False,
     }
 
-    def _post(port: int) -> httpx.Response:
+    # 2026-12-27 thinking trial (operator): see common/thinking_trial.py. Qwen3.5 thinks only when a trial
+    # persona's day says so; every other call asks for thinking off explicitly (the unit also defaults it off).
+    from common import thinking_trial
+    trial_mode = "off" if lane_override() == "hot" else thinking_trial.mode_for(persona_key)
+    trial_rec = thinking_trial.in_trial(persona_key) and lane_override() != "hot"
+    post_timeout = timeout
+    if trial_mode == "think":
+        body["chat_template_kwargs"] = {"enable_thinking": True}
+        body["max_tokens"] = body["max_tokens"] + thinking_trial.THINK_EXTRA_TOKENS
+        post_timeout = timeout + thinking_trial.THINK_EXTRA_TIMEOUT_S
+    else:
+        body["chat_template_kwargs"] = {"enable_thinking": False}
+    trial = {"t_call": time.time(), "load_start": thinking_trial.loadavg1() if trial_rec else None}
+
+    def _post_once(port: int, req_body: dict, req_timeout: float) -> httpx.Response:
         return httpx.post(
             f"http://{llama_pool.HOST}:{port}/v1/chat/completions",
-            json=body,
-            timeout=timeout,
+            json=req_body,
+            timeout=req_timeout,
         )
+
+    def _post(port: int) -> httpx.Response:
+        trial["t_post"] = time.time()
+        r = _post_once(port, body, post_timeout)
+        trial["first"] = r
+        if trial_mode == "think" and r.status_code < 400:
+            try:
+                c = r.json()["choices"][0]
+                empty = not (c.get("message", {}).get("content") or "").strip()
+            except Exception:
+                empty = True
+            if empty:
+                # The thinking used the whole budget and left no answer: run once more with thinking off, in the
+                # same lane hold, so the job keeps its output.
+                log.warning("thinking-trial: %s thinking call returned no answer; rerunning with thinking off",
+                            persona_key)
+                trial["think_fallback"] = True
+                retry = dict(body, max_tokens=body["max_tokens"] - thinking_trial.THINK_EXTRA_TOKENS,
+                             chat_template_kwargs={"enable_thinking": False})
+                r = _post_once(port, retry, timeout)
+        trial["t_done"] = time.time()
+        return r
 
     # 2026-09-06 (operator directive): ONE llama-server, one model resident,
     # two slots, CPUQuota=200% -- see llama_pool.py's module docstring for
@@ -822,6 +859,8 @@ def ollama_post_with_retry(
     if resp.status_code >= 400:
         log.warning("llm: llama-server HTTP %s for model %s: %s",
                     resp.status_code, model, resp.text[:300])
+    if trial_rec:
+        _thinking_trial_record(thinking_trial, persona_key, trial_mode, trial, body, resp)
     resp.raise_for_status()
     j = resp.json()
     choice = j["choices"][0]
@@ -836,6 +875,43 @@ def ollama_post_with_retry(
         },
         request=resp.request,
     )
+
+
+def _thinking_trial_record(tt, persona_key, mode, trial, body, resp) -> None:
+    """One ledger line per trial call (common/thinking_trial.py). Best effort: never raises."""
+    try:
+        def _usage(r):
+            try:
+                j = r.json()
+                c = j["choices"][0]
+                t = j.get("timings") or {}
+                m = c.get("message", {}) or {}
+                return {"finish": c.get("finish_reason"), "prompt_n": t.get("prompt_n"),
+                        "gen_n": t.get("predicted_n"), "gen_tps": t.get("predicted_per_second"),
+                        "think_chars": len(m.get("reasoning_content") or ""),
+                        "answer_chars": len((m.get("content") or "").strip()),
+                        "answer": m.get("content"), "think": m.get("reasoning_content")}
+            except Exception:
+                return {"status": getattr(r, "status_code", None)}
+        t0, tp, td = trial.get("t_call"), trial.get("t_post"), trial.get("t_done")
+        first = trial.get("first")
+        entry = {
+            "ts": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "persona": persona_key, "mode": mode,
+            "lane_wait_s": round(tp - t0, 1) if (t0 and tp) else None,
+            "wall_s": round(td - tp, 1) if (tp and td) else None,
+            "load_start": trial.get("load_start"), "load_end": tt.loadavg1(),
+            "think_fallback": bool(trial.get("think_fallback")),
+            "status": resp.status_code,
+            "first": _usage(first) if (first is not None and first is not resp) else None,
+            "final": _usage(resp),
+            "request": {"messages": body.get("messages"), "temperature": body.get("temperature"),
+                        "top_p": body.get("top_p"),
+                        "max_tokens": body.get("max_tokens") - (tt.THINK_EXTRA_TOKENS if mode == "think" else 0)},
+        }
+        tt.record(entry)
+    except Exception as exc:
+        log.warning("thinking-trial: record failed (%s)", exc)
 
 
 # ── Per-run model circuit breaker (operator 2026-12-07) ─────────────────────

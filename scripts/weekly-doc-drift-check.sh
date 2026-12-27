@@ -19,7 +19,7 @@
 #             a model to notice something.
 #   NARRATIVE written by the LOCAL model via scripts/local-llm-synthesize.sh.
 #             Turning already-gathered structured facts into prose is exactly
-#             what the 2026-09-21 bake-off measured Qwen3-4B to be good at.
+#             what the 2026-09-21 bake-off measured Qwen3-4B to be good at (Qwen3.5-4B since 2026-12-27).
 #
 # The model is therefore never in the detection path -- only the write-up. If
 # it is down, the report still lands with raw findings. That is the whole

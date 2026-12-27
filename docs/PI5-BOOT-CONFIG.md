@@ -182,8 +182,8 @@ tooling.
    2026-09-06 in favor of one resident model, two slots, hard-capped to
    two cores — confirmed live 2026-10-06) and its sibling
    `corporatetraveldc-llama-restart.timer`, currently serving
-   Qwen3-4B-Instruct-2507 (q4_0) (swapped from phi3-mini 2026-09-21; see
-   `docs/MODEL_EVALUATION_2026-09-21.md`). Since 2026-10-07 the unit's
+   Qwen3.5-4B (q4_0) since 2026-12-27 (Qwen3-4B-Instruct-2507 from 2026-09-21,
+   swapped from phi3-mini; see `docs/MODEL_EVALUATION_2026-09-21.md`). Since 2026-10-07 the unit's
    `ExecStartPre` runs `sha256sum --strict --check config/llama/artifacts.sha256`,
    so the llama-server binary, its libraries (under `/usr/local/lib/ollama/`)
    and the model file must match the pinned digests or the service will not

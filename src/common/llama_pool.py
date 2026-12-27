@@ -1,8 +1,8 @@
 """
 common.llama_pool -- slot discipline for the ONE llama.cpp server.
 
-Current architecture (2026-09-06, operator directive; Qwen3-4B-Instruct
-since 2026-09-21): corporatetraveldc-llama.service is the only model
+Current architecture (2026-09-06, operator directive; Qwen3.5-4B q4_0 since
+2026-12-27, Qwen3-4B-Instruct 2026-09-21 to 2026-12-27): corporatetraveldc-llama.service is the only model
 server -- one model resident 24/7, two slots (-np 2), hard-capped at two
 cores by CPUQuota=200%, port LLAMA_PORT (8093). HOT_PORT / CHAT_PORT /
 REPORT_PORTS are kept as names for importers but all resolve to that one

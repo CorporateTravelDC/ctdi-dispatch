@@ -26,4 +26,4 @@ c15d5e67afa02d021b7a9a35239b13bf77be0950d7010f0f73203de694506a64  /usr/local/lib
 e72f4eb0b96691939dffe113df0c7016dfb560de28500171bf1bbfdc7ab0c819  /usr/local/lib/ollama/libomp.so
 613be255b4ce9e05a3c27d42f100a867a2a26059994c2681ffa294347bb243d2  /usr/local/lib/ollama/llama-quantize
 f6e05586c5e7dd2110b2d8efadf23ff3b081dcdd53be67cfd32884af7b476163  /usr/local/lib/ollama/llama-server
-e0ba675d86ab277c61701c6793659b2ae801d95e3be791464c321e6fbf613be2  /var/lib/corporatetraveldc/models/qwen3-4b-instruct-2507-q4_0.gguf
+298fcb5fe7a77ccc79745ae24751560c5ac56874caff4bb39b1f2055bd72b8bb  /var/lib/corporatetraveldc/models/qwen3.5-4b-q4_0.gguf

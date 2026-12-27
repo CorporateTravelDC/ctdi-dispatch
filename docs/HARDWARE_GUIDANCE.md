@@ -55,8 +55,8 @@ carrying NWWS-OI/Amtrak/local RF — confirmed live 2026-10-06: `ingest-notam`,
 **Inference mitigation has changed since the 2026-07-26 sample and is no
 longer a SIGSTOP/SIGCONT governor.** Ollama is retired. There is now a
 single `corporatetraveldc-llama.service` (llama.cpp, currently serving
-Qwen3-4B-Instruct-2507 q4_0 — swapped from phi3-mini on 2026-09-21 after
-an on-box bake-off) hard-capped to two cores and two slots by design
+Qwen3.5-4B q4_0 since 2026-12-27; Qwen3-4B-Instruct-2507 q4_0 before that,
+swapped from phi3-mini on 2026-09-21 after an on-box bake-off) hard-capped to two cores and two slots by design
 (`common/llama_pool.py`), confirmed live 2026-10-06. `thermal-ingest-guard`
 no longer touches any LLM service at all — see the 2026-08-23/08-27
 redesign below. Current live snapshot (2026-10-06 18:08 UTC, for scale,

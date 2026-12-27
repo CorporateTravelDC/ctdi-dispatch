@@ -69,8 +69,23 @@ ExecStartPre=/usr/bin/sha256sum --strict --quiet --check /opt/corporatetraveldc/
 #   corporatetraveldc-llama` stays under MemoryHigh, and drop to
 #   --cache-ram 512 if it nears it.
 # SUPERSEDED 2026-10-19: --cache-ram 0
+# 2026-12-27 model swap (operator): Qwen3-4B-Instruct-2507 -> Qwen3.5-4B (q4_0, same flags and caps).
+#   Measured on this box with the captured production ops-brief and ep-advance-brief prompts (bench
+#   2026-12-27 04:22Z, same -t 2 / 200% / 8448M): wall 507 s vs 1,203 s and 644 s vs 1,444 s, about
+#   half the time per brief. A second run (18:0xZ) matched it (545 s, 587 s).
+#   Qwen3.5 thinks by default. --chat-template-kwargs turns thinking off for every call, as in the bench;
+#   a caller that never asks for thinking must not spend its max_tokens on it.
+#   Qwen3-4B leaves the digest list, so this unit can no longer load it. Its file stays on disk only as the
+#   rollback until the thinking trial ends (2027-01-04); the trial-review relay removes it.
+# 2026-12-27 thinking trial (operator): one week, background jobs only, see src/common/thinking_trial.py.
+#   A caller asks for thinking per request (chat_template_kwargs). --reasoning-budget caps the thinking at
+#   1024 tokens (keep in step with THINK_BUDGET_TOKENS); the budget message tells the model to answer.
+#   The bench showed uncapped thinking used 3,072 tokens and gave no answer.
 ExecStart=/usr/local/lib/ollama/llama-server \
-    -m /var/lib/corporatetraveldc/models/qwen3-4b-instruct-2507-q4_0.gguf \
+    -m /var/lib/corporatetraveldc/models/qwen3.5-4b-q4_0.gguf \
+    --chat-template-kwargs '{"enable_thinking":false}' \
+    --reasoning-budget 1024 \
+    --reasoning-budget-message "Thinking time is over. Write the answer now." \
     --host 100.x.x.x --port 8093 \
     -np 2 --kv-unified -c 12288 \
     -fa on -ctk q8_0 -ctv q8_0 \

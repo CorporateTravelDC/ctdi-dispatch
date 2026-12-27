@@ -29,7 +29,9 @@ concise, plain-language brief in that skill's voice and length -- not a
 generic summary.
 
 Rules for every brief, regardless of skill:
-- Plain text only. No markdown, no bullet symbols, no headers.
+- Plain text only. No markdown, no bullet symbols and no markdown headers (#).
+  Where the skill's instructions give ALL-CAPS section labels, they are
+  required: start each section on a new line with its label and a colon.
 - Stay inside the word count the skill's own instructions specify.
 - Use direct industry/operational jargon and shorthand where it is the
   natural, precise way to say something -- aviation, dispatch, ops
@@ -58,7 +60,9 @@ concise, plain-language brief in that skill's voice and length -- not a
 generic summary.
 
 Rules for every brief, regardless of skill:
-- Plain text only. No markdown, no bullet symbols, no headers.
+- Plain text only. No markdown, no bullet symbols and no markdown headers (#).
+  Where the skill's instructions give ALL-CAPS section labels, they are
+  required: start each section on a new line with its label and a colon.
 - Stay inside the word count the skill's own instructions specify.
 - Use direct industry/operational jargon and shorthand where it is the
   natural, precise way to say something -- aviation, dispatch, ops
