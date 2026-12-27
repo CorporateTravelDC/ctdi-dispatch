@@ -213,3 +213,37 @@ def test_new_kinds_are_registered():
     from common import push_policy_registry as reg
     for k in ("run_reconcile_mismatch", "run_reconcile_resolved", "timer_registry_held"):
         assert reg.resolve("platform_ops", k) is not None
+
+
+# 2026-12-27: Podman's transient per-container healthcheck timers (synthetic all-"a"/"b" ids; no real container).
+HC_A = "libpod-healthcheck-" + "a" * 64 + "-1a2b.timer"
+HC_B = "libpod-healthcheck-" + "b" * 64 + "-3c4d.timer"
+
+
+def test_healthcheck_timers_fold_into_one_counted_row():
+    rows = BASE + [row(HC_A, desc=""), row(HC_B, desc=""), row("c" * 64 + ".timer", desc="")]
+    folded = btr.fold_transient(rows)
+    hc = [r for r in folded if r["unit"] == btr.HC_UNIT]
+    assert len(folded) == len(BASE) + 1 and len(hc) == 1
+    assert hc[0]["calendar"].startswith("3 transient")
+
+
+def test_a_container_recreate_is_not_held():
+    old = btr.fold_transient(BASE + [row(HC_A, desc="")])
+    new = btr.fold_transient(BASE + [row(HC_B, desc="")])
+    assert btr.diff(old, new) == {"added": [], "removed": [], "changed": []}
+    assert btr.guard(old, new, set()) == []
+
+
+def test_first_run_after_the_fold_is_not_held_by_old_per_container_rows():
+    old = BASE + [row(HC_A, desc=""), row(HC_B, desc="")] + [row("libpod-healthcheck-" + c * 64 + "-0.timer", desc="")
+                                                             for c in "cdef"]
+    new = btr.fold_transient(BASE + [row(HC_A, desc="")])
+    assert btr.guard(old, new, set()) == []
+
+
+def test_losing_every_healthcheck_timer_still_holds():
+    old = btr.fold_transient(BASE + [row(HC_A, desc="")])
+    assert any("safety unit" in w for w in btr.guard(old, BASE, set()))
+    # a real safety unit removal still holds as before
+    assert btr.guard(BASE + [row("example-integrity-sweep.timer")], BASE, set())

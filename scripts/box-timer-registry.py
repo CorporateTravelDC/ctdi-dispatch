@@ -51,6 +51,29 @@ ET = ZoneInfo("America/New_York")
 SAFETY_RE = re.compile(r"guard|sentinel|watchdog|tripwire|backup|integrity|liveness|lockdown|health|canary|dead-?man",
                        re.I)
 FIELDS = ("scope", "unit", "activates", "calendar", "description", "heavy", "model")
+# 2026-12-27: Podman makes one TRANSIENT timer per running container with a healthcheck, named by the container id
+# (libpod-healthcheck-<64 hex>-<hex>.timer; older Podman: <64 hex>[-<hex>].timer). Every container recreate (each
+# rollout) removes one and adds another, and "health" in the name made each removal a safety-unit HOLD (rgeobudget's
+# 15:10Z poller rollout). They are folded into one row per scope that carries their count: a count change files as a
+# change, and the loss of every healthcheck timer still removes a "health" row and holds.
+TRANSIENT_HC_RE = re.compile(r"^(libpod-healthcheck-)?[0-9a-f]{64}(-[0-9a-f]+)?\.timer$")
+HC_UNIT = "libpod-healthcheck-*.timer"
+
+
+def fold_transient(rows: list[dict]) -> list[dict]:
+    """Replace the per-container healthcheck timers with one counted row per scope."""
+    out, count = [], {}
+    for r in rows:
+        if TRANSIENT_HC_RE.match(r["unit"]):
+            count[r["scope"]] = count.get(r["scope"], 0) + 1
+        else:
+            out.append(r)
+    for scope, n in sorted(count.items()):
+        out.append({"scope": scope, "unit": HC_UNIT, "activates": "libpod-healthcheck-*.service",
+                    "calendar": f"{n} transient per-container timer(s)",
+                    "description": "Podman container healthchecks (one transient timer per running container)",
+                    "heavy": "", "model": "", "next_utc": "", "next_et": ""})
+    return out
 
 
 # ── pure parts (tested) ────────────────────────────────────────────────────────────────────────────────────────
@@ -79,14 +102,15 @@ def guard(old: list[dict], new: list[dict], heavy_members: set[str]) -> list[str
     if not old:
         return []
     d = diff(old, new)
-    n = len(old)
+    n = len([r for r in old if not TRANSIENT_HC_RE.match(r["unit"])])
+    removed = [u for u in d["removed"] if not TRANSIENT_HC_RE.match(u)]
     why = []
-    if len(d["removed"]) > max(3, int(0.10 * n)):
-        why.append(f"{len(d['removed'])} of {n} timers removed in one run")
+    if len(removed) > max(3, int(0.10 * n)):
+        why.append(f"{len(removed)} of {n} timers removed in one run")
     if len(d["changed"]) > max(5, int(0.25 * n)):
         why.append(f"{len(d['changed'])} of {n} timers changed in one run")
     old_by_unit = {r["unit"]: r for r in old}
-    for u in d["removed"]:
+    for u in removed:   # per-container healthcheck timers from a version filed before the fold are left out (2026-12-27)
         act = old_by_unit[u].get("activates", "")
         if act in heavy_members:
             why.append(f"{u} removed, and it drives heavy-job member {act}")
@@ -190,7 +214,7 @@ def snapshot() -> list[dict]:
             model = "likely" if re.search(r"\bllama|model\b|\bLLM\b", desc, re.I) else ""
             rows.append({"scope": scope, "unit": u, "activates": act, "calendar": cal or mono,
                          "description": desc[:240], "heavy": heavy, "model": model, "next_utc": nu, "next_et": ne})
-    return rows
+    return fold_transient(rows)
 
 
 def _ledger() -> list[dict]:
