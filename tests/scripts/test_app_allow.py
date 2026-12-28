@@ -81,3 +81,21 @@ def test_merge_leaves_whatsapp_out():
     assert "whatsapp" not in bm.parse_conf((M / "merge.conf.example").read_text())["BLP_LISTS"]
     assert "whatsapp" not in bm.parse_conf("")["BLP_LISTS"]
     assert "facebook" in bm.parse_conf("")["BLP_LISTS"]
+
+
+def test_whatsapp_telemetry_is_not_allowed_2026_12_28():
+    """2026-12-28 (operator: block social telemetry automatically): no wild allow on whatsapp.com or whatsapp.net,
+    so the crash, diagnostics and stats hosts can be blocked. Chat, web, media and registration hosts stay open."""
+    _, rs, _ = rules("whatsapp")
+    assert ["wild", "whatsapp.com"] not in rs and ["wild", "whatsapp.net"] not in rs
+    opens = [r for r in rs if r[0] in ("wild", "regex", "exact")]
+    for name in ("whatsapp.com", "www.whatsapp.com", "web.whatsapp.com", "w4.web.whatsapp.com", "e12.whatsapp.net",
+                 "g.whatsapp.net", "mmg.whatsapp.net", "mmi7.whatsapp.net", "mme.whatsapp.net", "v.whatsapp.net",
+                 "static.whatsapp.net", "pps.whatsapp.net", "graph.whatsapp.com", "faq.whatsapp.com",
+                 "media-x1-1.cdn.whatsapp.net", "media.fx1-1.fna.whatsapp.net", "media.whatsapp.com"):
+        assert allowed(name, opens), name
+    for name in ("crashlogs.whatsapp.net", "dit.whatsapp.net", "privatestats.whatsapp.net", "ftl.whatsapp.com",
+                 "x.crashlogs.whatsapp.net", "gx.whatsapp.net", "whatsapp.net.evil.test"):
+        assert not allowed(name, opens), name
+    blocked = {v for k, v in rs if k == "blocked"}
+    assert {"crashlogs.whatsapp.net", "dit.whatsapp.net", "privatestats.whatsapp.net"} <= blocked

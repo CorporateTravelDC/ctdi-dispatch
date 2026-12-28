@@ -11,9 +11,14 @@
 # Left blocked on purpose (Messenger and Facebook properties, not WhatsApp): whatsapp-chatd-msgr-*.facebook.com,
 # whatsapp-chatd-edge-*.fbjs.facebook.com / *.lite.facebook.com, whatsapp.messenger.com, whatsapppolicy.fb.com.
 
-# WhatsApp's own registrable domains
-wild    whatsapp.com
-wild    whatsapp.net
+# WhatsApp's own domains. 2026-12-28 (operator: block social telemetry automatically): the wild allows on
+# whatsapp.com and whatsapp.net are gone, because an allow beats every block, so crashlogs., dit. and privatestats.
+# resolved. These rules name the host shapes on the public WhatsApp list (2026-12-28) for chat, web, media,
+# registration, the API and the help pages. Telemetry hosts match none of them and stay blocked.
+exact   whatsapp.com
+exact   whatsapp.net
+regex   ^(www|www-cdn|web|web-t|up\.web|dyn\.web|w[0-9]+|w[0-9]+\.web|w[0-9]+\.web-t|e[0-9]+|g|c|b|m|v|mmg|mmg-fna|mmi[0-9]+|mme[0-9]*|mms|static|pps|graph|faq|chat|api|account|support|blog|lerequest|lerequest-lookaside)\.whatsapp\.(com|net)$
+regex   ^media[a-z0-9.-]*\.whatsapp\.(com|net)$
 wild    wa.me
 # WhatsApp's named hosts on Facebook's domains: these names only, never the parent domains
 regex   ^(fna-)?whatsapp-[a-z0-9-]+\.fbcdn\.net$
@@ -22,6 +27,11 @@ exact   whatsapp.fbsbx.com
 
 allowed web.whatsapp.com
 allowed mmg.whatsapp.net
+allowed g.whatsapp.net
+allowed static.whatsapp.net
 allowed wa.me
 blocked facebook.com
 blocked graph.facebook.com
+blocked crashlogs.whatsapp.net
+blocked dit.whatsapp.net
+blocked privatestats.whatsapp.net
