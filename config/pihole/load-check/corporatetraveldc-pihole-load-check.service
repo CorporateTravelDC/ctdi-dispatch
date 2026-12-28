@@ -1,0 +1,9 @@
+# 2026-12-28: the Pi-hole load alert, re-baselined (config/pihole/load-check/pihole_load_check.py).
+[Unit]
+Description=Pi-hole load alert that follows the measured load baseline
+After=pihole-FTL.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I /usr/local/libexec/pihole-load-check/pihole_load_check.py run
+Nice=10

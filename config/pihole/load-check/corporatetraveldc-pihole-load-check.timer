@@ -1,0 +1,11 @@
+# 2026-12-28: every 5 minutes, the same cadence as the load baseline sample.
+[Unit]
+Description=Pi-hole load alert that follows the measured load baseline (every 5 min)
+
+[Timer]
+OnBootSec=10min
+OnUnitActiveSec=5min
+AccuracySec=30s
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,14 @@
+# /etc/pihole-load-check/load-check.conf -- KEY=VALUE, read and validated, never sourced (2026-12-28).
+# bar = max(DEFAULT_BAR, 24 h median load + HEADROOM), never above CAP; CAP stays below the lockdown line (40).
+DEFAULT_BAR=32
+HEADROOM=10
+CAP=38
+# a push after OVER_N checks in a row over the bar; "back to normal" after CLEAR_N checks under (bar - CLEAR_MARGIN)
+OVER_N=3
+CLEAR_N=3
+CLEAR_MARGIN=2
+STATE=/var/lib/pihole-load-check/state.json
+# the relay copies these three from /etc/ctdc-dnslat/dnslat.conf when that file has them
+NTFY_URL=
+NTFY_TOPIC=
+NTFY_TOKEN_FILE=
