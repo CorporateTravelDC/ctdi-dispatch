@@ -66,3 +66,50 @@ def test_rows_maths():
     assert r[0]["blocked"] == 16 and abs(r[0]["pct"] - 1.6) < 1e-9
     assert r[1]["blocked"] == 66 and abs(r[1]["pct"] - 33.0) < 1e-9
     assert r[2]["pct"] == 0
+
+
+# 2026-12-28 (operator): devices show only as dev-<tag>-<last octet>. Synthetic tailnet peers (100.64.0.x from
+# docs/SYNTHETIC_FIXTURES.md), IPv6 from 2001:db8::/32, machine keys built at run time from all-0 runs.
+import importlib.util as _ilu
+
+_spec = _ilu.spec_from_file_location("device_labels", REPO / "config/pihole/device-labels/device_labels.py")
+dl = _ilu.module_from_spec(_spec)
+_spec.loader.exec_module(dl)
+
+
+def test_labels_key_on_machine_key_and_add_the_last_octet():
+    mk = "mkey:" + "0" * 64
+    status = {"Self": {"HostName": "box-made-up", "ID": "1", "TailscaleIPs": ["100.64.0.1", "2001:db8::1"]},
+              "Peer": {"a": {"HostName": "phone-made-up", "TailscaleIPs": ["100.64.0.11", "2001:db8::b"]},
+                       "b": {"HostName": "laptop-made-up", "TailscaleIPs": ["100.64.0.12"]}}}
+    who = {"100.64.0.11": mk}
+    lab = dl.labels(status, lambda ip: who.get(ip, ""), b"\x00" * 32)
+    t_phone = dl.tag_of(mk, b"\x00" * 32)
+    assert lab["100.64.0.11"] == t_phone + "-11" and lab["2001:db8::b"] == t_phone + "-b"
+    assert lab["100.64.0.12"] == dl.tag_of("laptop-made-up", b"\x00" * 32) + "-12"
+    box = lab["100.64.0.1"].rsplit("-", 1)[0]
+    assert lab["127.0.0.1"] == box + "-1" and lab["::1"] == box + "-1"
+    for v in lab.values():
+        assert re.fullmatch(r"dev-[0-9a-f]{10}-[0-9a-f]{1,4}", v), v
+        assert "made-up" not in v and "100.64" not in v
+
+
+def test_label_map_is_for_a_signed_in_session_only():
+    b = blocks(CONF.read_text())
+    lm = b["= /admin/ctdc/device-labels.json"]
+    assert "auth_request       /ctdc-pihole-session;" in lm and "proxy_pass" not in lm
+    s = b["= /ctdc-pihole-session"]
+    assert "internal;" in s and "proxy_pass              http://127.0.0.1:8091/api/auth;" in s
+    assert "proxy_pass_request_body off;" in s
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
+def test_panel_shows_labels_never_addresses():
+    labels = {"100.64.0.11": "dev-0123456789-11", "100.64.0.5": "100.64.0.5", "192.0.2.10": "phone-made-up"}
+    prog = ("const {shown}=require(process.argv[1]);const l=JSON.parse(process.argv[2]);"
+            "console.log(JSON.stringify(['100.64.0.11','100.64.0.5','192.0.2.10','2001:db8::b','100.64.0.13']"
+            ".map(ip=>shown(ip,l))));")
+    out = json.loads(subprocess.run(["node", "-e", prog, str(JS), json.dumps(labels)], capture_output=True,
+                                    text=True, timeout=30, check=True).stdout)
+    assert out == ["dev-0123456789-11", "dev-untagged-5", "dev-untagged-10", "dev-untagged-b", "dev-untagged-13"]
+    assert "r.name" not in JS.read_text()

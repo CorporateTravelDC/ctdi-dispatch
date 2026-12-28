@@ -4,6 +4,9 @@
 // Pi-hole update never removes it. It reads the two lists the dashboard already reads (top clients, all and blocked
 // only), in the same signed-in session with the page's own CSRF token, and adds a panel: each device, its queries,
 // its blocked queries and its block rate, for the last 24 h that FTL keeps in memory. Read only: it changes nothing.
+// 2026-12-28 (operator): a device shows only as dev-<tag>-<last octet>, from /admin/ctdc/device-labels.json (written by
+// config/pihole/device-labels, served to a signed-in session only). Never its address or host name, so a screenshot
+// can be shared. A device with no tag shows as dev-untagged-<last octet>.
 "use strict";
 (() => {
   const COUNT = 100;
@@ -22,8 +25,17 @@
     out.sort((x, y) => y.total - x.total || (x.ip < y.ip ? -1 : 1));
     return out;
   }
+  function lastOctet(ip) {
+    if (ip.includes(":")) return (ip.replace(/:+$/, "").split(":").pop() || "0").toLowerCase();
+    return ip.split(".").pop();
+  }
+  // shown(ip, labels) -> the text for a device: its label, else dev-untagged-<last octet>. Never the address or name.
+  function shown(ip, labels) {
+    const l = labels && Object.prototype.hasOwnProperty.call(labels, ip) ? labels[ip] : "";
+    return /^dev-[0-9a-f]{10}-[0-9a-f]{1,4}$/.test(l) ? l : "dev-untagged-" + lastOctet(ip);
+  }
   if (typeof module !== "undefined" && module.exports) {
-    module.exports = { rows };
+    module.exports = { rows, shown };
     return;
   }
 
@@ -52,7 +64,7 @@
     return document.getElementById("ctdc-device-block-rate");
   }
 
-  function draw(list, note) {
+  function draw(list, note, labels) {
     const b = box();
     const tbody = b.querySelector("tbody");
     tbody.textContent = "";
@@ -67,7 +79,7 @@
       const tr = document.createElement("tr");
       const a = document.createElement("a");
       a.href = "queries?client_ip=" + encodeURIComponent(r.ip);
-      a.textContent = r.name && r.name !== r.ip ? r.name + " (" + r.ip + ")" : r.ip;
+      a.textContent = shown(r.ip, labels);
       const td = document.createElement("td");
       td.appendChild(a);
       tr.appendChild(td);
@@ -91,8 +103,8 @@
     b.querySelector(".ctdc-note").textContent = note;
   }
 
-  async function get(path) {
-    const base = (document.body && document.body.dataset.apiurl) || "/api";
+  async function get(path, absolute) {
+    const base = absolute ? "" : (document.body && document.body.dataset.apiurl) || "/api";
     const meta = document.querySelector('meta[name="csrf-token"]');
     const r = await fetch(base + path, {
       credentials: "same-origin",
@@ -108,11 +120,17 @@
         get("/stats/top_clients?count=" + COUNT),
         get("/stats/top_clients?blocked=true&count=" + COUNT),
       ]);
+      let labels = {};
+      try {
+        labels = (await get("/admin/ctdc/device-labels.json", true)).labels || {};
+      } catch (e) {
+        labels = {};
+      }
       const list = rows(t, b);
       draw(list, "Up to " + COUNT + " devices by queries. Updated " + new Date().toISOString().slice(11, 16) +
-        " UTC. Block rate = blocked / all queries from that device.");
+        " UTC. Block rate = blocked / all queries from that device.", labels);
     } catch (e) {
-      draw([], "Could not read the client lists (" + e.message + "). Sign in again if the session ended.");
+      draw([], "Could not read the client lists (" + e.message + "). Sign in again if the session ended.", {});
     }
   }
 

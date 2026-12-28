@@ -55,8 +55,11 @@ class PiholeVhostRateLimit(unittest.TestCase):
 
     def test_every_location_proxies_to_ftl_only(self) -> None:
         for key, body in self.locs.items():
-            if key == "= /admin/ctdc/per-device-block.js":   # 2026-12-28: one fixed file nginx serves itself
-                self.assertNotIn("proxy_pass", body)
+            if key in ("= /admin/ctdc/per-device-block.js", "= /admin/ctdc/device-labels.json"):
+                self.assertNotIn("proxy_pass", body)   # 2026-12-28: fixed files nginx serves itself
+                continue
+            if key == "= /ctdc-pihole-session":       # 2026-12-28: internal session check, FTL /api/auth only
+                self.assertEqual(re.findall(r"proxy_pass\s+(\S+);", body), ["http://127.0.0.1:8091/api/auth"])
                 continue
             self.assertEqual(re.findall(r"proxy_pass\s+(\S+);", body), ["http://127.0.0.1:8091"], key)
 

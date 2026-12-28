@@ -1,0 +1,11 @@
+# 2026-12-28: every 15 minutes; a renamed or new device gets its label within one interval.
+[Unit]
+Description=Device labels for the Pi-hole dashboard block-rate panel (every 15 min)
+
+[Timer]
+OnBootSec=3min
+OnUnitActiveSec=15min
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target

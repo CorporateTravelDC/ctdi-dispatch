@@ -1,0 +1,9 @@
+# 2026-12-28: dev-<tag>-<last octet> labels for the dashboard panel (config/pihole/device-labels/device_labels.py).
+[Unit]
+Description=Device labels for the Pi-hole dashboard block-rate panel
+After=tailscaled.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I /usr/local/libexec/pihole-device-labels/device_labels.py
+Nice=10
