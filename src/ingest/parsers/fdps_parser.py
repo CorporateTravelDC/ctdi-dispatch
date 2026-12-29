@@ -228,19 +228,28 @@ def fdps_handling(source: str | None) -> str:
     return FDPS_HANDLING.get((source or "").upper(), ("unwritten", ""))[0]
 
 
+# 2026-12-29 (operator asked why landed flights end 'cancelled'): a CL that closes a flight which
+# landed carries fdpsFlightStatus COMPLETED. Mapped to CANCELLED, it overwrote the row of every
+# landed flight: of 45,858 rows stored 'cancelled' in 14 days, 31,894 had an actual ON time, and a
+# sample of 150 of those ended on a CL with COMPLETED (148) or DROPPED (2). The watch CL branch
+# below also paged "cancelled (FDPS CL)" for it. COMPLETED is kept as its own status.
+CL_KEPT_STATUSES = frozenset({"ACTIVE", "COMPLETED"})
+
+
 def cl_status(fdps_status: str | None) -> str:
-    """The stored status of a CL record (2026-12-06, operator). A CL carrying fdpsFlightStatus
-    ACTIVE is one centre closing its copy of a live plan, not a cancellation: it stays ACTIVE. Any
-    other status, or none at all, is a cancellation and stays "CANCELLED" (what the cancellation
-    counts and flight_expiry read)."""
+    """The stored status of a CL record (2026-12-06, operator; COMPLETED 2026-12-29). A CL carrying
+    fdpsFlightStatus ACTIVE is one centre closing its copy of a live plan: it stays ACTIVE. A CL
+    carrying COMPLETED closes a flight that finished: it stays COMPLETED. Any other status, or none
+    at all, is a cancellation and stays "CANCELLED" (what the cancellation counts read)."""
     s = (fdps_status or "").strip().upper()
-    return "ACTIVE" if s == "ACTIVE" else "CANCELLED"
+    return s if s in CL_KEPT_STATUSES else "CANCELLED"
 
 
 def cl_is_cancellation(parsed: dict) -> bool:
-    """True when this parsed record is a CL that really cancels the flight (status not ACTIVE)."""
+    """True when this parsed record is a CL that really cancels the flight (status neither ACTIVE
+    nor COMPLETED)."""
     return (parsed.get("source") or "").upper() == "CL" and \
-        (parsed.get("flight_status") or "").upper() != "ACTIVE"
+        (parsed.get("flight_status") or "").upper() not in CL_KEPT_STATUSES
 
 
 def _detect_fixm_version(xml_bytes: bytes) -> str:
@@ -2209,9 +2218,10 @@ def check_fdps_watchlist(parsed: dict) -> None:
 
             elif source == "CL" and not cl_is_cancellation(parsed):
                 # 2026-12-06 (operator): a CL that still says ACTIVE is a centre closing its copy
-                # of a live plan (CL_sample_24: airborne). Logged, never paged.
-                log.info("fdps: CL with status ACTIVE for watch %s -- not a cancellation, no push",
-                         entry.get("id"))
+                # of a live plan (CL_sample_24: airborne). 2026-12-29: a CL that says COMPLETED
+                # closes a flight that finished. Logged, never paged.
+                log.info("fdps: CL with status %s for watch %s -- not a cancellation, no push",
+                         parsed.get("flight_status"), entry.get("id"))
 
             elif source == "CL":
                 summary = f"{callsign} cancelled (FDPS CL)"

@@ -120,6 +120,18 @@ def test_cl_with_a_non_active_status_is_still_a_cancellation_real_shape():
     assert cl_status("active") == "ACTIVE" and cl_status(None) == "CANCELLED"
 
 
+def test_cl_completed_is_not_a_cancellation_20261229():
+    """2026-12-29: a CL that closes a landed flight carries COMPLETED. It is stored COMPLETED and is
+    not a cancellation (it used to become CANCELLED and page "cancelled" on a watched flight)."""
+    from ingest.parsers.fdps_parser import parse_fdps_message, cl_is_cancellation, cl_status
+    raw = _load("CL_sample_24.xml")
+    parsed = parse_fdps_message(raw.replace(b'fdpsFlightStatus="ACTIVE"', b'fdpsFlightStatus="COMPLETED"'))
+    assert parsed["flight_status"] == "COMPLETED"
+    assert not cl_is_cancellation(parsed)
+    assert cl_status("completed") == "COMPLETED" and cl_status("CANCELLED") == "CANCELLED"
+    assert cl_status("DROPPED") == "CANCELLED"     # unchanged: DROPPED stays a cancellation
+
+
 def test_write_flight_event_consumes_real_parsed_shape_without_exception():
     """write_flight_event() is the real downstream consumer every FDPS
     message that reaches this platform's flight_events table goes
