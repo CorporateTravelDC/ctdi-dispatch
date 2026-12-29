@@ -7,6 +7,10 @@
 // 2026-12-28 (operator): a device shows only as dev-<tag>-<last octet>, from /admin/ctdc/device-labels.json (written by
 // config/pihole/device-labels, served to a signed-in session only). Never its address or host name, so a screenshot
 // can be shared. A device with no tag shows as dev-untagged-<last octet>.
+// 2026-12-28 (operator: "replace all 100.94. with the dev-tag-last octet label"): the vhost now adds this script to
+// every admin page, and on every page each tailnet address (IPv4 100.64.0.0/10, IPv6 fd7a:115c:a1e0::/48) in the text
+// and in title attributes becomes its label, also in tables Pi-hole redraws later (Top Clients, Query Log, Network).
+// Text inputs keep what is typed. The panel itself still shows only on the dashboard.
 "use strict";
 (() => {
   const COUNT = 100;
@@ -34,8 +38,14 @@
     const l = labels && Object.prototype.hasOwnProperty.call(labels, ip) ? labels[ip] : "";
     return /^dev-[0-9a-f]{10}-[0-9a-f]{1,4}$/.test(l) ? l : "dev-untagged-" + lastOctet(ip);
   }
+  // Tailnet addresses: IPv4 100.64.0.0/10 and Tailscale's IPv6 fd7a:115c:a1e0::/48, not inside a longer token.
+  const TAILNET_RE = /(?<![0-9A-Za-z:]|[0-9A-Za-z]\.)(?:100\.(?:6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.(?:25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])\.(?:25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])|fd7a:115c:a1e0(?::[0-9a-fA-F]{0,4}){1,5})(?![0-9A-Za-z:]|\.[0-9A-Za-z])/g;
+  // relabel(text, labels) -> text with every tailnet address replaced by its label. Pure.
+  function relabel(text, labels) {
+    return typeof text === "string" ? text.replace(TAILNET_RE, (ip) => shown(ip.toLowerCase(), labels)) : text;
+  }
   if (typeof module !== "undefined" && module.exports) {
-    module.exports = { rows, shown };
+    module.exports = { rows, shown, relabel };
     return;
   }
 
@@ -134,8 +144,62 @@
     }
   }
 
+  // ---- every admin page: tailnet addresses become labels, now and whenever Pi-hole redraws a table ----
+  let LABELS = null;
+  const SKIP = new Set(["SCRIPT", "STYLE", "TEXTAREA", "INPUT", "NOSCRIPT"]);
+  function fixNode(n) {
+    if (LABELS === null) return;
+    if (n.nodeType === 3) {
+      if (n.parentNode && SKIP.has(n.parentNode.nodeName)) return;
+      const v = relabel(n.nodeValue, LABELS);
+      if (v !== n.nodeValue) n.nodeValue = v;
+      return;
+    }
+    if (n.nodeType !== 1 || SKIP.has(n.nodeName)) return;
+    const t = n.getAttribute && n.getAttribute("title");
+    if (t) {
+      const v = relabel(t, LABELS);
+      if (v !== t) n.setAttribute("title", v);
+    }
+    const w = document.createTreeWalker(n, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
+    for (let x = w.nextNode(); x; x = w.nextNode()) {
+      if (x.nodeType === 3) {
+        if (x.parentNode && SKIP.has(x.parentNode.nodeName)) continue;
+        const v = relabel(x.nodeValue, LABELS);
+        if (v !== x.nodeValue) x.nodeValue = v;
+      } else if (x.getAttribute) {
+        const a = x.getAttribute("title");
+        if (a) {
+          const v = relabel(a, LABELS);
+          if (v !== a) x.setAttribute("title", v);
+        }
+      }
+    }
+  }
+  async function loadLabels() {
+    try {
+      LABELS = (await get("/admin/ctdc/device-labels.json", true)).labels || {};
+    } catch (e) {
+      if (LABELS === null) LABELS = {}; // no session or no map: addresses still go, as dev-untagged-<octet>
+    }
+    fixNode(document.body);
+  }
+  function relabelPage() {
+    new MutationObserver((muts) => {
+      for (const m of muts) {
+        if (m.type === "characterData") fixNode(m.target);
+        else if (m.type === "attributes") fixNode(m.target);
+        else for (const n of m.addedNodes) fixNode(n);
+      }
+    }).observe(document.body, { childList: true, subtree: true, characterData: true, attributes: true,
+                                attributeFilter: ["title"] });
+    loadLabels();
+    setInterval(loadLabels, 15 * 60000);
+  }
+
   function start() {
-    if (!document.getElementById("client-frequency")) return; // not the dashboard page
+    relabelPage();
+    if (!document.getElementById("client-frequency")) return; // the panel is for the dashboard page only
     refresh();
     setInterval(refresh, REFRESH_MS);
   }

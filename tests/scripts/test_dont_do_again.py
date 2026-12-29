@@ -59,11 +59,11 @@ def _ledger(d):
 
 
 # --- the list and its signatures --------------------------------------------------------------------------------
-def test_docs_have_70_entries_each_with_every_field():
+def test_docs_have_71_entries_each_with_every_field():
     text = DOCS.read_text()
     parts = re.split(r"(?m)^### (DDA-\d{3})\. ", text)[1:]
     ids = parts[0::2]
-    assert ids and sorted(ids) == ["DDA-%03d" % i for i in range(1, 71)]
+    assert ids and sorted(ids) == ["DDA-%03d" % i for i in range(1, 72)]
     for eid, body in zip(ids, parts[1::2]):
         body = body.split("\n## ")[0]
         found = re.findall(r"(?m)^- \*\*([^*]+):\*\*", body)
@@ -94,7 +94,7 @@ def test_docs_carry_no_addresses_hostnames_or_device_names():
 def test_signatures_load_and_every_regex_compiles():
     m = _load(SCRIPT, "dda_sigs")
     entries = m.load_signatures(SIGS)
-    assert [e["id"] for e in entries] == ["DDA-%03d" % i for i in range(1, 71)]
+    assert [e["id"] for e in entries] == ["DDA-%03d" % i for i in range(1, 72)]
     assert sum(1 for e in entries if e["compiled"]) == 26
     import yaml
     data = yaml.safe_load(SIGS.read_text())

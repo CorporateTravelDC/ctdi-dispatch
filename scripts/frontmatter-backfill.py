@@ -19,6 +19,10 @@ What it does:
     /srv/ctdc-ea/frontmatter-backfill-<UTC stamp>/originals/<vault path>, with a manifest (path, sha256 before and
     after). Each new text passes the scrub gate before it is written; a blocked note is left as it is.
   * Rerun-safe: a note that already has a title is skipped, so a second --apply changes nothing.
+  * --sample N (dry run only, 2026-12-26): check N notes spread evenly over the whole list, not every note, and
+    project the full-run counts from them. A relay step uses this (on 2026-12-24 a full dry run read all 23,603
+    notes and held the chain for hours). Output is line-buffered and a progress line prints every 200 notes, so a
+    long run is never silent.
 Prints counts and paths only; never note text.
 """
 from __future__ import annotations
@@ -50,6 +54,16 @@ def candidates(conn) -> list[tuple[str, str]]:
     return out
 
 
+def sample_evenly(items: list, n: int) -> list:
+    """n items spread evenly over the list, first and last included; the whole list when n >= its length."""
+    if n <= 0 or n >= len(items):
+        return list(items)
+    if n == 1:
+        return [items[0]]
+    step = (len(items) - 1) / (n - 1)
+    return [items[round(i * step)] for i in range(n)]
+
+
 def with_provenance(new: str, mtime: str) -> str:
     if not mtime or "original_mtime:" in new.split("\n---", 1)[0]:
         return new
@@ -60,7 +74,15 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--apply", action="store_true", help="write the vault (default: dry run)")
     ap.add_argument("--limit", type=int, default=0, help="stop after N changed notes (0 = all)")
+    ap.add_argument("--sample", type=int, default=0,
+                    help="dry run only: check N notes spread evenly over the list and project the totals")
     a = ap.parse_args(argv)
+    if a.sample and a.apply:
+        ap.error("--sample is for a dry run only; --apply always checks every note")
+    try:
+        sys.stdout.reconfigure(line_buffering=True)
+    except (AttributeError, ValueError):
+        pass
 
     from common import frontmatter
     from second_brain import webdav_client
@@ -71,10 +93,16 @@ def main(argv=None) -> int:
     keep = Path(f"/srv/ctdc-ea/frontmatter-backfill-{stamp}")
     with get_conn() as conn:
         paths = candidates(conn)
+    total = len(paths)
+    if a.sample:
+        paths = sample_evenly(paths, a.sample)
+        print(f"== sample: {len(paths)} of {total} notes, spread evenly")
     seen = titled = changed = blocked = unreadable = 0
     manifest = []
     for rel, mtime in paths:
         seen += 1
+        if seen % 200 == 0:
+            print(f"   ... {seen}/{len(paths)} checked, {changed} {'titled' if a.apply else 'to title'}")
         raw = webdav_client.get(rel)
         if raw is None:
             unreadable += 1
@@ -116,6 +144,10 @@ def main(argv=None) -> int:
     print(f"== {'APPLY' if a.apply else 'DRY RUN'}: {seen} notes checked, {titled} already titled, "
           f"{changed} {'titled' if a.apply else 'to title'}, {blocked} blocked, {unreadable} unreadable"
           + (f"; originals kept in {keep}" if a.apply and manifest else ""))
+    if a.sample and seen:
+        print(f"== projected for all {total} notes: about {round(changed * total / seen)} to title, "
+              f"{round(titled * total / seen)} already titled, {round(unreadable * total / seen)} unreadable "
+              f"(from a sample of {seen})")
     return 0
 
 

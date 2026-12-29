@@ -149,3 +149,46 @@ def test_backfill_keeps_the_original_mtime_for_provenance():
     new = fm.ensure_title("# Example\n\nBody.\n", now=NOW)
     out = _backfill().with_provenance(new, "Tue, 01 Dec 2026 10:00:00 GMT")
     assert 'original_mtime: "Tue, 01 Dec 2026 10:00:00 GMT"' in out and out.endswith("# Example\n\nBody.\n")
+
+
+# ── 2026-12-26: the sample dry run (a relay step never reads every note again) ────────────────────────────────────
+
+def test_sample_evenly_spreads_over_the_whole_list():
+    sample = _backfill().sample_evenly
+    assert sample(list(range(1000)), 5) == [0, 250, 500, 749, 999]
+    assert sample(list(range(3)), 10) == [0, 1, 2] and sample([], 4) == [] and sample(list(range(9)), 1) == [0]
+
+
+def _fake_vault(monkeypatch, n):
+    import contextlib
+    monkeypatch.setenv("NEXTCLOUD_ADMIN_USER", "CHANGE_ME")
+    from second_brain import webdav_client
+    index_db = types.ModuleType("second_brain.index_db")   # a stand-in: the real module needs the vault env at import
+    monkeypatch.setitem(sys.modules, "second_brain.index_db", index_db)
+    notes = {f"corporatetraveldc/04-Syntheses/example-{i:05d}.md":
+             (b"---\ntitle: Kept\n---\nBody.\n" if i % 4 == 0 else b"# Example\n\nBody.\n") for i in range(n)}
+    reads = []
+
+    class _Conn:
+        def execute(self, _sql):
+            return types.SimpleNamespace(fetchall=lambda: [(p, "") for p in sorted(notes)])
+
+    monkeypatch.setattr(index_db, "get_conn", lambda: contextlib.nullcontext(_Conn()), raising=False)
+    monkeypatch.setattr(webdav_client, "get", lambda rel: reads.append(rel) or notes[rel])
+    monkeypatch.setattr(webdav_client, "put", lambda *a, **k: pytest.fail("a dry run never writes"))
+    return reads
+
+
+def test_a_sample_dry_run_reads_only_the_sample_and_projects_the_totals(monkeypatch, capsys):
+    reads = _fake_vault(monkeypatch, 2000)
+    assert _backfill().main(["--sample", "400"]) == 0
+    out = capsys.readouterr().out
+    assert len(reads) == 400
+    assert "sample: 400 of 2000 notes" in out and "... 200/400 checked" in out
+    assert "projected for all 2000 notes: about 1500 to title, 500 already titled" in out
+
+
+def test_sample_with_apply_is_refused(monkeypatch):
+    _fake_vault(monkeypatch, 10)
+    with pytest.raises(SystemExit):
+        _backfill().main(["--sample", "5", "--apply"])

@@ -23,24 +23,27 @@ def blocks(text: str) -> dict[str, str]:
     return out
 
 
-def test_script_is_injected_on_the_dashboard_page_only():
+def test_script_is_injected_on_admin_pages_only():
+    # 2026-12-28: every admin page (labels replace tailnet addresses everywhere), never /api or the static folders
     b = blocks(CONF.read_text())
-    dash = b[r"~ ^/admin/(index\.lp)?$"]
+    dash = b[r"~ ^/admin/"]
     assert "sub_filter" in dash and "/admin/ctdc/per-device-block.js" in dash
     assert 'Accept-Encoding ""' in dash and "limit_req" in dash
     for k, v in b.items():
-        if k != r"~ ^/admin/(index\.lp)?$":
+        if k != r"~ ^/admin/":
             assert "sub_filter" not in v, k
     js = b["= /admin/ctdc/per-device-block.js"]
     assert "alias              /usr/share/nginx/html/ctdc-pihole/per-device-block.js;" in js
     assert "proxy_pass" not in js
 
 
-def test_regex_matches_dashboard_and_nothing_else():
-    r = re.compile(r"^/admin/(index\.lp)?$")
-    assert r.match("/admin/") and r.match("/admin/index.lp")
-    for p in ("/admin", "/admin/queries", "/admin/login", "/admin/settings/dns", "/admin/index.lp/x"):
-        assert not r.match(p), p
+def test_static_folders_match_before_the_admin_pages():
+    text = CONF.read_text()
+    assert text.index("location ~ ^/admin/(img|scripts|style|vendor)/") < text.index("location ~ ^/admin/ {")
+    r = re.compile(r"^/admin/")
+    for p in ("/admin/", "/admin/index.lp", "/admin/queries", "/admin/network"):
+        assert r.match(p), p
+    assert not r.match("/api/stats/top_clients")
 
 
 def test_script_uses_text_not_markup_for_device_names():
@@ -113,3 +116,19 @@ def test_panel_shows_labels_never_addresses():
                                     text=True, timeout=30, check=True).stdout)
     assert out == ["dev-0123456789-11", "dev-untagged-5", "dev-untagged-10", "dev-untagged-b", "dev-untagged-13"]
     assert "r.name" not in JS.read_text()
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
+def test_every_tailnet_address_in_text_becomes_its_label():
+    labels = {"100.64.0.11": "dev-0123456789-11"}
+    texts = ["100.64.0.11", "client 100.64.0.11 asked", "100.64.0.5 and 100.64.0.11",
+             "fd7a:115c:a1e0::b", "192.0.2.10", "1100.64.0.11", "100.64.0.11.example", "v100.64.0.1",
+             "198.51.100.7", "203.0.113.5", "dev-0123456789-11", "Client 100.64.0.11.", "(100.64.0.12)"]
+    prog = ("const {relabel}=require(process.argv[1]);const a=JSON.parse(process.argv[2]);"
+            "console.log(JSON.stringify(a[0].map(t=>relabel(t,a[1]))));")
+    out = json.loads(subprocess.run(["node", "-e", prog, str(JS), json.dumps([texts, labels])], capture_output=True,
+                                    text=True, timeout=30, check=True).stdout)
+    assert out == ["dev-0123456789-11", "client dev-0123456789-11 asked", "dev-untagged-5 and dev-0123456789-11",
+                   "dev-untagged-b", "192.0.2.10", "1100.64.0.11", "100.64.0.11.example", "v100.64.0.1",
+                   "198.51.100.7", "203.0.113.5", "dev-0123456789-11", "Client dev-0123456789-11.",
+                   "(dev-untagged-12)"]

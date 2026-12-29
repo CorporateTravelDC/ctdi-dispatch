@@ -762,7 +762,45 @@ def trace_causal_chain(start: str, direction: str = "backward",
                 "direction": direction, "max_depth": max_depth, "edges": edges}
 
 
-def _resolve_note_ts(mtime: str | None, indexed_at: str | None) -> tuple[datetime, str]:
+# 2026-12-28 (operator: geometry dating): the front-matter backfills of 12-23..12-28 rewrote about 23,500 notes through
+# WebDAV, and each rewrite reset the note's mtime to the backfill time. The first pass kept the old time in the front
+# matter as `original_mtime: "<RFC 1123>"` (scripts/frontmatter-backfill.py with_provenance; the concepts pass keeps
+# the line). Every note time below prefers that value, so a bulk rewrite no longer moves a note in time: before this
+# fix, 4,738 of 5,130 geometry facts sat in one 30-minute window and the time-only pairs passed the phase budget.
+_ORIGINAL_MTIME_RE = re.compile(r'^original_mtime:[ \t]*"(?P<v>[^"\n]+)"[ \t]*$', re.M)
+
+
+def _note_original_mtime(content: str | None) -> str | None:
+    """The `original_mtime` value in a note's front matter, else None. Only the front-matter block is read."""
+    if not content or not content.startswith("---"):
+        return None
+    end = content.find("\n---", 3)
+    if end < 0:
+        return None
+    m = _ORIGINAL_MTIME_RE.search(content[:end])
+    if not m:
+        return None
+    try:
+        parsedate_to_datetime(m.group("v"))
+    except (TypeError, ValueError, IndexError):
+        return None
+    return m.group("v")
+
+
+def _original_mtimes(conn) -> dict[str, str]:
+    """path -> original_mtime, for every indexed note whose front matter carries one (one read per caller)."""
+    out: dict[str, str] = {}
+    for r in conn.execute(
+            "SELECT path, substr(COALESCE(content, ''), 1, 4000) AS head FROM vault_notes_fulltext "
+            "WHERE content LIKE '%original_mtime:%'").fetchall():
+        v = _note_original_mtime(r["head"])
+        if v:
+            out[r["path"]] = v
+    return out
+
+
+def _resolve_note_ts(mtime: str | None, indexed_at: str | None,
+                     original_mtime: str | None = None) -> tuple[datetime, str]:
     """Real-timestamp resolution for a vault note, shared by assign_chronology()
     and assign_geometry() (hoisted from assign_chronology()'s own nested closure,
     2026-09-20 -- geometric reasoning needs the identical resolution logic, and
@@ -770,7 +808,10 @@ def _resolve_note_ts(mtime: str | None, indexed_at: str | None) -> tuple[datetim
     already rejected once, 2026-08-24, for chronology's own table). See
     assign_chronology()'s docstring for why mtime (not indexed_at) is the
     preferred source and why it must be parsed via email.utils.parsedate_to_datetime()
-    rather than sorted as text."""
+    rather than sorted as text. 2026-12-28: original_mtime (the note's time before a bulk rewrite, from its front
+    matter) wins over mtime when it parses."""
+    if original_mtime:
+        mtime = original_mtime
     if mtime:
         try:
             dt = parsedate_to_datetime(mtime)
@@ -864,8 +905,9 @@ def assign_chronology(conn) -> int:
         GROUP BY sc.path, sc.concept_id, vd.mtime, vd.indexed_at
     """).fetchall()
 
+    orig = _original_mtimes(conn)
     resolved = sorted(
-        ((r["path"], r["concept_id"], *_resolve_note_ts(r["mtime"], r["indexed_at"]))
+        ((r["path"], r["concept_id"], *_resolve_note_ts(r["mtime"], r["indexed_at"], orig.get(r["path"])))
          for r in raw),
         key=lambda r: (r[1], r[2], r[0]),  # concept_id, real timestamp, path
     )
@@ -1532,7 +1574,7 @@ def _assign_geometry_body(conn, clock: _GeoClock) -> int:
 
 def _extract_note_facts(conn, n, valid_pairs, stations, facts, hubs_of, kinds) -> None:
     """One note's instance-refs (unchanged logic, moved out of the loop 2026-12-27 for the budget check)."""
-    dt, ts_str = _resolve_note_ts(n["mtime"], n["indexed_at"])
+    dt, ts_str = _resolve_note_ts(n["mtime"], n["indexed_at"], _note_original_mtime(n["content"]))
     epoch = dt.timestamp()
     # Bounded read: a pathological single note shouldn't make extraction
     # unbounded; 20k chars comfortably covers any real vault note's body.
@@ -2261,10 +2303,11 @@ def assign_concept_associations(conn, m: SemanticModel,
         return 0
 
     ts_of: dict[str, float] = {}
+    orig = _original_mtimes(conn)
     for r in conn.execute("SELECT path, mtime, indexed_at FROM vault_documents").fetchall():
         if r["path"] in by_note:
             try:
-                ts_of[r["path"]] = _resolve_note_ts(r["mtime"], r["indexed_at"])[0].timestamp()
+                ts_of[r["path"]] = _resolve_note_ts(r["mtime"], r["indexed_at"], orig.get(r["path"]))[0].timestamp()
             except (TypeError, ValueError):
                 ts_of[r["path"]] = 0.0
 
@@ -2754,8 +2797,9 @@ def most_recent_geometry_entity(db_path: str | None = None) -> str | None:
         if not rows:
             return None
         best_path, best_dt = None, None
+        orig = _original_mtimes(conn)
         for r in rows:
-            dt, _ts_str = _resolve_note_ts(r["mtime"], r["indexed_at"])
+            dt, _ts_str = _resolve_note_ts(r["mtime"], r["indexed_at"], orig.get(r["path"]))
             if best_dt is None or dt > best_dt:
                 best_path, best_dt = r["path"], dt
         return best_path
