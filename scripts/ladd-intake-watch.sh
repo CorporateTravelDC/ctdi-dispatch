@@ -21,7 +21,10 @@
 #     needs sudo and a terminal, which a service has not); the checkout's import passes rl's own guard and the signed
 #     manifest.
 #  5. LOAD: scripts/relay-wait-load.sh, the baseline-following relay gate that the import itself also calls.
-#  6. IMPORT: `bash scripts/import-ladd.sh`, no flags, from the signed checkout, as /srv/ctdc-ea/rl runs it. Its output
+#  6. IMPORT: `bash scripts/import-ladd.sh --same-week protect` from the signed checkout, as /srv/ctdc-ea/rl runs it
+#     (operator 2026-12-29: the watcher assumes same-week protect; an aircraft in this week's remove file and in this
+#     week's filter file stays protected as cautionary instead of stopping the import. LADD_INTAKE_SAME_WEEK=fail
+#     restores the refusal). Its output
 #     goes to a private file on tmpfs (it names the FAA files), is parsed for counts by scripts/ladd_intake_report.py
 #     and is then removed. The journal and the alert get counts only.
 # Handled outcomes exit 0 (the alert is the signal): a failed unit would sit in the drift check's Known bad list.
@@ -38,11 +41,13 @@ SETTLE_S="${LADD_INTAKE_SETTLE_S:-60}"
 SETTLE_MAX_S="${LADD_INTAKE_SETTLE_MAX_S:-1800}"
 POLL_S="${LADD_INTAKE_POLL_S:-5}"
 LOAD_WAIT_S="${LADD_INTAKE_LOAD_WAIT_S:-7200}"
+SAME_WEEK="${LADD_INTAKE_SAME_WEEK:-protect}"   # operator 2026-12-29: protect by default
 UNIT=corporatetraveldc-ladd-intake.service
 PY="$SELF_DIR/ladd_intake_report.py"
 HOLD_CMD="bash $REPO/scripts/ladd-intake-watch.sh --clear"
 
 log() { echo "ladd-intake: $*"; }
+[[ "$SAME_WEEK" == protect || "$SAME_WEEK" == fail ]] || { echo "ladd-intake: LADD_INTAKE_SAME_WEEK must be protect or fail" >&2; exit 64; }
 alert() {   # alert ARGS... -> scripts/ladd_intake_report.py (the env loader carries the ntfy token; tests use an outbox)
   if [[ -n "${LADD_INTAKE_OUTBOX:-}" ]]; then python3 -B "$PY" "$@" </dev/null
   else "$REPO/scripts/with-dispatch-env.sh" python3 -B "$PY" "$@" </dev/null; fi
@@ -149,12 +154,12 @@ fi
 # 6. import. A pipe, not a plain redirect: the import tees its own output through a process substitution, and `cat`
 # ends only when that tee has closed too, so the summary lines are all in the file before it is parsed.
 OUT="$(umask 077; mktemp -p "$RUNDIR" ladd-intake-out.XXXXXX)"
-log "importing ($filters filter, $removes remove file(s))"
+log "importing ($filters filter, $removes remove file(s); same-week $SAME_WEEK)"
 IMPORT_STARTED=1
-(cd "$REPO" && exec bash scripts/import-ladd.sh) </dev/null 2>&1 | cat > "$OUT"
+(cd "$REPO" && exec bash scripts/import-ladd.sh --same-week "$SAME_WEEK") </dev/null 2>&1 | cat > "$OUT"
 rc=${PIPESTATUS[0]}
 left="$(count)"
-alert report --rc "$rc" --out "$OUT" --intake "$left" --hold-cmd "$HOLD_CMD"
+alert report --rc "$rc" --out "$OUT" --intake "$left" --hold-cmd "$HOLD_CMD" --same-week "$SAME_WEEK"
 if (( rc == 0 )) && grep -qF "import-ladd.sh complete" "$OUT"; then
   rm -f "$HOLD" "$WAITNOTE"
   log "import complete; intake holds $left file(s)"

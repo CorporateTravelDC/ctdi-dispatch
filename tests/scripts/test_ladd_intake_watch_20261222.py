@@ -56,7 +56,7 @@ def _stub_repo(root: Path) -> Path:
         #!/usr/bin/env bash
         # stub: ladd_lookaside.py wait_ctr --same-week
         INTAKE="${LADD_INTAKE:?}"
-        echo call >> "$STUB_CALLS"
+        echo "call $*" >> "$STUB_CALLS"
         du -cb "$INTAKE"/*.txt | tail -1 | cut -f1 >> "$STUB_SIZES"
         echo "== 1. Encrypt the intake with a per-run key (held in this process only)"
         for f in "$INTAKE"/*.txt; do echo "  ${f##*/}  role=x  (9 bytes ciphertext)"; done
@@ -145,9 +145,11 @@ def test_success_runs_the_import_once_and_alerts_counts_only(env):
     assert r.returncode == 0, r.stdout + r.stderr
     assert _calls(env) == 1
     msgs = _outbox(env)
-    assert [m["kind"] for m in msgs] == ["ok"] and msgs[0]["title"] == "LADD import OK"
+    assert [m["kind"] for m in msgs] == ["ok"] and msgs[0]["title"] == "LADD import OK: 70000 -> 70010 (+12 -2, 3 held)"
     body = msgs[0]["body"]
-    for part in ("Master list 70000 -> 70010: 12 added, 2 removed.", "cautionary 1", "Look-aside check: PASSED.",
+    for part in ("Previous list: 70000. Current list: 70010.", "Added: 12. Removed: 2.",
+                 "Held (named by a removal file, still protected): 3. Cautionary: 1, of which same-week protect: 0. "
+                 "Pending a second import week: 2.", "Look-aside check: PASSED.",
                  "Crypto-erase: done. Intake now holds 0 file(s).", "import seq 411, deletion seq 412, chain intact"):
         assert part in body, part
     _clean(body)
@@ -165,9 +167,10 @@ def test_a_failed_import_sets_the_hold_and_nothing_reruns_while_held(env):
     (fail,) = _outbox(env)
     assert fail["kind"] == "fail" and fail["priority"] == 4
     for part in ("exit 3 at step 2", "nothing was written", "Intake now holds 2 file(s).", "HELD",
-                 "scripts/ladd-intake-watch.sh --clear", "bash /srv/ctdc-ea/rl --same-week protect",
+                 "scripts/ladd-intake-watch.sh --clear", "One file in two roles, or one file under two dates",
                  "Cause: the import refused before it wrote anything."):
         assert part in fail["body"], part
+    assert "--same-week protect" not in fail["body"]   # the watcher already runs with it (operator 2026-12-29)
     _clean(fail["body"])
     # the files are still in the intake (exit 3 puts them back); new triggers must not loop the import
     for _ in range(3):
@@ -410,4 +413,73 @@ def test_lock_and_hold_live_outside_the_intake():
     assert 'LOCK="${LADD_INTAKE_LOCK:-$RUNDIR/ladd-intake-watch.lock}"' in w      # the import wants an empty intake
     assert 'INTAKE="${LADD_INTAKE:-$RUNDIR/ladd-intake}"' in w
     assert subprocess.run(["bash", "-n", str(WATCH)]).returncode == 0
-    assert '(cd "$REPO" && exec bash scripts/import-ladd.sh) </dev/null' in w          # no extra flags, as rl
+    # operator 2026-12-29: the one flag is --same-week, protect by default
+    assert '(cd "$REPO" && exec bash scripts/import-ladd.sh --same-week "$SAME_WEEK") </dev/null' in w
+    assert 'SAME_WEEK="${LADD_INTAKE_SAME_WEEK:-protect}"' in w
+
+
+# ---- same-week protect by default (operator 2026-12-29) -------------------------------------------------------------
+
+def test_the_watcher_runs_the_import_with_same_week_protect(env):
+    _drop(env, FILTER, REMOVE)
+    r = _run(env)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert Path(env["STUB_CALLS"]).read_text().split() == ["call", "--same-week", "protect"]
+    assert "same-week protect" in r.stdout + r.stderr
+
+
+def test_same_week_fail_can_be_set_and_keeps_the_old_advice(env):
+    env["LADD_INTAKE_SAME_WEEK"] = "fail"
+    env["STUB_MODE"] = "fail3"
+    _drop(env, FILTER, REMOVE)
+    assert _run(env).returncode == 0
+    assert Path(env["STUB_CALLS"]).read_text().split() == ["call", "--same-week", "fail"]
+    (fail,) = _outbox(env)
+    assert "Same-week removal and listing" in fail["body"]
+    assert "bash /srv/ctdc-ea/rl --same-week protect" in fail["body"]
+
+
+def test_a_bad_same_week_value_runs_nothing(env):
+    env["LADD_INTAKE_SAME_WEEK"] = "maybe"
+    _drop(env, FILTER, REMOVE)
+    r = _run(env)
+    assert r.returncode == 64 and _calls(env) == 0 and not _outbox(env)
+
+
+def test_the_ok_alert_counts_same_week_protect_holds(env):
+    """Operator 2026-12-29: previous, current, added, removed and held lead the alert, title included."""
+    env["STUB_SUMMARY"] = STUB_OK.replace("same-week clashes 0 (fail)", "same-week clashes 1 (protect)")
+    _drop(env, FILTER, REMOVE)
+    r = _run(env)
+    assert r.returncode == 0, r.stdout + r.stderr
+    (ok,) = _outbox(env)
+    assert ok["title"] == "LADD import OK: 70000 -> 70010 (+12 -2, 3 held)"
+    assert "Cautionary: 1, of which same-week protect: 1." in ok["body"]
+    assert "same_week=1" in r.stdout + r.stderr and "pending=2" in r.stdout + r.stderr
+    _clean(ok["body"] + ok["title"])
+
+
+def test_the_failure_title_says_held():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("rep", REPO / "scripts/ladd_intake_report.py")
+    m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+    title, body = m.failure({"step": "2", "causes": []}, 3, 2, "x --clear")
+    assert title == "LADD import FAILED: exit 3, auto-import HELD"
+
+
+def test_a_replay_resends_a_finished_run_and_says_so(tmp_path):
+    """Operator 2026-12-29: one replay of a manual run's alert, from its log, marked as a replay in the title."""
+    out = tmp_path / "manual.log"
+    out.write_text(STUB_OK.replace("same-week clashes 0 (fail)", "same-week clashes 1 (protect)")
+                   + "== 4. Crypto-erase\nledger: ladd-source-deleted seq 412 for import seq 411, 2 file(s)\n"
+                     "import ledger chain: intact\nimport-ladd.sh complete -- x\n")
+    box = tmp_path / "box"
+    box.mkdir()
+    r = subprocess.run([sys.executable, "-B", str(REPO / "scripts/ladd_intake_report.py"), "report", "--rc", "0",
+                        "--out", str(out), "--intake", "0", "--hold-cmd", "x", "--replay"],
+                       env={**os.environ, "LADD_INTAKE_OUTBOX": str(box)}, capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+    (msg,) = [json.loads(p.read_text()) for p in box.glob("*.json")]
+    assert msg["title"] == "LADD import OK (replay of import seq 411): 70000 -> 70010 (+12 -2, 3 held)"
+    assert "OK replay rc=0" in r.stdout
+    _clean(msg["title"] + msg["body"])

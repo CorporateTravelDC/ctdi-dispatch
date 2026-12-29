@@ -33,15 +33,22 @@ imports them and sends the result to ntfy. You do not run a command.
 - Checks before anything is touched: each file is a `.txt` with a role (Industry, Source or remove), and at least one
   file is an Industry or Source filter. A remove-only drop waits, with one notice. `~/LADD_*` files stop the run,
   because that path needs sudo and a terminal: run `bash /srv/ctdc-ea/rl` by hand.
-- The import is `scripts/import-ladd.sh` with no flags, from the signed checkout, after rl's guard, a manifest check
+- The import is `scripts/import-ladd.sh --same-week protect` (operator 2026-12-29), from the signed checkout, after
+  rl's guard, a manifest check
   of the LADD scripts and the relay load gate (`scripts/relay-wait-load.sh`). A lock prevents two runs at once.
 - Alerts go to the ops topic through `common.ntfy_push` (counts only: added, removed, relisted, cautionary, master
-  size before and after, look-aside check, crypto-erase, ledger seq). A failure alert gives the exit code, the step,
+  size before and after, look-aside check, crypto-erase, ledger seq). Operator 2026-12-29: the success title carries
+  the numbers (`LADD import OK: <previous> -> <current> (+<added> -<removed>, <held> held)`), and the body leads with
+  previous, current, added, removed and held. Held = cautionary (same-week protect included, and shown) plus pending. A failure alert gives the exit code, the step,
   the intake file count and the clear command. No file name, identifier or hash is sent or logged.
 - Hold: any failed import writes `~/.local/state/ctdc/ladd-intake.hold`, and new files do not start a run while it
   exists. An exit 3 (same-week refusal) puts the files back in the intake, so without the hold a trigger could loop.
   Clear the hold and import: `bash scripts/ladd-intake-watch.sh --clear`. A manual `bash /srv/ctdc-ea/rl` that
-  succeeds also clears it (add `--same-week protect` to keep same-week aircraft protected).
+  succeeds also clears it (add `--same-week protect` to keep same-week aircraft protected, as the watcher does).
+- Same week (operator 2026-12-29): the watcher assumes `--same-week protect`. An aircraft in this week's remove file
+  and in this week's filter file stays protected as cautionary, and the import goes on. An exit 3 from the watcher
+  now means one file in two roles or one file under two dates. `LADD_INTAKE_SAME_WEEK=fail` in the service
+  environment restores the refusal.
 - Status: `bash scripts/ladd-intake-watch.sh --status` (hold yes or no, and the intake file count).
 - Copy the FAA files straight into `/run/user/<uid>/ladd-intake/` (tmpfs, RAM), never into the home
   folder. The script encrypts them at once with a fresh per-run AES-256 key that exists only in its

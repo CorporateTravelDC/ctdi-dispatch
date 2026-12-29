@@ -111,6 +111,10 @@ def parse(text: str) -> dict:
               r"cautionary (\d+)\); removed again after a relist: (\d+)", text)
     if m:
         d["relisted"], d["pending"], d["confirmed"], d["cautionary"], d["removed_again"] = map(int, m.groups())
+    m = _last(r"\[import-ladd-filter\] removed, then listed again in a later week: \d+ \(.*?\); "
+              r"same-week clashes (\d+) \((fail|protect)\)", text)
+    if m:
+        d["same_week"], d["same_week_mode"] = int(m.group(1)), m.group(2)
     m = _last(r"\[ladd-lookaside\] LOOK-ASIDE CHECK (PASSED|FAILED)", text)
     if m:
         d["lookaside"] = m.group(1)
@@ -138,27 +142,47 @@ def _n(d: dict, k: str) -> str:
     return str(d[k]) if isinstance(d.get(k), int) else "?"
 
 
-def success(d: dict, intake: int) -> tuple[str, str]:
+def _held(d: dict):
+    """Aircraft a removal file named that stay protected: cautionary (same-week protect included) plus pending."""
+    if isinstance(d.get("cautionary"), int) and isinstance(d.get("pending"), int):
+        return d["cautionary"] + d["pending"]
+    return None
+
+
+def success(d: dict, intake: int, replay: bool = False) -> tuple[str, str]:
+    # operator 2026-12-29: the numbers lead, in the title too, so the alert stands out among the other pushes
+    held = _held(d)
+    held_s = str(held) if held is not None else "?"
+    tag = f" (replay of import seq {_n(d, 'import_seq')})" if replay else ""
+    title = (f"LADD import OK{tag}: {_n(d, 'before')} -> {_n(d, 'after')} "
+             f"(+{_n(d, 'added')} -{_n(d, 'removed')}, {held_s} held)")
     lines = [
-        f"Master list {_n(d, 'before')} -> {_n(d, 'after')}: {_n(d, 'added')} added, {_n(d, 'removed')} removed.",
+        f"Previous list: {_n(d, 'before')}. Current list: {_n(d, 'after')}.",
+        f"Added: {_n(d, 'added')}. Removed: {_n(d, 'removed')}.",
     ]
+    sw = _n(d, "same_week")
+    lines.append(f"Held (named by a removal file, still protected): {held_s}. Cautionary: {_n(d, 'cautionary')}, "
+                 f"of which same-week protect: {sw}. Pending a second import week: {_n(d, 'pending')}.")
     if "relisted" in d:
-        lines.append(f"Relisted after a removal: {d['relisted']} (pending {d['pending']}, confirmed "
-                     f"{d['confirmed']}, cautionary {d['cautionary']}). Removed again after a relist: "
-                     f"{d['removed_again']}.")
+        lines.append(f"Relisted after a removal: {d['relisted']} (confirmed {d['confirmed']}). "
+                     f"Removed again after a relist: {d['removed_again']}.")
     lines.append(f"Look-aside check: {d.get('lookaside', 'NOT SEEN')}.")
     lines.append(f"Crypto-erase: {'done' if d.get('erased') else 'NOT SEEN'}. Intake now holds {intake} file(s).")
     lines.append(f"Ledger: import seq {_n(d, 'import_seq')}, deletion seq {_n(d, 'deletion_seq')}, "
                  f"chain {d.get('chain', 'NOT SEEN')}.")
     lines.append("Delete the phone copies yourself.")
-    return "LADD import OK", _cap("\n".join(lines))
+    return title, _cap("\n".join(lines))
 
 
-def failure(d: dict, rc: int, intake: int, hold_cmd: str) -> tuple[str, str]:
+def failure(d: dict, rc: int, intake: int, hold_cmd: str, same_week: str = "protect") -> tuple[str, str]:
     step = d.get("step")
     where = f"step {step} ({STEPS.get(step, 'unknown step')})" if step is not None else "before step 1"
     lines = [f"LADD import FAILED: exit {rc} at {where}."]
-    if rc == 3:
+    if rc == 3 and same_week == "protect":
+        # operator 2026-12-29: the watcher runs with --same-week protect, so a same-week clash no longer stops it
+        lines.append("One file in two roles, or one file under two dates: nothing was written. "
+                     "The files are back in the RAM intake. Replace the wrong file, then clear the hold.")
+    elif rc == 3:
         lines.append("Same-week removal and listing, or one file in two roles: nothing was written. "
                      "The files are back in the RAM intake.")
     for c in d.get("causes", []):
@@ -167,8 +191,9 @@ def failure(d: dict, rc: int, intake: int, hold_cmd: str) -> tuple[str, str]:
     lines.append("Auto-import is HELD: new files do not start a run.")
     lines.append(f"Clear the hold and import: {hold_cmd}")
     lines.append("Or run it by hand (a success clears the hold): bash /srv/ctdc-ea/rl"
-                 + (" --same-week protect (keeps those aircraft protected)" if rc == 3 else ""))
-    return "LADD import FAILED", _cap("\n".join(lines))
+                 + (" --same-week protect (keeps those aircraft protected)" if rc == 3 and same_week != "protect"
+                    else ""))
+    return f"LADD import FAILED: exit {rc}, auto-import HELD", _cap("\n".join(lines))
 
 
 def notice(code: str, count: int, hold_cmd: str) -> tuple[str, str, str]:
@@ -208,6 +233,9 @@ def main(argv=None) -> int:
     r.add_argument("--out", required=True)
     r.add_argument("--intake", type=int, required=True)
     r.add_argument("--hold-cmd", required=True)
+    r.add_argument("--same-week", choices=("protect", "fail"), default="protect")
+    r.add_argument("--replay", action="store_true",
+                   help="resend the alert of a finished run from its log (operator 2026-12-29); the title says so")
     n = sub.add_parser("notice")
     n.add_argument("code", choices=sorted(NOTICES))
     n.add_argument("--count", type=int, default=0)
@@ -217,11 +245,12 @@ def main(argv=None) -> int:
         text = Path(a.out).read_text(errors="replace")
         d = parse(text)
         ok = a.rc == 0 and d["complete"]
-        title, body = success(d, a.intake) if ok else failure(d, a.rc, a.intake, a.hold_cmd)
+        title, body = success(d, a.intake, a.replay) if ok else failure(d, a.rc, a.intake, a.hold_cmd, a.same_week)
         sent = deliver("ok" if ok else "fail", title, body)
-        print(f"ladd-intake: {'OK' if ok else 'FAILED'} rc={a.rc} step={d.get('step')} "
+        print(f"ladd-intake: {'OK' if ok else 'FAILED'}{' replay' if a.replay else ''} rc={a.rc} step={d.get('step')} "
               f"before={_n(d, 'before')} after={_n(d, 'after')} added={_n(d, 'added')} removed={_n(d, 'removed')} "
-              f"relisted={_n(d, 'relisted')} cautionary={_n(d, 'cautionary')} lookaside={d.get('lookaside', '-')} "
+              f"relisted={_n(d, 'relisted')} cautionary={_n(d, 'cautionary')} pending={_n(d, 'pending')} "
+              f"same_week={_n(d, 'same_week')} lookaside={d.get('lookaside', '-')} "
               f"erased={'yes' if d.get('erased') else 'no'} import_seq={_n(d, 'import_seq')} "
               f"intake_files={a.intake} alert={'sent' if sent else 'NOT sent'}")
         return 0 if ok else 1
