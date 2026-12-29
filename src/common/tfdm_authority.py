@@ -12,19 +12,19 @@ check found 80-94 % of legs on every carrier have no stored pre-departure FDPS r
 What this module does, for WATCHED legs only, from one TTP Flight Data record
 (ingest.parsers.tfdm_parser):
 
-1. Identity, before departure only. A watch still waiting for its tail binds to the record's
+1. Identity (2026-12-28: before departure AND airborne). A watch still waiting for its tail binds to the record's
    aircraft/@registration (ATD-2 TTP FIXM table: AircraftRegistrationMark) when ALL hold:
      - same occurrence: the record's off-block time (TOBT, else scheduled, earliest, initial)
        falls on the watch's own America/New_York date, and origin and destination agree;
-     - not airborne: no actual takeoff on the record, watch phase not off/on/in;
-     - registry cross-check: the FAA registry gives a Mode S hex for the registration, and the
-       OpenSky registry, if it knows the registration, gives the same hex. A disagreement is
-       "conflicting": nothing binds and one push says so.
+     - (2026-12-28, operator) airborne is no longer a bar: an international aircraft has no other tail source;
+     - registry cross-check (2026-12-28): the FAA registry, the OpenSky registry or this box's own
+       sightings (local_aircraft) give a hex for the registration. One is enough, so international
+       aircraft bind; two that know it and disagree are "conflicting": nothing binds and one push says so.
    The TTP documents carry no ICAO 24-bit address, so the hex always comes from the registry.
    2026-11-24: if a record does carry FIXM Core's aircraft/@aircraftAddress ([VERIFY], never seen
    live), it is a cross-check only: an address the registry contradicts is "conflicting" (no
    bind); a record with an address and no registration binds only when the registries give the
-   registration for that hex (registry_registration, FAA required, OpenSky must not disagree).
+   registration for that hex (registry_registration: any one source, none disagreeing).
    A watch that already has a tail is never repointed here; after OFF the FDPS/TBFM/TFMS order is
    unchanged (flight_instance.AUTHORITATIVE_TAIL_SOURCES lists "tfdm" for this path only).
    LADD: the confirmation push withholds the identifier exactly as shared.pending_identity does.
@@ -123,9 +123,56 @@ def airborne(entry: dict, rec: dict) -> bool:
             or (entry.get("oooi_phase") or "").lower() in AIRBORNE_PHASES)
 
 
+# 2026-12-28 (operator, restating the November rule): one registry is enough. FAA covers US N-numbers only, so an
+# internationally registered aircraft (a UK "G-" airliner on an EGLL-KIAD leg) never had an FAA row, every check came
+# back "unknown", and its watch never took a tail before departure. Now a valid registration in EITHER registry binds
+# (FAA or OpenSky), and so does an aircraft this box has already seen (local_aircraft: our own receiver's hex and
+# registration). Two sources that both know the aircraft and disagree are still "conflicting": nothing binds.
+def _seen_hex(registration: str) -> str | None:
+    """The hex this box has already seen for a registration (local_aircraft), else None."""
+    from common import db
+    want = _norm_reg(registration)
+    if not want:
+        return None
+    try:
+        with db.conn() as c:
+            rows = c.execute("SELECT icao_hex, registration FROM local_aircraft "
+                             "WHERE UPPER(REPLACE(registration, '-', '')) = ?", (want,)).fetchall()
+    except Exception as e:
+        log.debug("tfdm: local_aircraft by registration: %s", type(e).__name__)
+        return None
+    hits = {(r[0] or "").lower().strip() for r in rows if _norm_reg(r[1]) == want and r[0]}
+    return hits.pop() if len(hits) == 1 else None
+
+
+def _seen_registration(hex_id: str) -> str | None:
+    """The registration this box has already seen for a hex (local_aircraft), else None."""
+    from common import db
+    try:
+        with db.conn() as c:
+            row = c.execute("SELECT registration FROM local_aircraft WHERE icao_hex = ?",
+                            ((hex_id or "").lower().strip(),)).fetchone()
+    except Exception as e:
+        log.debug("tfdm: local_aircraft by hex: %s", type(e).__name__)
+        return None
+    reg = (row[0] if row else "") or ""
+    return reg.upper().strip() or None
+
+
+def _one_answer(values: list[str | None], norm=lambda v: v) -> tuple[str | None, str]:
+    """(value, verdict) from several independent sources: 'agree' when at least one knows it and all that know it
+    agree, 'conflicting' when two that know it differ, 'unknown' when none knows it."""
+    known = [v for v in values if v]
+    if not known:
+        return None, "unknown"
+    if len({norm(v) for v in known}) > 1:
+        return None, "conflicting"
+    return known[0], "agree"
+
+
 def registry_hex(registration: str) -> tuple[str | None, str]:
-    """(hex, verdict) from the local registries. verdict: 'agree' (FAA hex, OpenSky same or
-    unknown), 'conflicting' (both know it and differ), 'unknown' (FAA has no hex)."""
+    """(hex, verdict) for a registration: the FAA registry, the OpenSky registry and what this box has already seen
+    (local_aircraft). Any one of them is enough; two that disagree are 'conflicting'."""
     from common import db
     faa = osk = None
     try:
@@ -140,11 +187,7 @@ def registry_hex(registration: str) -> tuple[str | None, str]:
         log.debug("tfdm: OpenSky registry %s: %s", registration, type(e).__name__)
     faa = faa.lower().strip() if faa else None
     osk = osk.lower().strip() if osk else None
-    if not faa:
-        return None, "unknown"
-    if osk and osk != faa:
-        return None, "conflicting"
-    return faa, "agree"
+    return _one_answer([faa, osk, _seen_hex(registration)])
 
 
 def _norm_reg(r: str | None) -> str:
@@ -152,9 +195,9 @@ def _norm_reg(r: str | None) -> str:
 
 
 def registry_registration(hex_id: str) -> tuple[str | None, str]:
-    """(registration, verdict) for an ICAO 24-bit address, the reverse of registry_hex: the FAA
-    registry's N-number for the hex (stored without its leading N), cross-checked against
-    OpenSky's registration when OpenSky knows the hex. Same verdicts as registry_hex."""
+    """(registration, verdict) for an ICAO 24-bit address, the reverse of registry_hex: the FAA registry's N-number
+    for the hex (stored without its leading N), OpenSky's registration, and what this box has already seen. Any one
+    is enough; two that disagree are 'conflicting'."""
     from common import db
     faa = osk = None
     try:
@@ -163,14 +206,10 @@ def registry_registration(hex_id: str) -> tuple[str | None, str]:
     except Exception as e:
         log.debug("tfdm: FAA registry by hex: %s", type(e).__name__)
     try:
-        osk = (db.opensky_lookup_by_hex(hex_id) or {}).get("registration")
+        osk = ((db.opensky_lookup_by_hex(hex_id) or {}).get("registration") or "").upper().strip() or None
     except Exception as e:
         log.debug("tfdm: OpenSky registry by hex: %s", type(e).__name__)
-    if not faa:
-        return None, "unknown"
-    if osk and _norm_reg(osk) != _norm_reg(faa):
-        return None, "conflicting"
-    return faa, "agree"
+    return _one_answer([faa, osk, _seen_registration(hex_id)], norm=_norm_reg)
 
 
 def resolve_record_identity(rec: dict) -> tuple[str | None, str | None, str]:
@@ -227,8 +266,10 @@ def bind_identity(entry: dict, rec: dict, now: float | None = None) -> str:
         return "already_identified"
     if not rec.get("registration") and not rec.get("aircraft_address"):
         return "no_registration"
-    if airborne(entry, rec):
-        return "airborne"
+    # 2026-12-28 (operator): an airborne leg with no tail binds too. Before, "airborne" ended the TFDM path, so an
+    # internationally registered aircraft (no FAA row, no registration from FDPS/TBFM/TFMS) never locked once it was
+    # off the ground. A watch that already has a tail is still never repointed (the check above).
+    up = airborne(entry, rec)
     why = same_occurrence(entry, rec, now)
     if why:
         return why
@@ -250,8 +291,9 @@ def bind_identity(entry: dict, rec: dict, now: float | None = None) -> str:
     if not withheld:
         detail.update({"hex_id": hx, "registration": reg,
                        "tracking_url": f"https://globe.airplanes.live/?icao={hx}"})
-    _hit(entry, summary + " (TFDM, before departure)", detail, 3)
-    log.info("tfdm: %s bound to its tail before departure (registry agree)", entry.get("id"))
+    when = "airborne" if up else "before departure"
+    _hit(entry, summary + f" (TFDM, {when})", detail, 3)
+    log.info("tfdm: %s bound to its tail %s (registry agree)", entry.get("id"), when)
     return "bound"
 
 

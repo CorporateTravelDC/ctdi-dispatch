@@ -60,7 +60,10 @@ def world(monkeypatch):
                         lambda n: {"icao24": reg["osk"][n]} if n in reg["osk"] else None)
     monkeypatch.setattr(pi, "is_withheld_identity", lambda h, r: False)
     monkeypatch.setattr(ta, "_clearance_field_seen", False)
-    return {"hits": hits, "binds": binds, "reg": reg}
+    seen = {"by_reg": {}, "by_hex": {}}               # local_aircraft: what this box has already seen
+    monkeypatch.setattr(ta, "_seen_hex", lambda r: seen["by_reg"].get(ta._norm_reg(r)))
+    monkeypatch.setattr(ta, "_seen_registration", lambda h: seen["by_hex"].get(h))
+    return {"hits": hits, "binds": binds, "reg": reg, "seen": seen}
 
 
 def test_parser_reads_documented_fields():
@@ -85,7 +88,34 @@ def test_registry_disagreement_blocks(world):
 
 def test_registry_unknown_does_not_bind(world):
     world["reg"]["faa"].clear()
+    world["reg"]["osk"].clear()
     assert ta.bind_identity(_entry(), _rec(), DAY) == "registry_unknown" and world["binds"] == []
+
+
+def test_opensky_alone_binds_an_international_registration(world):
+    """2026-12-28 (operator): one registry is enough. FAA never knows a non-US registration."""
+    world["reg"]["faa"].clear()
+    assert ta.bind_identity(_entry(), _rec(), DAY) == "bound"
+    assert world["binds"] == [("wl-flight-zzz4006-20261118", "abc123", "NQ0001", "tfdm")]
+
+
+def test_faa_alone_binds(world):
+    world["reg"]["osk"].clear()
+    assert ta.bind_identity(_entry(), _rec(), DAY) == "bound"
+
+
+def test_an_aircraft_already_seen_binds_with_no_registry(world):
+    world["reg"]["faa"].clear()
+    world["reg"]["osk"].clear()
+    world["seen"]["by_reg"]["NQ0001"] = "abc123"
+    assert ta.bind_identity(_entry(), _rec(), DAY) == "bound"
+    assert world["binds"][0][1:3] == ("abc123", "NQ0001")
+
+
+def test_seen_hex_disagreeing_with_a_registry_blocks(world):
+    world["reg"]["faa"].clear()
+    world["seen"]["by_reg"]["NQ0001"] = "def456"
+    assert ta.bind_identity(_entry(), _rec(), DAY) == "conflicting" and world["binds"] == []
 
 
 def test_other_day_record_ignored(world):
@@ -99,11 +129,14 @@ def test_wrong_route_ignored(world):
     assert ta.bind_identity(_entry(), _rec(destination_airport="KORD"), DAY) == "destination_disagrees"
 
 
-def test_post_departure_precedence_unchanged(world):
-    assert ta.bind_identity(_entry(oooi_phase="off"), _rec(), DAY) == "airborne"
-    assert ta.bind_identity(_entry(), _rec(actual_takeoff="2026-11-18T18:51:00Z"), DAY) == "airborne"
+def test_airborne_leg_with_no_tail_binds_and_a_tail_is_never_repointed(world):
+    """2026-12-28 (operator): an airborne international aircraft must still lock."""
     assert ta.bind_identity(_entry(hex_id="111111"), _rec(), DAY) == "already_identified"
     assert world["binds"] == []
+    world["reg"]["faa"].clear()                                    # international: OpenSky only
+    assert ta.bind_identity(_entry(oooi_phase="off"), _rec(), DAY) == "bound"
+    assert ta.bind_identity(_entry(), _rec(actual_takeoff="2026-11-18T18:51:00Z"), DAY) == "bound"
+    assert len(world["binds"]) == 2 and "(TFDM, airborne)" in world["hits"][-1][1]
 
 
 def test_alerts_fire_and_share_the_guard_slot(world):
@@ -262,5 +295,12 @@ def test_address_only_unknown_or_conflicting_registry_does_not_bind(world, by_he
     by_hex["osk"]["abc123"] = "NQ0009"
     assert ta.bind_identity(_entry(), _with_address("ABC123", reg=False), DAY) == "conflicting"
     by_hex["faa"].clear()
+    by_hex["osk"].clear()
     assert ta.bind_identity(_entry(), _with_address("ABC123", reg=False), DAY) == "registry_unknown"
     assert world["binds"] == []
+
+
+def test_address_only_binds_through_opensky_alone(world, by_hex):
+    by_hex["faa"].clear()
+    by_hex["osk"]["abc123"] = "NQ0001"
+    assert ta.bind_identity(_entry(), _with_address("ABC123", reg=False), DAY) == "bound"
