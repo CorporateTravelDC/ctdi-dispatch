@@ -121,3 +121,17 @@ def test_main_exits_nonzero_when_pass_fails(enrich_db):
 def test_main_exits_zero_on_success(enrich_db):
     with patch.object(skill, "run_enrichment", return_value={"candidates": 0, "updated": 0}):
         assert skill.main() == 0
+
+
+def test_the_enrichment_read_sets_its_own_statement_timeout(enrich_db, monkeypatch):
+    # 2026-12-30: the read ran past the platform's 60 s statement_timeout at busy hours; it gets 90 s, under the
+    # unit's TimeoutStartSec=120
+    seen = []
+    monkeypatch.setattr(db, "batch_statement_timeout", lambda c, v: seen.append(v) or False)
+    skill.run_enrichment()
+    assert seen == ["90s"]
+    unit = (Path(__file__).resolve().parents[2] / ".config/systemd/user/corporatetraveldc-tbfm-arrival-enrichment.service")
+    if unit.exists():
+        import re
+        m = re.search(r"^TimeoutStartSec=(\d+)", unit.read_text(), re.M)
+        assert m is None or int(m.group(1)) > 90

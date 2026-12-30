@@ -96,6 +96,10 @@ def run_enrichment() -> dict:
     # switched from tuple-unpacking to explicit key access to stay correct
     # under either backend.
     with db.conn() as conn:
+        # 2026-12-30: the 2 h updated_at scan of flight_events (the largest table) ran past the platform's 60 s
+        # statement_timeout at busy hours (6 failed passes 12-27..12-29; successful passes reach 58 s at p90). This
+        # read gets its own bound, still under the unit's TimeoutStartSec=120.
+        db.batch_statement_timeout(conn, "90s")
         rows = conn.execute(_ENRICH_QUERY, (fe_cutoff, tbfm_cutoff_iso)).fetchall()
 
     # This used to take tbfm_sequences.eta VERBATIM as the arrival time --

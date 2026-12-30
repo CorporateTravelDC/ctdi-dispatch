@@ -684,10 +684,14 @@ def main():
                               'tiers':{u:tier_of(p,u) for u in sorted(p['members'])},
                               'unit_outcomes':{u:{k:r.get(k) for k in ('ActiveState','SubState','Result','ExecMainStatus')} for u,r in rows.items()},**host}))
         return 0
-    except (OSError,ValueError,KeyError,TypeError,RuntimeError,subprocess.SubprocessError):
+    except (OSError,ValueError,KeyError,TypeError,RuntimeError,subprocess.SubprocessError) as e:
         # relay-hold prints unit names on stdout; its failure goes to stderr so no reader takes it for a unit.
         print(json.dumps({'ok':False,'reason':'pool policy unavailable; inspect operator logs'}),
               file=sys.stderr if args.action=='relay-hold' else None)
+        # 2026-12-30: the line above was all the journal ever got, so 12 admit failures (ep-advance-venues,
+        # semantic-compile-daily, the manager) had no cause on record. Name the error class and its fixed text.
+        print(f"heavy-job-policy: {args.action} {getattr(args,'unit','') or ''}: {type(e).__name__}: {str(e)[:300]}",
+              file=sys.stderr)
         return 255 if args.action=='admit' else 1
 
 

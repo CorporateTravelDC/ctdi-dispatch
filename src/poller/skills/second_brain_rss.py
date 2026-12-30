@@ -24,9 +24,11 @@ Config:
 pip dependency). Before that only RSS 2.0 parsed, and every Atom feed was lost.
 """
 import hashlib
+import json
 import logging
 import os
 import time
+from pathlib import Path
 
 import httpx
 
@@ -50,6 +52,28 @@ _MAX_REDIRECTS = 3
 # the vault. So the feed loop, the lane fetch and the lane filing each stop by themselves before that. The next run
 # goes quickly past what is already filed and takes the rest.
 _FEEDS_UNTIL_S, _LANE_FETCH_UNTIL_S, _LANE_FILE_UNTIL_S = 540, 640, 800
+# 2026-12-30: the feed loop started at feed 0 each run and stopped at _FEEDS_UNTIL_S, so the same tail of the list
+# (53-106 of 143 feeds on 12-30) was never read, though the log said it would wait for the next run. A saved cursor
+# now starts each run at the first feed the last run did not reach.
+_CURSOR = Path(os.getenv("SECOND_BRAIN_RSS_CURSOR", "/var/lib/corporatetraveldc/skill-state/second-brain-rss-cursor.json"))
+
+
+def _cursor_load(n_feeds: int) -> int:
+    try:
+        c = int(json.loads(_CURSOR.read_text()).get("next", 0))
+    except (OSError, ValueError, TypeError, AttributeError):
+        return 0
+    return c % n_feeds if n_feeds and c > 0 else 0
+
+
+def _cursor_save(nxt: int) -> None:
+    try:
+        _CURSOR.parent.mkdir(parents=True, exist_ok=True)
+        tmp = _CURSOR.with_suffix(".tmp")
+        tmp.write_text(json.dumps({"next": int(nxt)}))
+        os.replace(tmp, _CURSOR)
+    except OSError as e:                     # a lost cursor only means the next run starts at feed 0 again
+        log.warning("%s: cursor not saved (%s)", SKILL_NAME, type(e).__name__)
 
 
 def _fetch(url: str) -> httpx.Response:
@@ -212,10 +236,15 @@ def main() -> None:
         from shared.news_lanes import Collector
         lanes, names = Collector(), _catalog_names()
 
+    start = _cursor_load(len(feeds))
+    order = feeds[start:] + feeds[:start]
+    reached = len(order)
     with get_conn() as conn:
-        for n, url in enumerate(feeds):
+        for n, url in enumerate(order):
             if time.monotonic() > started + _FEEDS_UNTIL_S:
-                log.warning("%s: out of time; %d of %d feeds wait for the next run", SKILL_NAME, len(feeds) - n, len(feeds))
+                log.warning("%s: out of time; %d of %d feeds wait for the next run (it starts there)", SKILL_NAME,
+                            len(order) - n, len(order))
+                reached = n
                 break
             if pacer.stopped(url):
                 log.info("%s: skipped %s (its host answered 429 earlier in this run)", SKILL_NAME, redact_feed_url(url))
@@ -244,6 +273,7 @@ def main() -> None:
                 for it in items:
                     lanes.add_news({**it, "published": it["pubDate"]}, name, own_category=category)
 
+        _cursor_save((start + reached) % len(feeds))
         log.info("%s: %d new items written to 00-Inbox/rss/; feeds by kind %s", SKILL_NAME, written,
                  ", ".join(f"{k} {n}" for k, n in sorted(kinds.items())) or "none")
         if empty:

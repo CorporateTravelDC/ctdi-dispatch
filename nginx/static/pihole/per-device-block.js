@@ -33,10 +33,13 @@
     if (ip.includes(":")) return (ip.replace(/:+$/, "").split(":").pop() || "0").toLowerCase();
     return ip.split(".").pop();
   }
+  // 2026-12-30: an IPv6 address carries its device's IPv4 octet plus -v6 (dev-<tag>-84-v6), or -v6-<group> when
+  // the device has no IPv4 address (config/pihole/device-labels).
+  const LABEL_RE = /^dev-[0-9a-f]{10}-(?:[0-9]{1,3}(?:-v6)?|v6-[0-9a-f]{1,4})$/;
   // shown(ip, labels) -> the text for a device: its label, else dev-untagged-<last octet>. Never the address or name.
   function shown(ip, labels) {
     const l = labels && Object.prototype.hasOwnProperty.call(labels, ip) ? labels[ip] : "";
-    return /^dev-[0-9a-f]{10}-[0-9a-f]{1,4}$/.test(l) ? l : "dev-untagged-" + lastOctet(ip);
+    return LABEL_RE.test(l) ? l : "dev-untagged-" + lastOctet(ip);
   }
   // Tailnet addresses: IPv4 100.64.0.0/10 and Tailscale's IPv6 fd7a:115c:a1e0::/48, not inside a longer token.
   const TAILNET_RE = /(?<![0-9A-Za-z:]|[0-9A-Za-z]\.)(?:100\.(?:6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.(?:25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])\.(?:25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])|fd7a:115c:a1e0(?::[0-9a-fA-F]{0,4}){1,5})(?![0-9A-Za-z:]|\.[0-9A-Za-z])/g;

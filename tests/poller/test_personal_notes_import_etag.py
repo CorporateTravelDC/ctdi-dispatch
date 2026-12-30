@@ -87,7 +87,7 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setattr(pni, "SRC_USER", "operator")
     monkeypatch.setattr(pni, "SRC_PATH", "Notes")
     puts: list[str] = []
-    monkeypatch.setattr(pni.webdav_client, "put", lambda dest, content: puts.append(dest))
+    monkeypatch.setattr(pni.webdav_client, "put", lambda dest, content, **kw: puts.append(dest))
     monkeypatch.setattr(pni, "index_note", lambda *a, **k: None)
     conns: list[int] = []
 

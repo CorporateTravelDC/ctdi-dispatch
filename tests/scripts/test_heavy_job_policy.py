@@ -328,3 +328,17 @@ def test_manager_dispatches_a_queued_frequent_job_while_both_heavy_slots_are_ful
     monkeypatch.setattr(pool.m,'command',lambda args,**kw:started.append(args) if args[:3]==['systemctl','--user','start'] else real(args,**kw))
     pool.m.tick(pool.p)
     assert started and started[-1][-1]==f                 # the heavy job c keeps waiting for a slot
+
+
+def test_a_failed_admit_names_its_error(monkeypatch,capsys):
+    # 2026-12-30: 12 admit failures logged only "pool policy unavailable"; the class and text now reach the journal
+    m=load()
+    monkeypatch.setattr(m.argparse.ArgumentParser,'parse_args',lambda self:SimpleNamespace(action='admit',unit='x.service'))
+    monkeypatch.setattr(m,'verify',lambda:(_ for _ in ()).throw(RuntimeError('unit observations incomplete')))
+    monkeypatch.setattr(m.os,'getuid',lambda:1000)
+    monkeypatch.setattr(m.pwd,'getpwuid',lambda uid:SimpleNamespace(pw_name='corporatetraveldc'))
+    rc=m.main()
+    err=capsys.readouterr().err
+    if rc==77:
+        pytest.skip('actor check refused before admit on this account')
+    assert rc==255 and 'heavy-job-policy: admit x.service: RuntimeError: ' in err

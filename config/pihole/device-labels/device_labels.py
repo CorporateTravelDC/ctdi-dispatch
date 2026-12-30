@@ -6,7 +6,9 @@ Writes OUT (default /usr/share/nginx/html/ctdc-pihole/device-labels.json): {"lab
   - tag: the DNS leak watch's device tag (dev-<10 hex>, an HMAC under its tag key) of the device's Tailscale machine
     key, else its stable node ID, else its host name -- the same tag as config/uplink-meter/meter.py and the leak
     watch, so one device carries one tag everywhere. Without the key the tag is an unkeyed hash, as there.
-  - last octet: the last number of the IPv4 address, or the last group of an IPv6 address.
+  - last octet: the last number of the IPv4 address. An IPv6 address carries the same device's IPv4 octet plus
+    "-v6" (2026-12-30, operator: one device must read as one device, so dev-<tag>-84 and dev-<tag>-84-v6), and
+    "-v6-<last group>" only when the device has no IPv4 address. ::1 reads as the box's 127.0.0.1, so "-1-v6".
   - this box's loopback (127.0.0.1, ::1) carries the box's own tag.
 nginx serves OUT only to a signed-in Pi-hole session (auth_request to FTL /api/auth). Run by a timer every 15 min as
 root, because the tag key and `tailscale whois` need it. ASCII only. Identities never leave this process.
@@ -48,8 +50,10 @@ def last_octet(ip: str) -> str:
     return ip.rsplit(".", 1)[-1]
 
 
-def label(tag: str, ip: str) -> str:
-    return f"{tag}-{last_octet(ip)}"
+def label(tag: str, ip: str, v4_octet: str = "") -> str:
+    if ":" not in ip:
+        return f"{tag}-{last_octet(ip)}"
+    return f"{tag}-{v4_octet}-v6" if v4_octet else f"{tag}-v6-{last_octet(ip)}"
 
 
 def labels(status: dict, whois, key: bytes) -> dict:
@@ -69,10 +73,12 @@ def labels(status: dict, whois, key: bytes) -> dict:
         if not ident:
             continue
         tag = tag_of(ident, key)
-        if i == 0:
-            ips += ["127.0.0.1", "::1"]
+        v4 = next((last_octet(ip) for ip in ips if ":" not in ip), "")
         for ip in ips:
-            out[ip] = label(tag, ip)
+            out[ip] = label(tag, ip, v4)
+        if i == 0:
+            out["127.0.0.1"] = label(tag, "127.0.0.1")
+            out["::1"] = label(tag, "::1", "1")
     return out
 
 

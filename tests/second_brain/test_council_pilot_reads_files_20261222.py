@@ -117,3 +117,25 @@ def test_written_files_are_world_readable(tmp_path):
     p = tmp_path / "pilot" / "councils.ttl"
     P._atomic_write(str(p), "# synthetic\n")
     assert stat.S_IMODE(os.stat(p).st_mode) == 0o644
+
+
+def test_the_read_transaction_ends_before_any_file_read(index, check_status):
+    # 2026-12-30: file reads inside the open read transaction tripped the 60 s idle-in-transaction limit
+    import sqlite3
+    order = []
+
+    class Spy(sqlite3.Connection):
+        def commit(self):
+            order.append("commit")
+            return super().commit()
+
+    conn = sqlite3.connect(":memory:", factory=Spy)
+    index.backup(conn)
+    conn.row_factory = sqlite3.Row
+
+    def get(path):
+        order.append("read")
+        return None
+
+    P.extract(conn, None, check_status, getter=get, pause_s=0)
+    assert order[0] == "commit" and "read" in order

@@ -148,3 +148,66 @@ def test_load_bar_caps_and_falls_back(mirror, tmp_path, monkeypatch):
     _baseline(tmp_path, monkeypatch, 27.0)
     monkeypatch.setenv("HANDOFF_MIRROR_LOAD_MAX", "20")
     assert mirror._load_bar() == 20.0                       # an explicit setting wins
+
+
+# 2026-12-30: a run that hit the unit's 600 s limit saved nothing, so every later run redid the same work and
+# timed out again. Progress is now saved per file, a run stops at its own budget, and a WebDAV error keeps what is done.
+
+def _quiet(mirror, monkeypatch):
+    monkeypatch.setattr(mirror.os, "getloadavg", lambda: (0.0, 0, 0))
+    monkeypatch.setattr(mirror, "_propfind", lambda rel: [])
+
+
+def test_budget_stop_keeps_the_files_done_and_the_next_run_goes_on(mirror, monkeypatch):
+    _quiet(mirror, monkeypatch)
+    _drop(mirror._test_srv, "b-20261230-from-ctdc-agent-anthropic-claude-ea",
+          {f"n{i}.md": f"# note {i}\n".encode() for i in range(4)})
+    ticks = iter([0.0] + [0.0, 0.0, 500.0] + [500.0] * 50)          # start, two files fit, the third is over
+    monkeypatch.setattr(mirror.time, "monotonic", lambda: next(ticks))
+    assert mirror.main() == 0
+    first = [p for p in mirror._test_vault if p.endswith(".md") and "/b-20261230-" in p]
+    assert len(first) == 2
+    monkeypatch.setattr(mirror.time, "monotonic", lambda: 0.0)
+    assert mirror.main() == 0
+    assert len([p for p in mirror._test_vault if p.endswith(".md") and "/b-20261230-" in p]) == 4
+
+
+def test_webdav_error_keeps_progress_and_fails_only_with_none(mirror, monkeypatch):
+    _quiet(mirror, monkeypatch)
+    _drop(mirror._test_srv, "e-20261230-from-ctdc-agent-anthropic-claude-ea", {"a.md": b"# a\n", "b.md": b"# b\n"})
+    real = mirror.webdav_client.put_create_only
+    calls = []
+
+    def flaky(path, content, content_type="text/markdown"):
+        calls.append(path)
+        if len(calls) == 2:
+            raise mirror.requests.ReadTimeout("synthetic")
+        return real(path, content, content_type)
+
+    monkeypatch.setattr(mirror.webdav_client, "put_create_only", flaky)
+    assert mirror.main() == 0                                          # one file done: a partial run, not a failure
+    st = mirror._load_state()
+    assert len(st["out"]) == 1
+    monkeypatch.setattr(mirror.webdav_client, "put_create_only",
+                        lambda *a, **k: (_ for _ in ()).throw(mirror.requests.ConnectionError("synthetic")))
+    _drop(mirror._test_srv, "f-20261230-from-ctdc-agent-anthropic-claude-ea", {"c.md": b"# c\n"})
+    assert mirror.main() == 1                                          # nothing done at all: the operator hears
+
+
+def test_mkdirs_asks_each_folder_once(monkeypatch):
+    import sys
+    sys.path.insert(0, str(SCRIPT.parents[1] / "src"))
+    monkeypatch.setenv("NEXTCLOUD_ADMIN_USER", os.environ.get("NEXTCLOUD_ADMIN_USER", "example"))
+    from second_brain import webdav_client as w
+    asked = []
+    monkeypatch.setattr(w, "_FOLDERS_SEEN", {})
+    monkeypatch.setattr(w, "mkcol", lambda rel: asked.append(rel) or (405 if rel != "a/b/x" else 500))
+    w.mkdirs("a/b/c")
+    w.mkdirs("a/b/d")
+    w.mkdirs("a/b/x")
+    w.mkdirs("a/b/x")
+    assert asked == ["a", "a/b", "a/b/c", "a/b/d", "a/b/x", "a/b/x"]   # a failed answer is asked again
+    now = w.time.monotonic()
+    monkeypatch.setattr(w.time, "monotonic", lambda: now + w._FOLDER_TTL_S + 1)
+    w.mkdirs("a")
+    assert asked[-1] == "a"                                            # after the TTL a folder is asked again

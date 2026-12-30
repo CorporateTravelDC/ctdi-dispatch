@@ -88,12 +88,12 @@ def test_labels_key_on_machine_key_and_add_the_last_octet():
     who = {"100.64.0.11": mk}
     lab = dl.labels(status, lambda ip: who.get(ip, ""), b"\x00" * 32)
     t_phone = dl.tag_of(mk, b"\x00" * 32)
-    assert lab["100.64.0.11"] == t_phone + "-11" and lab["2001:db8::b"] == t_phone + "-b"
+    assert lab["100.64.0.11"] == t_phone + "-11" and lab["2001:db8::b"] == t_phone + "-11-v6"   # one device, one number
     assert lab["100.64.0.12"] == dl.tag_of("laptop-made-up", b"\x00" * 32) + "-12"
     box = lab["100.64.0.1"].rsplit("-", 1)[0]
-    assert lab["127.0.0.1"] == box + "-1" and lab["::1"] == box + "-1"
+    assert lab["127.0.0.1"] == box + "-1" and lab["::1"] == box + "-1-v6" and lab["2001:db8::1"] == box + "-1-v6"
     for v in lab.values():
-        assert re.fullmatch(r"dev-[0-9a-f]{10}-[0-9a-f]{1,4}", v), v
+        assert re.fullmatch(r"dev-[0-9a-f]{10}-(?:[0-9]{1,3}(?:-v6)?|v6-[0-9a-f]{1,4})", v), v
         assert "made-up" not in v and "100.64" not in v
 
 
@@ -132,3 +132,11 @@ def test_every_tailnet_address_in_text_becomes_its_label():
                    "dev-untagged-b", "192.0.2.10", "1100.64.0.11", "100.64.0.11.example", "v100.64.0.1",
                    "198.51.100.7", "203.0.113.5", "dev-0123456789-11", "Client dev-0123456789-11.",
                    "(dev-untagged-12)"]
+
+
+def test_ipv6_only_device_keeps_its_group():
+    # 2026-12-30: with no IPv4 address there is no octet to borrow
+    status = {"Self": {"HostName": "box-made-up", "ID": "1", "TailscaleIPs": ["100.64.0.1"]},
+              "Peer": {"a": {"HostName": "tablet-made-up", "TailscaleIPs": ["2001:db8::c"]}}}
+    lab = dl.labels(status, lambda ip: "", b"\x00" * 32)
+    assert lab["2001:db8::c"] == dl.tag_of("tablet-made-up", b"\x00" * 32) + "-v6-c"

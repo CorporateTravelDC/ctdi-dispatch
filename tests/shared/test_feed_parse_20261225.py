@@ -191,6 +191,7 @@ def _run(monkeypatch, tmp_path, enabled: str, feeds: dict):
     monkeypatch.setattr(mod, "get_conn", lambda: contextlib.nullcontext(None))
     monkeypatch.setattr(mod, "index_note", lambda *a, **k: None)
     monkeypatch.setattr(mod, "HostPacer", lambda: HostPacer(gap_s=0))
+    monkeypatch.setattr(mod, "_CURSOR", tmp_path / "cursor.json")     # never the box's real cursor
     monkeypatch.setenv("NEWS_LANES_ENABLED", enabled)
     mod.main()
     return vault, news_lanes
@@ -267,3 +268,34 @@ def test_every_catalog_feed_is_one_the_reader_can_take():
 def test_second_brain_rss_parses_atom_through_its_own_entry_point(monkeypatch):
     items = _skill(monkeypatch)._parse_rss_items(ATOM_YT)
     assert len(items) == 2 and items[0]["pubDate"] == "2026-12-24T10:00:00+00:00" and items[0]["kind"] == "atom"
+
+
+def test_the_next_run_starts_at_the_first_feed_not_reached(monkeypatch, tmp_path):
+    # 2026-12-30: each run began at feed 0, so the tail past the soft cut was never read
+    import contextlib
+
+    import httpx
+    mod = _skill(monkeypatch)
+    feeds = [f"https://f{i}.example.com/x" for i in range(5)]
+    seen = []
+    clock = {"t": 0.0}
+
+    def fetch(url):
+        seen.append(url)
+        clock["t"] += 100.0
+        return httpx.Response(200, content=b"<rss><channel></channel></rss>", request=httpx.Request("GET", url))
+
+    monkeypatch.setattr(mod, "_feed_urls", lambda: list(feeds))
+    monkeypatch.setattr(mod, "_fetch", fetch)
+    monkeypatch.setattr(mod, "get_conn", lambda: contextlib.nullcontext(None))
+    monkeypatch.setattr(mod, "HostPacer", lambda: HostPacer(gap_s=0))
+    monkeypatch.setattr(mod, "_CURSOR", tmp_path / "cursor.json")
+    monkeypatch.setattr(mod, "_FEEDS_UNTIL_S", 250)
+    monkeypatch.setattr(mod.time, "monotonic", lambda: clock["t"])
+    monkeypatch.setenv("NEWS_LANES_ENABLED", "0")
+    mod.main()
+    assert seen == feeds[:3]                                   # 0, 100, 200 s fit; the 4th check is at 300 s
+    seen.clear()
+    clock["t"] = 0.0
+    mod.main()
+    assert seen[:2] == feeds[3:5] and seen[2] == feeds[0]      # it goes on at f3, then wraps

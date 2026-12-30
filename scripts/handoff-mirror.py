@@ -37,6 +37,7 @@ import os
 import re
 import urllib.parse
 import sys
+import time
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
@@ -68,6 +69,21 @@ LOAD_MAX = float(os.getenv("HANDOFF_MIRROR_LOAD_MAX", "24"))
 # baseline like the relay gate (scripts/load-baseline.py: median_24h + 6, never under 24, capped at 34) and falls
 # back to 24 when the baseline is missing, stale or thin.
 LOAD_HEADROOM, LOAD_CAP = 6.0, 34.0
+# 2026-12-30: the unit stops a run at TimeoutStartSec=600, and the state was saved only at the end, so a run that
+# timed out recorded nothing and every later run redid the same work and timed out again (no mirror 12-28 21:54Z to
+# 12-30). Now the state is saved after each file, a run stops itself at BUDGET_S, well under the unit limit, and a
+# WebDAV error ends the run with what is done kept. The next run goes on from there.
+BUDGET_S = float(os.getenv("HANDOFF_MIRROR_BUDGET_S", "420"))
+_T0: list[float | None] = [None]
+
+
+class OutOfTime(Exception):
+    """The run budget is spent: stop, keep what is done."""
+
+
+def _check_budget() -> None:
+    if _T0[0] is not None and time.monotonic() - _T0[0] >= BUDGET_S:
+        raise OutOfTime()
 BASELINE_SCRIPT = Path(__file__).with_name("load-baseline.py")
 # Start line: files older than this are not mirrored (the 2026-11-03 one-time Codex mirror already
 # covered the backlog; contributions are named <UTC>-<slug>.md, so the IN side compares names).
@@ -127,10 +143,11 @@ def out_candidates() -> list[tuple[str, Path]]:
     return found
 
 
-def mirror_out(state: dict, today: str) -> list[dict]:
+def mirror_out(state: dict, today: str, rows: list[dict] | None = None) -> list[dict]:
     done = state.setdefault("out", {})
-    rows: list[dict] = []
+    rows = [] if rows is None else rows
     for label, f in out_candidates():
+        _check_budget()
         try:
             b = f.read_bytes()
         except OSError as e:
@@ -178,6 +195,7 @@ def mirror_out(state: dict, today: str) -> list[dict]:
             row["mirrored"] = "on the box only"
         rows.append(row)
         done[key] = row["mirrored"]
+        _save_state(state)
     return rows
 
 
@@ -243,12 +261,13 @@ def in_candidates() -> list[tuple[str, str, str]]:
     return found
 
 
-def mirror_in(state: dict) -> list[dict]:
+def mirror_in(state: dict, rows: list[dict] | None = None) -> list[dict]:
     done = state.setdefault("in", {})
-    rows = []
+    rows = [] if rows is None else rows
     for acct, task, vpath in in_candidates():
         if vpath in done:
             continue
+        _check_budget()
         b = webdav_client.get(f"{webdav_client.BUSINESS_ROOT}/{vpath}")
         if b is None:
             continue
@@ -261,6 +280,7 @@ def mirror_in(state: dict) -> list[dict]:
             os.replace(tmp, dest)
         rows.append({"vault": vpath, "file": str(dest), "sha256": _sha(b), "bytes": len(b)})
         done[vpath] = _sha(b)
+        _save_state(state)
     return rows
 
 
@@ -298,15 +318,37 @@ def main() -> int:
     if load1 >= bar:
         log.info("%s: load1 %.1f >= %.1f, skipped this run", SKILL, load1, bar)
         return 0
+    _T0[0] = time.monotonic()
     state = _load_state()
     today = _now().strftime("%Y-%m-%d")
-    out_rows = mirror_out(state, today)
-    write_out_index(out_rows, today)
-    in_rows = mirror_in(state)
+    out_rows: list[dict] = []
+    in_rows: list[dict] = []
+    stopped = ""
+    try:
+        mirror_out(state, today, out_rows)
+    except OutOfTime:
+        stopped = "out of time in OUT"
+    except requests.RequestException as e:
+        stopped = f"WebDAV error in OUT ({type(e).__name__})"
+    try:
+        write_out_index(out_rows, today)
+    except requests.RequestException as e:
+        stopped = stopped or f"WebDAV error in the OUT index ({type(e).__name__})"
+    if not stopped:
+        try:
+            mirror_in(state, in_rows)
+        except OutOfTime:
+            stopped = "out of time in IN"
+        except requests.RequestException as e:
+            stopped = f"WebDAV error in IN ({type(e).__name__})"
     write_in_index(in_rows)
     _save_state(state)
-    log.info("%s: OUT %d new (%d mirrored as text), IN %d new", SKILL, len(out_rows),
-             sum(1 for r in out_rows if str(r["mirrored"]).startswith(OUT_ROOT)), len(in_rows))
+    log.info("%s: OUT %d new (%d mirrored as text), IN %d new, %.0f s%s", SKILL, len(out_rows),
+             sum(1 for r in out_rows if str(r["mirrored"]).startswith(OUT_ROOT)), len(in_rows),
+             time.monotonic() - _T0[0], f"; stopped: {stopped}, the next run goes on" if stopped else "")
+    # a WebDAV error with no progress at all is a failure the operator should hear about; a partial run is not
+    if stopped.startswith("WebDAV") and not out_rows and not in_rows:
+        return 1
     return 0
 
 

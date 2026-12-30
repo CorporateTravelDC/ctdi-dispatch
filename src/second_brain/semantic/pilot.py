@@ -303,6 +303,10 @@ def extract(conn, councils: set[str] | None = None, check_status: dict | None = 
         else:
             rows.append((path, r["content"]))
             read["from_index"] += 1
+    # 2026-12-30: end the read transaction before the file reads. The streamed SELECT opened one, and up to max_fetch
+    # WebDAV reads with pauses then kept it idle past the platform's 60 s idle_in_transaction_session_timeout, so
+    # Postgres ended the session and every pilot since 12-25 failed at the commit (IdleInTransactionSessionTimeout).
+    conn.commit()
     if missing:
         getter = getter or _default_getter()
         for i, path in enumerate(missing):

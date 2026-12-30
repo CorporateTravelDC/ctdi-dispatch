@@ -32,6 +32,7 @@ both). Now raises immediately at import if the env var isn't set, rather than
 guessing which account you meant.
 """
 import os
+import time
 import urllib.parse
 from xml.etree import ElementTree as ET
 
@@ -158,13 +159,26 @@ def mkcol(rel_path: str) -> int:
     return r.status_code
 
 
+# 2026-12-30: folders this process made (201) or found (405) in the last _FOLDER_TTL_S seconds. mkdirs sent one
+# MKCOL for every ancestor of every file, about 8 a vault note; under load Nextcloud took seconds each, and the
+# handoff mirror spent its 600 s limit on MKCOLs. Any other answer is asked again. The TTL keeps a long-lived
+# process (the web service) from trusting a folder that someone has since removed.
+_FOLDER_TTL_S = 600.0
+_FOLDERS_SEEN: dict[str, float] = {}
+
+
 def mkdirs(rel_path: str) -> None:
     """Create every ancestor folder of rel_path that doesn't already exist."""
     parts = rel_path.strip("/").split("/")
     acc: list[str] = []
     for part in parts:
         acc.append(part)
-        mkcol("/".join(acc))
+        folder = "/".join(acc)
+        seen = _FOLDERS_SEEN.get(folder)
+        if seen is not None and time.monotonic() - seen < _FOLDER_TTL_S:
+            continue
+        if mkcol(folder) in (201, 405):
+            _FOLDERS_SEEN[folder] = time.monotonic()
 
 
 # 2026-12-23 (operator: every file the platform writes carries the front-matter title rule): a Markdown note
