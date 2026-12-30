@@ -69,6 +69,17 @@
    }
   },
   {
+   "term": "ADVZY",
+   "expansion": "Advisory",
+   "definition": "A numbered notice from the ATCSCC about traffic programs, routes and the plan for the day. The numbers start again each UTC day.",
+   "scope": "aviation",
+   "aliases": [],
+   "source": {
+    "cite": "FAA JO 7340.2 Contractions, ADVZY: advisory",
+    "url": "https://www.faa.gov/air_traffic/publications/atpubs/cnt_html/chap2_section_1.html"
+   }
+  },
+  {
    "term": "ADX",
    "expansion": "Aeronautical Data Exchange",
    "definition": "The FAA portal through which data providers, for example the LADD program, grant memberships to their data.",
@@ -255,6 +266,19 @@
    }
   },
   {
+   "term": "ATIS",
+   "expansion": "Automatic Terminal Information Service",
+   "definition": "The continuous recorded broadcast of weather, runways and other routine airport information. D-ATIS is the same information sent as text by datalink.",
+   "scope": "aviation",
+   "aliases": [
+    "D-ATIS"
+   ],
+   "source": {
+    "cite": "FAA Pilot/Controller Glossary, AUTOMATIC TERMINAL INFORMATION SERVICE",
+    "url": "https://www.faa.gov/air_traffic/publications/atpubs/pcg_html/glossary-a.html#pcg-automatic-terminal-information-service"
+   }
+  },
+  {
    "term": "AWC",
    "expansion": "Aviation Weather Center",
    "definition": "The NWS center that publishes METARs, TAFs and SIGMETs.",
@@ -331,6 +355,17 @@
    }
   },
   {
+   "term": "capping",
+   "expansion": "capping (traffic management initiative)",
+   "definition": "A traffic tool that keeps departures below their requested altitude until they are clear of a busy or blocked airspace.",
+   "scope": "aviation",
+   "aliases": [],
+   "source": {
+    "cite": "FAA JO 7210.3, 18-7-4 Types of TMIs, Capping",
+    "url": "https://www.faa.gov/air_traffic/publications/atpubs/foa_html/chap18_section_7.html"
+   }
+  },
+  {
    "term": "CardDAV",
    "expansion": "vCard Extensions to WebDAV",
    "definition": "The standard protocol for address books on a server. Nextcloud Contacts uses it.",
@@ -339,6 +374,17 @@
    "source": {
     "cite": "IETF RFC 6352, CardDAV: vCard Extensions to WebDAV",
     "url": "https://www.rfc-editor.org/rfc/rfc6352"
+   }
+  },
+  {
+   "term": "CDR",
+   "expansion": "Coded Departure Route",
+   "definition": "A coded route between two airports that the FAA and the airlines agree in advance. Traffic managers use it to move flights around severe weather or another constraint.",
+   "scope": "aviation",
+   "aliases": [],
+   "source": {
+    "cite": "FAA JO 7210.3, 18-19 Coded Departure Routes",
+    "url": "https://www.faa.gov/air_traffic/publications/atpubs/foa_html/chap18_section_19.html"
    }
   },
   {
@@ -539,6 +585,17 @@
    }
   },
   {
+   "term": "diversion recovery",
+   "expansion": "diversion recovery (ATCSCC initiative)",
+   "definition": "An ATCSCC initiative that gives diverted flights priority, so that they get no more delay on the way to their first destination.",
+   "scope": "aviation",
+   "aliases": [],
+   "source": {
+    "cite": "FAA JO 7210.3, 18-4-5 Diversion Recovery",
+    "url": "https://www.faa.gov/air_traffic/publications/atpubs/foa_html/chap18_section_4.html"
+   }
+  },
+  {
    "term": "DWD",
    "expansion": "Deutscher Wetterdienst",
    "definition": "The national weather service of Germany.",
@@ -560,7 +617,7 @@
   {
    "term": "EDCT",
    "expansion": "Expect Departure Clearance Time",
-   "definition": "The takeoff time that a ground delay program assigns to a flight that it holds.",
+   "definition": "The takeoff time that a ground delay program assigns to a flight that it holds. The P/CG phraseology says expect, and operations say estimated departure clearance time.",
    "scope": "aviation",
    "aliases": [],
    "source": {
@@ -800,6 +857,14 @@
    "source": null
   },
   {
+   "term": "GDELT",
+   "expansion": "Global Database of Events",
+   "definition": "A public index of world news articles, updated every few minutes. The news lanes read its article list and cite it with a link.",
+   "scope": "platform",
+   "aliases": [],
+   "source": null
+  },
+  {
    "term": "GDP",
    "expansion": "Ground Delay Program",
    "definition": "A traffic program that holds flights at their origins and assigns EDCTs.",
@@ -909,6 +974,17 @@
    }
   },
   {
+   "term": "holding",
+   "expansion": "holding (hold procedure)",
+   "definition": "A set pattern that keeps an aircraft inside a given airspace while it waits for a further clearance.",
+   "scope": "aviation",
+   "aliases": [],
+   "source": {
+    "cite": "FAA Pilot/Controller Glossary, HOLD PROCEDURE",
+    "url": "https://www.faa.gov/air_traffic/publications/atpubs/pcg_html/glossary-h.html#pcg-hold-procedure"
+   }
+  },
+  {
    "term": "HOT update",
    "expansion": "Heap-Only Tuple update",
    "definition": "A PostgreSQL row update that does not write to indexes when no indexed column changes.",
@@ -917,6 +993,17 @@
    "source": {
     "cite": "PostgreSQL 16 documentation, Heap-Only Tuples (HOT)",
     "url": "https://www.postgresql.org/docs/16/storage-hot.html"
+   }
+  },
+  {
+   "term": "hotline",
+   "expansion": "hotline (ATCSCC conference line)",
+   "definition": "A conference line that the ATCSCC opens with facilities and airlines when an event needs live coordination.",
+   "scope": "aviation",
+   "aliases": [],
+   "source": {
+    "cite": "FAA JO 7210.3, 18-5 Coordination, Hotlines",
+    "url": "https://www.faa.gov/air_traffic/publications/atpubs/foa_html/chap18_section_5.html"
    }
   },
   {
@@ -988,6 +1075,16 @@
     "cite": "IETF RFC 792, Internet Control Message Protocol",
     "url": "https://www.rfc-editor.org/rfc/rfc792"
    }
+  },
+  {
+   "term": "impacting condition",
+   "expansion": "impacting condition (reason code)",
+   "definition": "The cause printed on a ground stop or a traffic program, such as weather, volume, equipment or runway.",
+   "scope": "aviation",
+   "aliases": [
+    "reason code"
+   ],
+   "source": null
   },
   {
    "term": "IN",
@@ -1081,6 +1178,14 @@
     "cite": "FAA, Limiting Aircraft Data Displayed (LADD) program",
     "url": "https://www.faa.gov/pilots/ladd"
    }
+  },
+  {
+   "term": "link status",
+   "expansion": "SWIM link status (system-status messages)",
+   "definition": "The messages in which the FAA reports the health of its own data links and services on SWIM. A burst of link failures across many facilities is a watch signal.",
+   "scope": "aviation",
+   "aliases": [],
+   "source": null
   },
   {
    "term": "LLM",
@@ -1411,6 +1516,17 @@
    }
   },
   {
+   "term": "operations plan",
+   "expansion": "Operations Plan (OP)",
+   "definition": "The daily plan of the ATCSCC for the NAS, made with facilities, airlines and forecasters. It goes out as an advisory and changes through the day.",
+   "scope": "aviation",
+   "aliases": [],
+   "source": {
+    "cite": "FAA JO 7210.3, 18-21 Operations Plan",
+    "url": "https://www.faa.gov/air_traffic/publications/atpubs/foa_html/chap18_section_21.html"
+   }
+  },
+  {
    "term": "OSM",
    "expansion": "OpenStreetMap",
    "definition": "The open map that supplies tiles and Overpass geometry (FBO polygons, aeroways) to the map and the geofencing. OSM sees only the site origin.",
@@ -1526,9 +1642,25 @@
    }
   },
   {
+   "term": "possible and probable",
+   "expansion": "possible and probable (operations plan terms)",
+   "definition": "The two levels of confidence in the operations plan for a stop or a traffic program. A possible item can become probable or drop off.",
+   "scope": "aviation",
+   "aliases": [],
+   "source": null
+  },
+  {
    "term": "POTUS",
    "expansion": "President of the United States",
    "definition": "Presidential movement drives the VIP pushes with the highest priority.",
+   "scope": "aviation",
+   "aliases": [],
+   "source": null
+  },
+  {
+   "term": "program over-delivery",
+   "expansion": "program over-delivery",
+   "definition": "More aircraft arrive in an hour than a GDP allows. It shows that the program is in place but does not hold.",
    "scope": "aviation",
    "aliases": [],
    "source": null
@@ -1567,6 +1699,19 @@
    "scope": "aviation",
    "aliases": [],
    "source": null
+  },
+  {
+   "term": "release time",
+   "expansion": "release time (departure release)",
+   "definition": "A departure time that ATC gives a flight so that it joins the traffic stream. TBFM can schedule it, or controllers can coordinate each one.",
+   "scope": "aviation",
+   "aliases": [
+    "departure release"
+   ],
+   "source": {
+    "cite": "FAA Pilot/Controller Glossary, RELEASE TIME",
+    "url": "https://www.faa.gov/air_traffic/publications/atpubs/pcg_html/glossary-r.html#pcg-release-time"
+   }
   },
   {
    "term": "REST",
@@ -1670,6 +1815,14 @@
    "source": null
   },
   {
+   "term": "SEC",
+   "expansion": "Securities and Exchange Commission",
+   "definition": "The US federal regulator of securities markets and of the firms that work in them.",
+   "scope": "finance",
+   "aliases": [],
+   "source": null
+  },
+  {
    "term": "SFTP",
    "expansion": "SSH File Transfer Protocol",
    "definition": "File transfer over SSH.",
@@ -1700,6 +1853,17 @@
    "source": {
     "cite": "NIST CSRC Glossary, Subscriber Identity Module (SIM)",
     "url": "https://csrc.nist.gov/glossary/term/subscriber_identity_module"
+   }
+  },
+  {
+   "term": "SIR",
+   "expansion": "System Impact Report",
+   "definition": "A report of a planned outage, project or event that can reduce capacity, such as a runway closure. The operations plan lists the current SIRs.",
+   "scope": "aviation",
+   "aliases": [],
+   "source": {
+    "cite": "FAA JO 7210.3, 18-5-13 Electronic System Impact Reports (FAA JO 7340.2 uses SIR for snow and ice on runway, a different term)",
+    "url": "https://www.faa.gov/air_traffic/publications/atpubs/foa_html/chap18_section_5.html"
    }
   },
   {
@@ -1812,6 +1976,17 @@
    }
   },
   {
+   "term": "SWAP",
+   "expansion": "Severe Weather Avoidance Plan",
+   "definition": "A set of reroutes that an ARTCC prepares for an area where severe weather often blocks the usual routes.",
+   "scope": "aviation",
+   "aliases": [],
+   "source": {
+    "cite": "FAA JO 7210.3, 18-16 Severe Weather Avoidance Plan (SWAP)",
+    "url": "https://www.faa.gov/air_traffic/publications/atpubs/foa_html/chap18_section_16.html"
+   }
+  },
+  {
    "term": "SWIM",
    "expansion": "System Wide Information Management",
    "definition": "The FAA data distribution system. It is the authority of the platform for OOOI, tails and ETAs.",
@@ -1902,6 +2077,28 @@
    }
   },
   {
+   "term": "TMI",
+   "expansion": "Traffic Management Initiative",
+   "definition": "A tool that the FAA uses to balance traffic with capacity, such as a ground stop, a GDP, a reroute or miles in trail.",
+   "scope": "aviation",
+   "aliases": [],
+   "source": {
+    "cite": "FAA JO 7210.3, 18-7 Traffic Management Initiatives",
+    "url": "https://www.faa.gov/air_traffic/publications/atpubs/foa_html/chap18_section_7.html"
+   }
+  },
+  {
+   "term": "TRACON",
+   "expansion": "Terminal Radar Approach Control",
+   "definition": "The facility that controls aircraft near one or more airports as they climb out, come in to land or pass through.",
+   "scope": "aviation",
+   "aliases": [],
+   "source": {
+    "cite": "FAA Pilot/Controller Glossary, RADAR APPROACH CONTROL FACILITY (FAA JO 7340.2 contraction TRACON: terminal radar approach control facility)",
+    "url": "https://www.faa.gov/air_traffic/publications/atpubs/pcg_html/glossary-r.html#pcg-radar-approach-control-facility"
+   }
+  },
+  {
    "term": "TTL",
    "expansion": "Time To Live",
    "definition": "The time that a cached value or an approval stays valid.",
@@ -1919,6 +2116,19 @@
    "scope": "aviation",
    "aliases": [],
    "source": null
+  },
+  {
+   "term": "tunneling",
+   "expansion": "tunneling (traffic management initiative)",
+   "definition": "A traffic tool that starts the descent of arrivals before the normal point, to keep them clear of airspace or traffic constraints.",
+   "scope": "aviation",
+   "aliases": [
+    "tunnelling"
+   ],
+   "source": {
+    "cite": "FAA JO 7210.3, 18-7-4 Types of TMIs, Tunneling",
+    "url": "https://www.faa.gov/air_traffic/publications/atpubs/foa_html/chap18_section_7.html"
+   }
   },
   {
    "term": "U2F",
