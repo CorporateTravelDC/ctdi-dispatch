@@ -387,6 +387,26 @@ _RSS_CATALOG: dict[str, list[dict]] = {
         {"name": "Rigzone",                    "url": "https://www.rigzone.com/news/rss/rigzone_latest.aspx"},
         {"name": "Hellenic Shipping News",     "url": "https://www.hellenicshippingnews.com/feed/"},
     ],
+    # 2026-12-30 (operator): natural hazards, the ground and sky events that close roads, airports and ports:
+    # earthquakes, volcanic eruptions and ash, severe weather, wildfire, solar storms. Channel ids from each channel
+    # page's canonical link; each feed checked from this Pi 2026-12-30 (15 items each). Stefan Burns posts about four
+    # times a week. The clips channel's newest item is 2026-09-24 (operator: add it too). The Field Report is an
+    # independent hazards news channel, not one of Mentour's.
+    "natural_hazards": [
+        {"name": "Stefan Burns (YouTube)",
+         "url": "https://www.youtube.com/feeds/videos.xml?channel_id=UCGutiiMqD6jEy6J9hNdNniA"},
+        {"name": "Stefan Burns Clips (YouTube)",
+         "url": "https://www.youtube.com/feeds/videos.xml?channel_id=UCz6nw2h7hRqFk4mNLBibGmw"},
+        {"name": "The Field Report (YouTube)",
+         "url": "https://www.youtube.com/feeds/videos.xml?channel_id=UCKo4BH0r4lkHxHTr0QO2I5w"},
+    ],
+    # 2026-12-30 (operator): a general science tab, named for the core genre of its first channel. Smarter Every Day
+    # (science and engineering explainers, often on aviation, the Coast Guard and nuclear power). Channel id from the
+    # channel page's canonical link; feed checked from this Pi 2026-12-30 (15 items, newest 2026-12-19).
+    "science_engineering": [
+        {"name": "Smarter Every Day (YouTube)",
+         "url": "https://www.youtube.com/feeds/videos.xml?channel_id=UC6107grRI4m0o2-emgoDnAA"},
+    ],
     "industry_legal": [
         # Not FMCSA's rss.xml: that feed is a list of process agents, mostly people's names. The newsroom page is read
         # instead (its items carry no date).
@@ -530,6 +550,13 @@ _CONCEPT_ALIASES: dict[str, set[str]] = {
         "energytransition", "energy", "cleanenergy", "renewables", "renewableenergy", "nuclear", "nuclearenergy",
         "smr", "smrs", "smallmodularreactors", "natrium", "natrum",   # "natrum": speech-to-text form of Natrium
         "hydrogen", "saf", "sustainableaviationfuel", "sustainableaviationfuels", "datacenterpower", "oilandgas"},
+    "natural_hazards": {
+        "naturalhazards", "naturalhazard", "hazards", "naturaldisasters", "naturaldisaster",
+        "earthquake", "earthquakes", "seismic", "volcano", "volcanoes", "volcanic", "eruption", "eruptions",
+        "geophysics", "geohazards", "spaceweather", "solarstorm", "solarstorms", "severeweather"},
+    "science_engineering": {
+        "scienceengineering", "science", "sciences", "engineering", "physics", "scienceexplainers",
+        "sciencevideo", "stem"},
     "executive_protection": {
         "executiveprotection", "ep", "closeprotection", "protectivedetail",
         "counteruas", "counteruav", "cuas"},

@@ -1,6 +1,6 @@
 {
   "$schema_note": "Hand-authored, human-reviewed source of truth for the second-brain semantic layer. Plain JSON on purpose: PyYAML is installed on the host but is NOT a declared dependency of this repo and is not guaranteed inside the skill/web containers, and CLAUDE.md already establishes JSON-not-YAML as house style for declarative registries (watchlists). Rationale that would otherwise be a YAML comment is carried as real `definition` / `scope_note` / `rationale` FIELDS instead, so it survives into every export (SKOS definitions, the LLM context pack) rather than being lost at parse time.",
-  "version": "1.6.0",
+  "version": "1.7.0",
   "namespace": "https://example.com/ns/second-brain/",
   "prefix": "sb",
   "governance": {
@@ -49,6 +49,11 @@
         "version": "1.6.0",
         "date": "2026-12-26",
         "change": "Additive only: one new domain concept, `energy_transition` (Energy and the Energy Transition), for the new energy_transition RSS category in shared/rss_catalog.py (operator 2026-12-26, research lane H: nuclear including small modular reactors and Natrium, solar and other renewables, hydrogen, and how each applies to EVs, eVTOLs and aviation, data centres, and oil, fuel and shipping, with a lean into luxury and maritime). Related links to aviation, advanced_air_mobility, trains_yachts, concierge_luxury_travel and autonomy_tech_capital. No existing concept id, alt_label, pref_label or assignment rule was changed or removed."
+      },
+      {
+        "version": "1.7.0",
+        "date": "2026-12-30",
+        "change": "Additive only: two new domain concepts, `natural_hazards` (Natural Hazards), for the new natural_hazards RSS category in shared/rss_catalog.py (operator 2026-12-30: Stefan Burns, Stefan Burns Clips and The Field Report on YouTube), related to transport_patterns, aviation and trains_yachts; and `science_engineering` (Science and Engineering), for the new science_engineering RSS category (operator 2026-12-30: a general tab named for the core genre, first channel Smarter Every Day), related to aviation and energy_transition. No existing concept id, alt_label, pref_label or assignment rule was changed or removed."
       }
     ]
   },
@@ -785,6 +790,76 @@
       ],
       "observed_as": {
         "rss_category": "energy_transition"
+      }
+    },
+    {
+      "id": "natural_hazards",
+      "facet": "domain",
+      "pref_label": "Natural Hazards",
+      "definition": "Ground, sea and sky events that close or slow roads, airports, rail and ports: earthquakes, volcanic eruptions and ash, severe weather, wildfire, floods and solar storms, with the warnings and forecasts for them.",
+      "scope_note": "Added 2026-12-30 (operator). Fed by the natural_hazards RSS category: commentary and news channels on YouTube. Their claims are commentary, not an official warning; an official NWS, USGS or VAAC source wins. The platform's own weather and facility impact stays in transport_patterns.",
+      "alt_labels": [
+        "natural_hazards",
+        "naturalhazards",
+        "natural hazards",
+        "natural disasters",
+        "earthquake",
+        "earthquakes",
+        "seismic",
+        "volcano",
+        "volcanoes",
+        "volcanic eruption",
+        "geohazards",
+        "space weather",
+        "solar storm",
+        "severe weather",
+        "eruption",
+        "eruptions",
+        "geophysics",
+        "hazards",
+        "naturaldisaster",
+        "naturaldisasters",
+        "naturalhazard",
+        "severeweather",
+        "solarstorm",
+        "solarstorms",
+        "spaceweather",
+        "volcanic"
+      ],
+      "related": [
+        "transport_patterns",
+        "aviation",
+        "trains_yachts"
+      ],
+      "observed_as": {
+        "rss_category": "natural_hazards"
+      }
+    },
+    {
+      "id": "science_engineering",
+      "facet": "domain",
+      "pref_label": "Science and Engineering",
+      "definition": "General science and engineering: how machines, materials and natural systems work, explained for a wide audience, including aircraft, ships, power plants and weather instruments.",
+      "scope_note": "Added 2026-12-30 (operator). A general tab named for the core genre of its first channel, Smarter Every Day. Fed by the science_engineering RSS category. A piece that is mainly about aviation, energy or hazards also matches that narrower concept.",
+      "alt_labels": [
+        "science_engineering",
+        "scienceengineering",
+        "science and engineering",
+        "science",
+        "engineering",
+        "physics",
+        "stem",
+        "sciences",
+        "scienceexplainers",
+        "sciencevideo"
+      ],
+      "related": [
+        "aviation",
+        "energy_transition",
+        "natural_hazards"
+      ],
+      "observed_as": {
+        "rss_category": "science_engineering"
       }
     },
     {

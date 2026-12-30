@@ -359,7 +359,7 @@ No `/api/v1/feeds` row.
 
 | Source | Reader | Goes to |
 |---|---|---|
-| ~~119 feeds in 15 categories~~ 143 feeds in 16 categories on 2026-12-26 (`src/shared/rss_catalog.py`), plus the feeds that a user adds | `shared.feed_parse` | Intel tab, vault `00-Inbox/rss/` |
+| ~~119 feeds in 15 categories~~ ~~143 feeds in 16 categories on 2026-12-26~~ 147 feeds in 18 categories on 2026-12-30 (`src/shared/rss_catalog.py`; `natural_hazards` and `science_engineering` added), plus the feeds that a user adds | `shared.feed_parse` | Intel tab, vault `00-Inbox/rss/` |
 | 15 exchange-filing feeds (SEC EDGAR 8-K) and 6 court-opinion feeds (CourtListener) | the same, kept whole | category `industry_legal` |
 | 7 energy companies' exchange-filing feeds (SEC EDGAR 8-K; 2026-12-26, research lane H) | the same, kept whole | category `energy_transition` (`news_lanes.DIRECT_CATEGORY`) |
 | World news feeds (broadcasters, agencies and papers on several continents) | the same, then the lane matcher | the category of the lane that matches |
