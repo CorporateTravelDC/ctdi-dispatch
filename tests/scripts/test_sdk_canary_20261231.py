@@ -165,3 +165,4 @@ def test_families_file_ships_uber_as_the_first_family():
     # 2026-12-31 (operator): vehicles.uber.com is a deliberate block again, so it is no longer a canary
     assert "vehicles.uber.com" in uber["intended_blocks"]
     assert "vehicles.uber.com" not in uber["canaries"]
+    assert "tc2.uber.com" in uber["intended_blocks"]

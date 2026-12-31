@@ -164,6 +164,9 @@ KNOWN_BLOCKED = {
     "pusher.uber.com", "cn-geo1.uber.com",
     # 2026-12-31 (operator): the allowlist trial ends; vehicles.uber.com is blocked again (new app layout, 4.613).
     "vehicles.uber.com",
+    # 2026-12-31 (operator): tc2.uber.com is a deliberate block; the app stays online with it blocked. It stays a
+    # reconnect marker (KNOWN_MARKER_DOMAINS): a blocked lookup still marks a reconnect.
+    "tc2.uber.com",
 }
 
 # 2026-12-11 (operator): vehicles.uber.com comes off the denylist and goes on the Pi-hole allowlist, exactly that name
@@ -193,6 +196,8 @@ TRACKED_ANOMALY_ENDPOINTS = {
     "cn-geo1.uber.com": {"discovered": "2026-09-10", "kind": "cname-drift"},
     # 2026-12-31 (operator): back on the denylist after the 2026-12-11 allowlist trial.
     "vehicles.uber.com": {"discovered": "2026-09-04", "kind": "novel-in-burst"},
+    # 2026-12-31 (operator): deliberate block; the app stays online without it.
+    "tc2.uber.com": {"discovered": "2026-12-31", "kind": "manual-denylist"},
     "lens.usercontent.google.com": {"discovered": "2026-08-29", "kind": "novel-in-burst"},
     # rr1---sn-p5qs7nzr.gvt1.com removed 2026-09-28: it is a rotating Google
     # download-CDN edge node, not a stable anomaly endpoint -- blocking one

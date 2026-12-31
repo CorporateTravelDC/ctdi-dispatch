@@ -19,7 +19,8 @@
         "driver.android.mobile-config.uber.com",
         "pusher.uber.com",
         "cn-geo1.uber.com",
-        "vehicles.uber.com"
+        "vehicles.uber.com",
+        "tc2.uber.com"
       ]
     }
   ]
