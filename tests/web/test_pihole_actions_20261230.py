@@ -52,13 +52,13 @@ def tok(user: str, actions: str, tier: str = "admin") -> dict:
 
 
 ALL = ("pihole.read,pihole.allow.add,pihole.deny.add,pihole.rule.remove,pihole.client.label,"
-       "pihole.embargo.exclude.add")
+       "pihole.sanctions.exclude.add")
 
 
 def test_each_route_needs_its_own_scope(client):
     h = tok("ctdc-agent-x", "watchlist.flight.add,pihole.read")
     assert client.post("/api/v1/pihole/check", json={"domain": "example.com"}, headers=h).status_code == 202
-    for path in ("allow", "deny", "remove", "embargo-exclude"):
+    for path in ("allow", "deny", "remove", "sanctions-exclude"):
         r = client.post(f"/api/v1/pihole/{path}", json={"domain": "example.com"}, headers=h)
         assert r.status_code == 403, path
     r = client.post("/api/v1/pihole/client-label", json={"client": "100.64.0.11", "label": "phone"}, headers=h)
@@ -112,14 +112,16 @@ def test_the_daily_cap_counts_changes_not_checks(client, monkeypatch):
     assert client.post("/api/v1/pihole/check", json={"domain": "n9.example.com"}, headers=h).status_code == 202
 
 
-def test_an_embargo_exclusion_pushes_and_emails_the_operator(client):
+def test_a_sanctions_exclusion_pushes_and_emails_the_operator(client):
     h = tok("ctdc-agent-x", ALL)
-    r = client.post("/api/v1/pihole/embargo-exclude", json={"domain": "maps.example.net", "reason": "car app"},
+    r = client.post("/api/v1/pihole/sanctions-exclude", json={"domain": "maps.example.net", "reason": "car app"},
                     headers=h)
     assert r.status_code == 202
     kind, msg, kw = client.pushes[0]
-    assert kind == "pihole_embargo_exception" and kw["email"] is True and kw["priority"] == 4
+    assert kind == "pihole_sanctions_exception" and kw["email"] is True and kw["priority"] == 4
     assert "maps.example.net" in msg and kw["detail"]["request"] == r.json()["id"]
+    old = client.post("/api/v1/pihole/embargo-exclude", json={"domain": "maps.example.net"}, headers=h)
+    assert old.status_code in (404, 405)                                       # the country-block route is gone
 
 
 def test_the_applier_takes_pending_and_records_once(client):

@@ -11,7 +11,7 @@ Actions (each one is its own token scope, ``pihole.<action>``; ``pihole.read`` c
   deny.add            exact or wildcard deny
   rule.remove         remove a rule that an agent request added (never one the operator added)
   client.label        label a device address in Pi-hole's client list
-  embargo.exclude.add never block this name in the country block (a push and an email go to the operator)
+  sanctions.exclude.add  keep this name out of the sanctions feed's list (a push and an email go to the operator)
 
 The checks here are the first gate (shape, the caps). 2026-12-31 (operator): a change over the slice caps (50 a day,
 10 an hour, every account together; common/slice_overcap.py) is not refused: it waits as 'awaiting-approval' in
@@ -28,7 +28,7 @@ from datetime import datetime, timezone
 
 from common import db, slice_overcap
 
-ACTIONS = ("check", "allow.add", "deny.add", "rule.remove", "client.label", "embargo.exclude.add")
+ACTIONS = ("check", "allow.add", "deny.add", "rule.remove", "client.label", "sanctions.exclude.add")
 CHANGES = tuple(a for a in ACTIONS if a != "check")
 SLICE = "pihole"
 DAILY_CAP = slice_overcap.SLICE_CAPS[SLICE]["day"]    # changes, all accounts, per UTC day (then a signed approval)

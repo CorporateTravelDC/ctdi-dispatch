@@ -20,6 +20,7 @@ ap = importlib.util.module_from_spec(spec); spec.loader.exec_module(ap)
 
 DOH = "https://lists.example/adblock/doh.txt"
 PRO = "https://lists.example/adblock/pro.txt"
+SANC = "file:///etc/pihole/ctdc-merged/sanctions-feed.txt"
 
 
 @pytest.fixture
@@ -34,11 +35,10 @@ def box(tmp_path):
         CREATE TABLE client (id INTEGER PRIMARY KEY, ip TEXT UNIQUE, date_added INTEGER, date_modified INTEGER,
                              comment TEXT);
         """)
-        db.execute("INSERT INTO adlist VALUES (1, ?), (2, ?)", (DOH, PRO))
-        db.execute("INSERT INTO gravity VALUES ('doh.example.net', 1), ('ads.example.com', 2)")
+        db.execute("INSERT INTO adlist VALUES (1, ?), (2, ?), (3, ?)", (DOH, PRO, SANC))
+        db.execute("INSERT INTO gravity VALUES ('doh.example.net', 1), ('ads.example.com', 2), ('shop.example.su', 3)")
         db.execute("INSERT INTO domainlist (type, domain, comment) VALUES (1, 'operator-block.example.com', 'mine')")
-        db.execute("INSERT INTO domainlist (type, domain, comment) VALUES (1, 'old.example.su', 'embargo known 2026-12-30')")
-        db.execute(r"INSERT INTO domainlist (type, domain, comment) VALUES (3, '(^|\.)su$', 'embargo tld')")
+        db.execute("INSERT INTO domainlist (type, domain, comment) VALUES (1, 'old.example.su', 'operator 2026-12-30')")
         db.execute("INSERT INTO domainlist (type, domain, comment) VALUES (0, 'kept.example.org', 'operator allow')")
         db.execute("INSERT INTO client (ip, comment) VALUES ('100.64.0.12', 'operator phone')")
     f = tmp_path / "ftl.db"
@@ -49,9 +49,10 @@ def box(tmp_path):
             (now - 3600, 2, "busy.example.com", "100.64.0.11"),
             (now - 86400 * 3, 3, "cdn.busy2.example.com", "100.64.0.11"),
             (now - 86400 * 40, 2, "stale.example.com", "100.64.0.11")])
-    allow = tmp_path / "allow.conf"
-    allow.write_text("# never block these\n")
-    c = {**ap.ENV, "GRAVITY_DB": str(g), "FTL_DB": str(f), "EMBARGO_ALLOW": str(allow), "STATE": str(tmp_path / "st"),
+    (tmp_path / "sanctions").mkdir()
+    allow = tmp_path / "sanctions" / "exclude.local"
+    allow.write_text("# never list these\n")
+    c = {**ap.ENV, "GRAVITY_DB": str(g), "FTL_DB": str(f), "SANCTIONS_EXCLUDE": str(allow), "STATE": str(tmp_path / "st"),
          "PROTECTED": str(tmp_path / "protected.conf"), "PIHOLE": "pihole"}
     calls = []
 
@@ -105,12 +106,12 @@ def test_allow_adds_one_tagged_rule_and_leaves_the_rest(box):
     assert go(box, req("allow.add", "new.example.org"))[2] == {"changed": False}   # a rerun changes nothing
 
 
-def test_allow_refuses_doh_operator_and_embargo_names(box):
+def test_allow_refuses_doh_operator_and_sanctions_names(box):
     assert go(box, req("allow.add", "doh.example.net"))[0] == "refused"
     st, res, _ = go(box, req("allow.add", "example.net", "wild"))
     assert st == "refused" and "doh.txt" in res                              # a wildcard over a DoH name
     assert "operator deny" in go(box, req("allow.add", "operator-block.example.com"))[1]
-    assert "embargo-exclude" in go(box, req("allow.add", "shop.example.su"))[1]
+    assert "sanctions-exclude" in go(box, req("allow.add", "shop.example.su"))[1]
     assert not [c for c in box["calls"] if c[0] == "pihole"]
 
 
@@ -152,24 +153,29 @@ def test_client_label_never_over_the_operator(box):
     assert ["pihole", "reloadlists"] in box["calls"]
 
 
-def test_embargo_exclusion_frees_the_name_and_keeps_the_rest(box):
-    st, _, det = go(box, req("embargo.exclude.add", "example.su"))
-    assert st == "applied" and det["exclude_line"] and det["denies_removed"] == 1 and det["allow"] == "*.example.su"
+def test_sanctions_exclusion_writes_one_line_and_starts_a_build(box):
+    before = rows(box["g"])
+    st, _, det = go(box, req("sanctions.exclude.add", "shop.example.su"))
+    assert st == "applied" and det["exclude_line"] and det["build_started"]
     lines = box["allow"].read_text().splitlines()
-    assert lines[0] == "# never block these" and lines[1].startswith("example.su  # agent ctdc-agent-x")
-    r = rows(box["g"])
-    assert not any(d == "old.example.su" for _, d, _ in r)                    # its country-block deny is gone
-    assert any(t == 3 and cm == "embargo tld" for t, _, cm in r)              # the TLD rule stays for every other name
-    assert (2, ap.wild_rx("example.su")) in {(t, d) for t, d, _ in r}
-    again = go(box, req("embargo.exclude.add", "example.su"))
+    assert lines[0] == "# never list these" and lines[1].startswith("shop.example.su  # agent ctdc-agent-x")
+    assert rows(box["g"]) == before                                           # never an allow, never a Pi-hole row
+    assert ["/usr/bin/systemctl", "start", "--no-block", "ctdc-sanctions-build.service"] in box["calls"]
+    again = go(box, req("sanctions.exclude.add", "shop.example.su"))
     assert again[0] == "applied" and not again[2]["exclude_line"] and len(box["allow"].read_text().splitlines()) == 2
-    assert go(box, req("embargo.exclude.add", "co.uk"))[0] == "refused"
+    assert go(box, req("sanctions.exclude.add", "co.uk"))[0] == "refused"
+
+
+def test_sanctions_exclusion_fails_cleanly_when_the_feed_is_not_installed(box, tmp_path):
+    c = {**box["c"], "SANCTIONS_EXCLUDE": str(tmp_path / "missing" / "exclude.local")}
+    st, res, _ = ap.handle(c, req("sanctions.exclude.add", "shop.example.su"), {}, box["run"])
+    assert st == "failed" and "not installed" in res
 
 
 def test_check_reports_without_changing(box):
     before = rows(box["g"])
     st, res, det = go(box, req("check", "old.example.su"))
-    assert st == "applied" and det["answer_now"] == "blocked" and "exact deny (country block)" in det["rules"]
+    assert st == "applied" and det["answer_now"] == "blocked" and "exact deny (operator)" in det["rules"]
     assert rows(box["g"]) == before
 
 

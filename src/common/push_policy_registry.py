@@ -256,9 +256,9 @@ KINDS: dict[tuple[str, str], Rule] = {
     # firewall's notices (re-login hold, device gone, lockdown). 2026-12-30: identity = host AND event; with host alone
     # every notice after the first one ever was suppressed as unchanged (a re-login hold went to the board only).
     ("platform_ops", "device_release_locked"): _S(first=1, identity=("host", "event")),
-    # 2026-12-30 (operator): an agent asked to exclude a name from the country block (pihole.embargo.exclude.add);
-    # p4 and emailed, once per request
-    ("platform_ops", "pihole_embargo_exception"): _S(first=4, identity=("request",)),
+    # 2026-12-30 (operator): an agent asked to exclude a name, now from the sanctions feed (2026-12-31,
+    # pihole.sanctions.exclude.add); p4 and emailed, once per request
+    ("platform_ops", "pihole_sanctions_exception"): _S(first=4, identity=("request",)),
     # 2026-12-31 (operator): agent slice changes over the caps wait for a human's GPG-signed approval; one push and
     # email per batch (common/slice_overcap.notify_new).
     ("platform_ops", "slice_overcap"): _S(first=4, identity=("batch",)),

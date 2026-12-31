@@ -277,7 +277,7 @@ def proof(bid: str) -> dict:
 
 
 def notify_new(slice_: str, actor: str, bid: str, why: str) -> None:
-    """Once per batch: a push and an email, like the embargo exceptions."""
+    """Once per batch: a push and an email, like the sanctions feed exclusions."""
     try:
         from common import platform_sentinels as ps
         ps.push("slice_overcap", f"{actor}: {slice_} changes {why}. They wait in batch {bid} until a human signs it: "

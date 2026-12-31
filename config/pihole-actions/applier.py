@@ -9,7 +9,7 @@ may ask (the token scopes do that).
 Rules (refused, never bent):
   * no regex from agents; a wildcard never on a top-level domain, a public suffix or a shared hosting zone
   * allow.add: never a name on the DoH or threat-intelligence adlists (doh.txt, tif.txt), never over an operator
-    deny, never over a country-block deny (that is embargo.exclude.add, which tells the operator)
+    deny, never over a name on the sanctions feed (that is sanctions.exclude.add, which tells the operator)
   * deny.add: never a name that a device got an answer for in the last 30 days ("check what is already running
     first", operator 2026-12-30), never a protected name (protected.conf and the built-in list)
   * rule.remove: only a rule whose comment starts "agent " (an agent request added it); never an operator rule
@@ -45,7 +45,7 @@ ENV = {
     "PIHOLE": "/usr/local/sbin/pihole", "GRAVITY_DB": "/etc/pihole/gravity.db", "FTL_DB": "/etc/pihole/pihole-FTL.db",
     "TOKEN_FILE": "/etc/ctdc-pihole-actions/token", "PROTECTED": "/etc/ctdc-pihole-actions/protected.conf",
     "STATE": "/var/lib/ctdc-pihole-actions", "API": "http://127.0.0.1:8000", "DNS": "127.0.0.1",
-    "EMBARGO_ALLOW": "/etc/ctdc-embargo/allow.conf", "EMBARGO_REFRESH": "corporatetraveldc-embargo-refresh.service",
+    "SANCTIONS_EXCLUDE": "/etc/ctdc-sanctions/exclude.local", "SANCTIONS_BUILD": "ctdc-sanctions-build.service",
     "DIG": "/usr/bin/dig", "SYSTEMCTL": "/usr/bin/systemctl", "IN_USE_DAYS": "30", "DAILY_CAP": "50",
     "HOUR_CAP": "10", "APPROVERS": "/etc/ctdc-pihole-actions/approvers", "GPG": "/usr/bin/gpg",
 }
@@ -54,6 +54,7 @@ BLOCKED = (1, 4, 5, 6, 7, 8, 9, 10, 11, 15)
 DOMAIN_RE = re.compile(r"(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)(\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+")
 LABEL_RE = re.compile(r"[A-Za-z0-9_#:/., -]{1,40}")
 GUARD_LISTS = ("/doh.txt", "/tif.txt")
+SANCTIONS_LIST = "/sanctions-feed.txt"          # the filtered copy that config/pihole/profiles/sanctions-feed writes
 # Never denied by an agent, whatever the request: the box's own reach and the operator's tools.
 BUILTIN_PROTECTED = ("tailscale.com", "tailscale.io", "ts.net", "example.com", "github.com",
                      "githubusercontent.com", "anthropic.com", "claude.ai", "claude.com", "fedoraproject.org",
@@ -121,13 +122,13 @@ def matching(rs, d: str) -> list[tuple[int, str, str]]:
     return out
 
 
-def on_guard_lists(c: dict, d: str, wild: bool) -> list[str]:
+def on_guard_lists(c: dict, d: str, wild: bool, ends=GUARD_LISTS) -> list[str]:
     q = ("SELECT DISTINCT a.address FROM gravity g JOIN adlist a ON a.id = g.adlist_id WHERE "
          + ("(g.domain = ? OR g.domain LIKE ?)" if wild else "g.domain = ?"))
     args = (d, "%." + d) if wild else (d,)
     with ro(c["GRAVITY_DB"]) as db:
         addrs = [r[0] for r in db.execute(q, args)]
-    return sorted({a.rsplit("/", 1)[-1] for a in addrs if a.endswith(GUARD_LISTS)})
+    return sorted({a.rsplit("/", 1)[-1] for a in addrs if a.endswith(ends)})
 
 
 def adlist_hits(c: dict, d: str) -> list[str]:
@@ -173,8 +174,8 @@ def covers(parent: str, name: str) -> bool:
     return name == parent or name.endswith("." + parent)
 
 
-def embargo_excluded(c: dict) -> set[str]:
-    p = Path(c["EMBARGO_ALLOW"])
+def sanctions_excluded(c: dict) -> set[str]:
+    p = Path(c["SANCTIONS_EXCLUDE"])
     if not p.is_file():
         return set()
     return {ln.split("#")[0].strip().lower() for ln in p.read_text().splitlines() if ln.split("#")[0].strip()}
@@ -219,20 +220,20 @@ def do_check(c: dict, req: dict, runner) -> tuple[str, str, dict]:
     rs = matching(rules(c), d)
     kinds = {0: "exact allow", 1: "exact deny", 2: "allow regex or wildcard", 3: "deny regex or wildcard"}
     det = {"answer_now": live_answer(c, d, runner), "rules": sorted({kinds[t] + (" (agent)" if cm.startswith("agent ")
-           else " (country block)" if cm.startswith("embargo") else " (operator)") for t, _, cm in rs}),
+           else " (operator)") for t, _, cm in rs}),
            "adlists": adlist_hits(c, d), "last_24h": ftl_counts(c, d, False, 1)}
     return "applied", f"{d}: {det['answer_now']}", det
 
 
 def do_allow(c: dict, req: dict, runner) -> tuple[str, str, dict]:
     d, wild = req["domain"], req["kind"] == "wild"
+    if on_guard_lists(c, d, wild, (SANCTIONS_LIST,)):
+        return "refused", f"{d} is on the sanctions feed: use sanctions-exclude (it tells the operator)", {}
     guard = on_guard_lists(c, d, wild)
     if guard:
         return "refused", f"{d} is on the {', '.join(guard)} list: the operator decides", {"lists": guard}
     rs = rules(c)
     for t, dom, cm in matching(rs, d):
-        if t in (1, 3) and cm.startswith("embargo"):
-            return "refused", f"{d} is blocked by the country block: use embargo-exclude (it tells the operator)", {}
         if t in (1, 3) and not cm.startswith("agent "):
             return "refused", f"{d} has an operator deny rule: the operator decides", {}
     want = (2, wild_rx(d)) if wild else (0, d)
@@ -299,37 +300,31 @@ def do_label(c: dict, req: dict, runner) -> tuple[str, str, dict]:
 
 
 def do_exclude(c: dict, req: dict, runner) -> tuple[str, str, dict]:
+    """Keep one name (and its www/bare twin) out of the sanctions feed's filtered copy. Never an allow: every other
+    list and rule still applies to the name. The feed's next build (started here) takes it out of the list."""
     d = req["domain"]
     from public_suffixes import wildcard_refusal
     if wildcard_refusal(d):
-        return "refused", "an exclusion covers every name under it: never a top-level domain or public suffix", {}
-    det = {"exclude_line": False, "denies_removed": 0, "allow": ""}
-    if not any(covers(x, d) for x in embargo_excluded(c)):
-        p = Path(c["EMBARGO_ALLOW"])
+        return "refused", "never a top-level domain or a public suffix", {}
+    p = Path(c["SANCTIONS_EXCLUDE"])
+    if not p.parent.is_dir():
+        return "failed", f"the sanctions feed is not installed on this box (no {p.parent})", {}
+    det = {"exclude_line": False, "build_started": False}
+    if d not in sanctions_excluded(c):
         with p.open("a") as f:
             f.write(f"{d}  # {comment_for(req)}\n")
         det["exclude_line"] = True
-    rs = rules(c)
-    gone = sorted({dom for t, dom, cm in rs if t == 1 and cm.startswith("embargo") and covers(d, dom.lower())})
-    for i in range(0, len(gone), 50):
-        if not pihole(c, ["deny", "-d", *gone[i:i + 50]], runner):
-            return "failed", "the pihole command failed (deleting country-block names)", det
-    det["denies_removed"] = len(gone)
-    if any(t == 3 and cm.startswith("embargo") for t, _, cm in matching(rs, d)):
-        if not any(t == 2 and dom == wild_rx(d) for t, dom, _ in rs):
-            if not pihole(c, ["--allow-wild", "-q", "--comment", comment_for(req) + " exclude", d], runner):
-                return "failed", "the pihole command failed (the allow over the country TLD rule)", det
-        det["allow"] = f"*.{d}"
     try:
-        runner([c["SYSTEMCTL"], "start", "--no-block", c["EMBARGO_REFRESH"]], capture_output=True, timeout=30,
-               stdin=subprocess.DEVNULL)
+        r = runner([c["SYSTEMCTL"], "start", "--no-block", c["SANCTIONS_BUILD"]], capture_output=True, timeout=30,
+                   stdin=subprocess.DEVNULL)
+        det["build_started"] = getattr(r, "returncode", 1) == 0
     except (OSError, subprocess.TimeoutExpired):
         pass
-    return "applied", f"excluded {d} from the country block", det
+    return "applied", f"excluded {d} (and its www/bare twin) from the sanctions feed", det
 
 
 ACTIONS = {"check": do_check, "allow.add": do_allow, "deny.add": do_deny, "rule.remove": do_remove,
-           "client.label": do_label, "embargo.exclude.add": do_exclude}
+           "client.label": do_label, "sanctions.exclude.add": do_exclude}
 
 
 def ledger(c: dict) -> dict:

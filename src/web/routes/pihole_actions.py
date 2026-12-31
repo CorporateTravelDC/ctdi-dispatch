@@ -14,7 +14,7 @@ state awaiting-approval and its batch id. It applies only after a human GPG-sign
   POST /api/v1/pihole/deny             pihole.deny.add         {domain, kind: exact|wild, reason}
   POST /api/v1/pihole/remove           pihole.rule.remove      {domain, kind, reason}: an agent-added rule only
   POST /api/v1/pihole/client-label     pihole.client.label     {client, label, reason}
-  POST /api/v1/pihole/embargo-exclude  pihole.embargo.exclude.add  {domain, reason}: pushes and emails the operator
+  POST /api/v1/pihole/sanctions-exclude  pihole.sanctions.exclude.add  {domain, reason}: pushes and emails the operator
   GET  /api/v1/pihole/batches          pihole.read             over-cap batches waiting for a human's signed approval
   GET  /api/v1/pihole/pending          pihole.request.apply    the applier only
   POST /api/v1/pihole/requests/{id}/result  pihole.request.apply  the applier only
@@ -43,7 +43,7 @@ def _create(request: Request, action: str, body: dict) -> JSONResponse:
         row = phr.create(_actor(request), fields)
     except phr.Refused as e:
         raise HTTPException(e.status, str(e)) from None
-    if action == "embargo.exclude.add":
+    if action == "sanctions.exclude.add":
         _push_exception(row)
     out = {"id": row["id"], "state": row["state"], "action": action, "read": f"/api/v1/pihole/requests/{row['id']}"}
     if row.get("batch_id"):
@@ -52,13 +52,14 @@ def _create(request: Request, action: str, body: dict) -> JSONResponse:
 
 
 def _push_exception(row: dict) -> None:
-    """Operator default 2026-12-30: an embargo exception always tells the operator, by push and by email."""
+    """Operator default 2026-12-30 (kept for the sanctions feed, 2026-12-31): an exclusion always tells the
+    operator, by push and by email."""
     try:
         from common import platform_sentinels as ps
-        ps.push("pihole_embargo_exception",
-                f"{row['actor']} asked to exclude {row['domain']} from the country block ({row['id']}). "
+        ps.push("pihole_sanctions_exception",
+                f"{row['actor']} asked to exclude {row['domain']} from the sanctions feed ({row['id']}). "
                 f"Reason: {row['reason'] or 'none given'}",
-                title="country block exception", priority=4, entity="pihole", email=True,
+                title="sanctions feed exclusion", priority=4, entity="pihole", email=True,
                 detail={"request": row["id"]})
     except Exception as e:   # noqa: BLE001 -- the request stands; the applier records it too
         log.error("pihole: exception push failed (%s)", type(e).__name__)
@@ -94,10 +95,10 @@ async def pihole_client_label(request: Request, body: dict = Body(...),
     return _create(request, "client.label", body)
 
 
-@router.post("/embargo-exclude", status_code=202)
-async def pihole_embargo_exclude(request: Request, body: dict = Body(...),
-                                 tier: Tier = Depends(require_admin("pihole.embargo.exclude.add"))) -> JSONResponse:
-    return _create(request, "embargo.exclude.add", body)
+@router.post("/sanctions-exclude", status_code=202)
+async def pihole_sanctions_exclude(request: Request, body: dict = Body(...),
+                                   tier: Tier = Depends(require_admin("pihole.sanctions.exclude.add"))) -> JSONResponse:
+    return _create(request, "sanctions.exclude.add", body)
 
 
 @router.get("/requests")

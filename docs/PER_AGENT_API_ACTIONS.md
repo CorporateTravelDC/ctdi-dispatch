@@ -35,7 +35,7 @@ The operator asked for a scoped permission for routine Pi-hole work, like the wa
 | `pihole.deny.add` | `POST /api/v1/pihole/deny` | an exact or wildcard deny |
 | `pihole.rule.remove` | `POST /api/v1/pihole/remove` | removes a rule that an agent request added |
 | `pihole.client.label` | `POST /api/v1/pihole/client-label` | labels a tailnet or home address |
-| `pihole.embargo.exclude.add` | `POST /api/v1/pihole/embargo-exclude` | keeps a name out of the country block; pushes and emails the operator |
+| `pihole.sanctions.exclude.add` | `POST /api/v1/pihole/sanctions-exclude` | keeps a name (and its www/bare twin) out of the sanctions feed's list, never an allow; pushes and emails the operator. Replaced `pihole.embargo.exclude.add` on 2026-12-31 (the country block was removed): a token with the old scope needs a new one |
 | `pihole.request.apply` | `GET /api/v1/pihole/pending`, `POST /api/v1/pihole/requests/{id}/result` | the applier's own token only (root, `/etc/ctdc-pihole-actions/token`) |
 
 The applier refuses these requests:
