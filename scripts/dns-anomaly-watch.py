@@ -410,7 +410,22 @@ def _host_ntfy_base(cfg):
     return f"http://127.0.0.1:{port}"
 
 
-def ntfy_alert(cfg, message, title, priority=4):
+def _operator_email(cfg):
+    """The inbox for ntfy's X-Email relay: the same address `ntfy_push.send(email=True)` uses (config.operator_email())."""
+    if cfg.get("OPERATOR_EMAIL"):
+        return cfg["OPERATOR_EMAIL"]
+    import sys
+    src = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src")
+    if src not in sys.path:
+        sys.path.insert(0, src)
+    try:
+        from common import config as _config
+        return _config.operator_email()
+    except Exception:
+        return ""
+
+
+def ntfy_alert(cfg, message, title, priority=4, email=False):
     base = _host_ntfy_base(cfg)
     token = cfg.get("NTFY_TOKEN", "").split(":")[0]
     url = f"{base}/ops-health"
@@ -421,6 +436,12 @@ def ntfy_alert(cfg, message, title, priority=4):
     req.add_header("X-Tags", "mag")
     if token:
         req.add_header("Authorization", f"Bearer {token}")
+    if email:
+        addr = _operator_email(cfg)
+        if addr:
+            req.add_header("X-Email", addr)
+        else:
+            print(f"{LOG_PREFIX} email skipped: no operator address configured")
     try:
         urllib.request.urlopen(req, timeout=10)
     except Exception as e:
@@ -518,7 +539,39 @@ def bypass_pass(cfg, state, now, client_ip, event_ts):
     return new
 
 
+def sdk_canary_pass():
+    """2026-12-31 (operator): the SDK canary (scripts/sdk_canary.py) runs after the watch, every pass. Its own
+    failure never stops the watch, and a watch failure never skips it."""
+    import sys
+    here = os.path.dirname(os.path.abspath(__file__))
+    if here not in sys.path:
+        sys.path.insert(0, here)
+    try:
+        import sdk_canary
+        cfg = _cfg()
+        state = load_state()
+        sub = state.setdefault("sdk_canary", {})
+        summary = sdk_canary.run(
+            cfg, sub, time.time(), query_pihole,
+            lambda message, title, priority, email: ntfy_alert(cfg, message, title, priority=priority, email=email))
+        save_state(state)
+        print(f"{LOG_PREFIX} sdk canary: {summary}")
+    except Exception as e:
+        print(f"{LOG_PREFIX} sdk canary failed (non-fatal): {e.__class__.__name__}: {e}")
+
+
 def main():
+    error = None
+    try:
+        watch_main()
+    except Exception as e:
+        error = e
+    sdk_canary_pass()
+    if error is not None:
+        raise error
+
+
+def watch_main():
     cfg = _cfg()
     if not _bool(cfg.get("UBER_WATCH_ENABLED"), True):
         return

@@ -1,0 +1,25 @@
+{
+  "schema": 1,
+  "note": "SDK canary families (operator 2026-12-31). Every SDK is covered by the generic deep-CNAME check; a family adds canary probes, its deliberate blocks and its shared CNAME targets. Uber is the first family and the test case. Add a family with evidence; never add a family's shared target to a block list.",
+  "families": [
+    {
+      "name": "uber",
+      "suffixes": ["uber.com"],
+      "canaries": ["m.uber.com", "auth.uber.com", "vehicles.uber.com"],
+      "cname_targets": [
+        "frontends-cloud.uber.com",
+        "cn-neg.cfe.uber.com",
+        "cn-neg-geo.cfe.uber.com",
+        "cloudflare-weighted.uber.com",
+        "frontends-cloudflare.uber.com"
+      ],
+      "intended_blocks": [
+        "fpfcpn2u.uber.com",
+        "ak04a6qc.uber.com",
+        "driver.android.mobile-config.uber.com",
+        "pusher.uber.com",
+        "cn-geo1.uber.com"
+      ]
+    }
+  ]
+}
