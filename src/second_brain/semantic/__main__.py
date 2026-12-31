@@ -440,6 +440,27 @@ def cmd_shapes_shadow_report(args) -> int:
     return 0
 
 
+def cmd_profile_report(args) -> int:
+    """2026-12-31: the application profile against the code, stale reviews, and the competency questions."""
+    from second_brain.semantic import profile as prof
+    r = prof.report()
+    if args.json:
+        print(json.dumps(r, indent=1))
+    else:
+        print(f"application profile {r['version']}")
+        print(f"  problems: {len(r['problems'])}")
+        for line in r["problems"]:
+            print(f"    !! {line}")
+        print(f"  inactive rules (never refuse): {', '.join(r['inactive_rules']) or 'none'}")
+        print(f"  stale reviews: {len(r['stale'])}")
+        for kind, key, when in r["stale"]:
+            print(f"    ?? {kind} {key} last reviewed {when}")
+        for c in r["competency"]:
+            mark = {True: "ok", False: "!!", None: "--"}[c["ok"]]
+            print(f"  {mark} {c['id']} [{c['retrieval']}] {c['question']}  ({c['detail']})")
+    return 1 if r["problems"] or r["competency_failed"] else 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(
         prog="python3 -m second_brain.semantic", description=__doc__,
@@ -480,6 +501,8 @@ def main() -> int:
                    help="what changed between the last two runs of a council (from the pilot triples)")
     g.add_argument("--shapes-backtest", action="store_true",
                    help="front-matter shapes against every vault contribution and note; report to --out")
+    g.add_argument("--profile-report", action="store_true",
+                   help="the application profile against the code, stale reviews, competency questions")
     g.add_argument("--shapes-shadow-report", action="store_true",
                    help="daily contribute-time violations per rule, the READY list and the blocking value")
     ap.add_argument("--councils", help="--pilot: comma list of council ids (default: every council)")
@@ -521,6 +544,8 @@ def main() -> int:
         return cmd_shapes_backtest(args)
     if args.shapes_shadow_report:
         return cmd_shapes_shadow_report(args)
+    if args.profile_report:
+        return cmd_profile_report(args)
     if args.resolve:
         return cmd_resolve(args)
     if args.expand:

@@ -1,0 +1,29 @@
+{
+ "about": "Authored mapping links from concepts of the one governed scheme to terms of open standards (operator 2026-12-31, after Jessica Talisman on The Ontology Show, Ep 2, 30:41: take what is useful from open ontologies and map to it). Edit by hand, review like code. second_brain.semantic.scheme validates it: the source is a known concept, the target is a full IRI in one of the namespaces below, and the match is a SKOS mapping property. The export writes each link. Term resolution never follows these links.",
+ "version": "1.0.0",
+ "namespaces": {
+  "prov": "http://www.w3.org/ns/prov#",
+  "dct": "http://purl.org/dc/terms/",
+  "dcmitype": "http://purl.org/dc/dcmitype/",
+  "bibo": "http://purl.org/ontology/bibo/",
+  "pko": "https://w3id.org/pko#",
+  "skos": "http://www.w3.org/2004/02/skos/core#"
+ },
+ "rules": [
+  "exactMatch only when the two terms mean the same thing. closeMatch when they are near enough for most uses. broadMatch when the standard term is wider. relatedMatch for an association, for example a concept and a property.",
+  "A link names its concept by its id in the merged scheme (sb:<id>, platform:<term> or acronyms:<term>).",
+  "Every link has a note that says why it holds."
+ ],
+ "matches": [
+  {"from": "sb:derives_from", "match": "relatedMatch", "to": "http://www.w3.org/ns/prov#wasDerivedFrom", "note": "The derivation concept derives_from is the relation that PROV-O names wasDerivedFrom. The typed graph edges already use the PROV-O property."},
+  {"from": "sb:leans_on", "match": "relatedMatch", "to": "http://www.w3.org/ns/prov#wasInfluencedBy", "note": "A note that leans on another was influenced by it, without a full derivation. PROV-O wasInfluencedBy is the general influence relation."},
+  {"from": "sb:machine_generated", "match": "relatedMatch", "to": "http://www.w3.org/ns/prov#SoftwareAgent", "note": "Machine-generated notes are attributed to a software agent."},
+  {"from": "sb:agent_authored", "match": "relatedMatch", "to": "http://www.w3.org/ns/prov#SoftwareAgent", "note": "Agent accounts are prov:SoftwareAgent in the OWL core."},
+  {"from": "sb:human_authored", "match": "relatedMatch", "to": "http://www.w3.org/ns/prov#Person", "note": "The operator is a prov:Person in the OWL core."},
+  {"from": "sb:reference_document", "match": "broadMatch", "to": "http://purl.org/dc/dcmitype/Text", "note": "A reference document is text. The DCMI type is wider."},
+  {"from": "sb:raw_feed_item", "match": "broadMatch", "to": "http://purl.org/dc/dcmitype/Text", "note": "A feed item stored in the vault is text. The DCMI type is wider."},
+  {"from": "platform:relay", "match": "closeMatch", "to": "https://w3id.org/pko#ProcedureExecution", "note": "A relay run is the execution of a reviewed procedure by agents during a time interval. The OWL core states sb:Relay rdfs:subClassOf pko:ProcedureExecution."},
+  {"from": "platform:controlled vocabulary", "match": "broadMatch", "to": "http://www.w3.org/2004/02/skos/core#ConceptScheme", "note": "A controlled vocabulary is expressed as a SKOS concept scheme. The SKOS class is wider."},
+  {"from": "platform:thesaurus", "match": "broadMatch", "to": "http://www.w3.org/2004/02/skos/core#ConceptScheme", "note": "A thesaurus is expressed as a SKOS concept scheme with labels, notes and links. The SKOS class is wider."}
+ ]
+}

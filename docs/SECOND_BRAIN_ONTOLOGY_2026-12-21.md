@@ -244,6 +244,10 @@ on every Turtle file.
 
 ## Governance: not set and forget
 
+- 2026-12-31: the application profile (`src/second_brain/semantic/profile.json`) adds the requirements, warrants,
+  rule lifecycle, competency questions and the external crosswalk. See `docs/SECOND_BRAIN_APPLICATION_PROFILE_2026-12-31.md`.
+  `python3 -m second_brain.semantic --profile-report` is the quarterly review list.
+
 - Review `ontology.json`, `scheme_crosswalk.json`, `core.ttl` and `shapes.ttl` each quarter.
 - A new glossary term that shares a label with a facet concept fails the scheme test until it has a crosswalk link.
 - A new custom element in `core.ttl` fails the core test until it has a label, a comment and a justification.

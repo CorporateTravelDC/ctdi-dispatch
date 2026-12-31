@@ -6,6 +6,7 @@
 @prefix skos: <http://www.w3.org/2004/02/skos/core#> .
 @prefix dct:  <http://purl.org/dc/terms/> .
 @prefix prov: <http://www.w3.org/ns/prov#> .
+@prefix pko:  <https://w3id.org/pko#> .
 
 # src/second_brain/semantic/core.ttl -- the OWL core of the one governed scheme (2026-12-21).
 # Hand-authored. Review it like code. Change it additively (ontology.json governance.change_policy).
@@ -15,7 +16,7 @@
 
 <https://example.com/ns/second-brain/core> a owl:Ontology ;
     rdfs:label "Second-brain OWL core"@en ;
-    owl:versionInfo "1.0.0" ;
+    owl:versionInfo "1.1.0" ;
     dct:created "2026-12-21"^^xsd:date ;
     dct:description "Ontological commitment. The platform commits to these statements about what exists in its work and how the parts relate. A council is a review activity that the operator convenes. Agents make contributions to a council. A contribution states findings. A finding is checked against a source, and each check gives one mark from the check-status scheme. A change is not a refutation. The operator makes decisions and runs relays. Only the operator publishes. Accounts are agents in the PROV-O sense. An agent account is a prov:SoftwareAgent and the operator is a prov:Person. Every term below is used in one meaning only, the meaning written in its comment."@en ;
     rdfs:comment "The core reuses PROV-O, Dublin Core Terms and SKOS. It adds only what those standards do not name. It does not import them, so no tool fetches anything from outside the box. The external terms it uses are declared below with their standard meaning."@en .
@@ -38,6 +39,7 @@ dct:isPartOf a owl:ObjectProperty ; rdfs:label "is part of"@en ; rdfs:isDefinedB
 dct:date a owl:DatatypeProperty ; rdfs:label "date"@en ; rdfs:isDefinedBy <http://purl.org/dc/terms/> .
 dct:created a owl:AnnotationProperty ; rdfs:label "created"@en ; rdfs:isDefinedBy <http://purl.org/dc/terms/> .
 dct:description a owl:AnnotationProperty ; rdfs:label "description"@en ; rdfs:isDefinedBy <http://purl.org/dc/terms/> .
+pko:ProcedureExecution a owl:Class ; rdfs:subClassOf prov:Activity ; rdfs:label "Procedure execution"@en ; rdfs:comment "An activity that executes a procedure, done by one or more agents during a time interval (PKO 2.0.0, Cefriel, CC BY 4.0). Added 2026-12-31."@en ; rdfs:isDefinedBy <https://w3id.org/pko#> .
 skos:Concept a owl:Class ; rdfs:label "Concept"@en ; rdfs:isDefinedBy <http://www.w3.org/2004/02/skos/core> .
 skos:ConceptScheme a owl:Class ; rdfs:label "Concept scheme"@en ; rdfs:isDefinedBy <http://www.w3.org/2004/02/skos/core> .
 
@@ -79,7 +81,7 @@ sb:Check a owl:Class ;
     sb:justification "The mark belongs to the act of checking at a time, not to the finding. The same finding can be STILL TRUE in one run and CHANGED in the next. So the check is an activity of its own."@en .
 
 sb:Relay a owl:Class ;
-    rdfs:subClassOf prov:Activity ;
+    rdfs:subClassOf prov:Activity , pko:ProcedureExecution ;
     rdfs:label "Relay"@en ;
     rdfs:comment "One reviewed shell block that the operator runs to land and roll out a batch (glossary term relay)."@en ;
     sb:justification "Relays are how every code change reaches the box. Decisions and casebook entries point at them. PROV-O has no name for an operator-run, signed change batch."@en .

@@ -16,6 +16,9 @@ Each term is still authored in exactly one place:
   src/common/scheme_crosswalk.json
                                   the authored mapping links between the two (skos:exactMatch,
                                   closeMatch, broadMatch, relatedMatch, related).
+  src/common/external_crosswalk.json
+                                  2026-12-31: links to terms of open standards (PROV-O, DCMI Type, SKOS,
+                                  PKO), written to the export. Resolution never follows them.
 
 MergedScheme reads all three and gives one scheme: one concept scheme per facet, plus "platform" and
 "acronyms". Why this design and not "glossary.yaml becomes a generated view":
@@ -53,6 +56,8 @@ from second_brain.semantic.model import SemanticModel, load, normalize
 _SRC = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 GLOSSARY_SCHEME_PATH = os.path.join(_SRC, "common", "glossary_scheme.json")
 CROSSWALK_PATH = os.path.join(_SRC, "common", "scheme_crosswalk.json")
+EXTERNAL_CROSSWALK_PATH = os.path.join(_SRC, "common", "external_crosswalk.json")
+EXTERNAL_MATCH_TYPES = ("exactMatch", "closeMatch", "broadMatch", "narrowMatch", "relatedMatch")
 
 GLOSSARY_SCHEMES = ("platform", "acronyms")
 MATCH_TYPES = ("exactMatch", "closeMatch", "broadMatch", "narrowMatch", "relatedMatch", "related")
@@ -83,6 +88,14 @@ class SchemeConcept:
 
 
 @dataclass(frozen=True)
+class ExternalLink:
+    source: str     # concept id in the merged scheme
+    match: str      # one of EXTERNAL_MATCH_TYPES
+    target: str     # a full IRI in a namespace of the external crosswalk
+    note: str = ""
+
+
+@dataclass(frozen=True)
 class MatchLink:
     source: str     # concept id
     match: str      # one of MATCH_TYPES
@@ -91,8 +104,10 @@ class MatchLink:
 
 
 class MergedScheme:
-    def __init__(self, model: SemanticModel, glossary: dict, crosswalk: dict):
+    def __init__(self, model: SemanticModel, glossary: dict, crosswalk: dict, external: dict | None = None):
         self.model = model
+        self.external = external or {}
+        self.external_links: list[ExternalLink] = []
         self.glossary = glossary
         self.crosswalk = crosswalk
         self.version = model.version
@@ -105,6 +120,7 @@ class MergedScheme:
         self._load_glossary()
         self._load_links()
         self._validate()
+        self._load_external()
 
     # ── loading ─────────────────────────────────────────────────────────
     def _add(self, c: SchemeConcept) -> None:
@@ -184,6 +200,38 @@ class MergedScheme:
                 seen.add(cur)
                 cur = pref[cur]
 
+    def _load_external(self) -> None:
+        """2026-12-31: links to open-standard terms (external_crosswalk.json). The source is a known concept
+        (a folded id moves to the concept it lives in), the target a full IRI in a declared namespace."""
+        spaces = tuple((self.external.get("namespaces") or {}).values())
+        seen = set()
+        for m in self.external.get("matches") or []:
+            kind = m.get("match")
+            if kind not in EXTERNAL_MATCH_TYPES:
+                raise SchemeError(f"unknown external match type {kind!r} in {m!r}")
+            try:
+                cid = tr.ref_to_id(m["from"])
+            except ValueError as exc:
+                raise SchemeError(str(exc)) from exc
+            cid = self.folded_ids.get(cid, cid)
+            if cid not in self.concepts:
+                raise SchemeError(f"external crosswalk names an unknown concept: {m['from']!r}")
+            iri = m.get("to") or ""
+            if not any(iri.startswith(ns) and len(iri) > len(ns) for ns in spaces):
+                raise SchemeError(f"external target is not in a declared namespace: {iri!r}")
+            if any(ch in iri for ch in ' <>"{}|^`\\'):
+                raise SchemeError(f"external target is not a plain IRI: {iri!r}")
+            if not (m.get("note") or "").strip():
+                raise SchemeError(f"external link has no note: {m!r}")
+            key = (cid, kind, iri)
+            if key in seen:
+                raise SchemeError(f"duplicate external link: {m!r}")
+            seen.add(key)
+            self.external_links.append(ExternalLink(cid, kind, iri, m["note"]))
+
+    def external_for(self, cid: str) -> list[ExternalLink]:
+        return [l for l in self.external_links if l.source == cid]
+
     # ── queries ─────────────────────────────────────────────────────────
     def schemes(self) -> list[dict]:
         out = [{"id": f.id, "pref_label": f.pref_label, "definition": f.definition, "origin": "ontology"}
@@ -259,6 +307,7 @@ class MergedScheme:
         return {"version": self.version, "schemes": len(self.schemes()), "concepts": len(self.concepts),
                 "concepts_by_scheme": dict(sorted(by.items())), "folded": len(self.folded_ids),
                 "links": len(self.links), "links_by_type": dict(sorted(kinds.items())),
+                "external_links": len(self.external_links),
                 "glossary_terms": len(self.glossary_terms())}
 
 
@@ -269,8 +318,10 @@ def _read_json(path: str, mtime: float) -> dict:
 
 
 def load_scheme(ontology_path: str | None = None, glossary_path: str | None = None,
-                crosswalk_path: str | None = None) -> MergedScheme:
+                crosswalk_path: str | None = None, external_path: str | None = None) -> MergedScheme:
     gp = glossary_path or GLOSSARY_SCHEME_PATH
     cp = crosswalk_path or CROSSWALK_PATH
+    ep = external_path or EXTERNAL_CROSSWALK_PATH
+    external = _read_json(ep, os.path.getmtime(ep)) if os.path.exists(ep) else {}
     return MergedScheme(load(ontology_path), _read_json(gp, os.path.getmtime(gp)),
-                        _read_json(cp, os.path.getmtime(cp)))
+                        _read_json(cp, os.path.getmtime(cp)), external)

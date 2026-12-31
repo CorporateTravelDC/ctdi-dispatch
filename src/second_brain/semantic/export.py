@@ -57,6 +57,7 @@ from second_brain.semantic.model import SemanticModel, load
 _PKG_DIR = os.path.dirname(os.path.abspath(__file__))
 CORE_TTL = os.path.join(_PKG_DIR, "core.ttl")
 SHAPES_TTL = os.path.join(_PKG_DIR, "shapes.ttl")
+PROFILE_JSON = os.path.join(_PKG_DIR, "profile.json")
 
 LIVE_DIR = os.environ.get("SECOND_BRAIN_SEMANTIC_DIR",
                           "/var/lib/corporatetraveldc/semantic")
@@ -188,6 +189,10 @@ def _scheme_turtle(m: SemanticModel, scheme) -> list[str]:
     for l in scheme.links:
         prop = "skos:related" if l.match == "related" else f"skos:{l.match}"
         out.append(f"{p}:{l.source} {prop} {p}:{l.target} .")
+    out.append("")
+    # 2026-12-31: links to open-standard terms (the external crosswalk), as full IRIs
+    for x in getattr(scheme, "external_links", []):
+        out.append(f"{p}:{x.source} skos:{x.match} <{x.target}> .")
     out.append("")
     # check status scheme
     cs = m.raw.get("check_status") or {}
@@ -450,7 +455,7 @@ def write_all(out_dir: str | None = None, ontology_path: str | None = None,
         f.write(to_turtle(m, scheme))
     paths["turtle"] = p
 
-    for name, src in (("core_ttl", CORE_TTL), ("shapes_ttl", SHAPES_TTL)):
+    for name, src in (("core_ttl", CORE_TTL), ("shapes_ttl", SHAPES_TTL), ("profile_json", PROFILE_JSON)):
         p = os.path.join(out_dir, os.path.basename(src))
         with open(src, encoding="utf-8") as fi, open(p, "w", encoding="utf-8") as fo:
             fo.write(fi.read())

@@ -1,0 +1,110 @@
+{
+ "about": "The application profile of the one governed scheme (operator 2026-12-31, after Jessica Talisman on The Ontology Show, Ep 2, https://youtu.be/LOv38GaknYw, 32:48-36:00). One file states how the platform uses its vocabularies: the functional requirements, the warrants, the vocabularies, the shapes and rules for each document kind with their lifecycle, the crosswalks and the competency questions. Model: the DCMI Singapore Framework for application profiles. Edit by hand, review like code. second_brain.semantic.profile validates it, and tests/second_brain/test_application_profile_20261231.py holds it to the code.",
+ "version": "1.0.0",
+ "created": "2026-12-31",
+ "owner": "corporatetraveldc (operator)",
+ "framework": "https://www.dublincore.org/specifications/dublin-core/singapore-framework/",
+ "review": {
+  "cadence_days": 92,
+  "rule": "Each rule, shape and competency question carries the date of its last review. python3 -m second_brain.semantic --profile-report lists every item older than cadence_days. Review means: read the item against the live code and the live vault, then set reviewed to that date or change its status."
+ },
+ "functional_requirements": [
+  {"id": "FR-1", "text": "Every contribution names its account and its time, in PROV-O terms."},
+  {"id": "FR-2", "text": "Every contribution is a draft. Agents never publish."},
+  {"id": "FR-3", "text": "A stored contribution can be proved unchanged by its content hash."},
+  {"id": "FR-4", "text": "Each term in a question resolves to one preferred concept or to none. The resolver never guesses."},
+  {"id": "FR-5", "text": "The scheme states broader and narrower concepts, so a question about a concept can reach its narrower concepts."},
+  {"id": "FR-6", "text": "What changed between two runs of a council is answered from triples before a model speaks."},
+  {"id": "FR-7", "text": "The scheme, the core and every check work with no network fetch."},
+  {"id": "FR-8", "text": "Every contribution can be found by its title and its task."},
+  {"id": "FR-9", "text": "A term maps to the term of an open standard where one exists. Reuse comes before invention."}
+ ],
+ "warrants": {
+  "user": "The operator and the agents ask the second brain questions (the Ask bar, the context pack, council changes) and find contributions by title and task. The scheme gives each question one meaning and one source.",
+  "literary": "The scheme fits the systems around it: Dublin Core Terms, PROV-O, SKOS, OWL, SHACL, BIBO and PKO, the platform glossary, and RDF tools (rapper, rdflib) that read the export. Crosswalks hold every link to those systems.",
+  "organisational": "The second brain is the only authority for decisions and history. The scheme makes that record attributable, checkable and auditable, and the general toolkit reuses the same pattern for other organisations."
+ },
+ "vocabularies": [
+  {"prefix": "sb", "namespace": "https://example.com/ns/second-brain/", "use": "the custom terms, each labelled, commented and justified", "where": "ontology.json, core.ttl, shapes.ttl, the export"},
+  {"prefix": "skos", "namespace": "http://www.w3.org/2004/02/skos/core#", "use": "concepts, schemes, labels, broader and narrower, mapping links", "where": "the export, the crosswalks"},
+  {"prefix": "dct", "namespace": "http://purl.org/dc/terms/", "use": "contribution and note metadata", "where": "metadata.FRONT_MATTER_MAP, shapes.ttl"},
+  {"prefix": "prov", "namespace": "http://www.w3.org/ns/prov#", "use": "attribution, generation and derivation", "where": "metadata.FRONT_MATTER_MAP, core.ttl, the typed graph edges"},
+  {"prefix": "owl", "namespace": "http://www.w3.org/2002/07/owl#", "use": "classes, properties and disjointness", "where": "core.ttl"},
+  {"prefix": "rdf", "namespace": "http://www.w3.org/1999/02/22-rdf-syntax-ns#", "use": "types, lists and properties", "where": "core.ttl, shapes.ttl, the export"},
+  {"prefix": "rdfs", "namespace": "http://www.w3.org/2000/01/rdf-schema#", "use": "labels, comments, subclass and subproperty", "where": "core.ttl, the export"},
+  {"prefix": "sh", "namespace": "http://www.w3.org/ns/shacl#", "use": "the metadata shapes", "where": "shapes.ttl"},
+  {"prefix": "bibo", "namespace": "http://purl.org/ontology/bibo/", "use": "the draft status of a contribution", "where": "metadata.FRONT_MATTER_MAP, shapes.ttl"},
+  {"prefix": "xsd", "namespace": "http://www.w3.org/2001/XMLSchema#", "use": "datatypes", "where": "core.ttl, shapes.ttl"},
+  {"prefix": "pko", "namespace": "https://w3id.org/pko#", "use": "procedural knowledge: a relay is a procedure execution (Cefriel, CC BY 4.0, version 2.0.0)", "where": "core.ttl"}
+ ],
+ "crosswalks": [
+  {"file": "src/common/scheme_crosswalk.json", "scope": "internal: the glossary schemes and the second-brain facets"},
+  {"file": "src/common/external_crosswalk.json", "scope": "external: second-brain concepts and open-standard terms"}
+ ],
+ "documents": {
+  "contribution": {"shape": "sb:ContributionShape", "target": "sb:Contribution", "front_matter": "second_brain.semantic.metadata.FRONT_MATTER_MAP['contribution']", "checked_at": "governance.prepare_contribution (the signed route and the gateway tool)"},
+  "note": {"shape": "sb:NoteShape", "target": "prov:Entity", "front_matter": "second_brain.semantic.metadata.FRONT_MATTER_MAP['note']", "checked_at": "the shapes backtest only"}
+ },
+ "lifecycle": {
+  "statuses": ["active", "deprecated", "retired"],
+  "rule": "active: the rule is checked and can refuse a contribution when CONTRIBUTION_SHAPES_BLOCKING lists it. deprecated: the rule is checked and logged, and it never refuses. retired: the rule stays in the record and never refuses. A change of status needs a reason and a date."
+ },
+ "shapes": {
+  "sb:ContributionShape": {"status": "active", "since": "2026-12-21", "reviewed": "2026-12-31", "why": "FR-1, FR-2, FR-3 and FR-8 for every contribution."},
+  "sb:NoteShape": {"status": "active", "since": "2026-12-21", "reviewed": "2026-12-31", "why": "Dates and titles of vault notes, for the backtest."}
+ },
+ "rules": {
+  "contribution.account.max": {"status": "active", "since": "2026-12-21", "reviewed": "2026-12-31", "requirement": "FR-1", "why": "One account is the creator."},
+  "contribution.account.min": {"status": "active", "since": "2026-12-21", "reviewed": "2026-12-31", "requirement": "FR-1", "why": "A contribution without an account has no attribution."},
+  "contribution.account.pattern": {"status": "active", "since": "2026-12-21", "reviewed": "2026-12-31", "requirement": "FR-1", "why": "The account is a registry account name."},
+  "contribution.content_sha256.hash": {"status": "active", "since": "2026-12-21", "reviewed": "2026-12-31", "requirement": "FR-3", "why": "The hash matches the body that was sent."},
+  "contribution.content_sha256.max": {"status": "active", "since": "2026-12-21", "reviewed": "2026-12-31", "requirement": "FR-3", "why": "One hash for one body."},
+  "contribution.content_sha256.min": {"status": "active", "since": "2026-12-21", "reviewed": "2026-12-31", "requirement": "FR-3", "why": "Without a hash, no one can prove the body is unchanged."},
+  "contribution.content_sha256.pattern": {"status": "active", "since": "2026-12-21", "reviewed": "2026-12-31", "requirement": "FR-3", "why": "The hash is 64 hexadecimal characters."},
+  "contribution.status.draft": {"status": "active", "since": "2026-12-21", "reviewed": "2026-12-31", "requirement": "FR-2", "why": "Agents draft. They never publish."},
+  "contribution.status.max": {"status": "active", "since": "2026-12-21", "reviewed": "2026-12-31", "requirement": "FR-2", "why": "One status."},
+  "contribution.status.min": {"status": "active", "since": "2026-12-21", "reviewed": "2026-12-31", "requirement": "FR-2", "why": "The draft status is stated, not assumed."},
+  "contribution.submitted_at.datetime": {"status": "active", "since": "2026-12-21", "reviewed": "2026-12-31", "requirement": "FR-1", "why": "Times are UTC with Z."},
+  "contribution.submitted_at.max": {"status": "active", "since": "2026-12-21", "reviewed": "2026-12-31", "requirement": "FR-1", "why": "One submission time."},
+  "contribution.submitted_at.min": {"status": "active", "since": "2026-12-21", "reviewed": "2026-12-31", "requirement": "FR-1", "why": "A contribution without a time has no place in the history."},
+  "contribution.task.max": {"status": "active", "since": "2026-12-21", "reviewed": "2026-12-31", "requirement": "FR-8", "why": "One task."},
+  "contribution.task.min": {"status": "active", "since": "2026-12-21", "reviewed": "2026-12-31", "requirement": "FR-8", "why": "The task places the file in its folder and in its council."},
+  "contribution.task.pattern": {"status": "active", "since": "2026-12-21", "reviewed": "2026-12-31", "requirement": "FR-8", "why": "The task is a safe folder name."},
+  "contribution.title.length": {"status": "active", "since": "2026-12-21", "reviewed": "2026-12-31", "requirement": "FR-8", "why": "A title of 200 characters or fewer."},
+  "contribution.title.max": {"status": "active", "since": "2026-12-21", "reviewed": "2026-12-31", "requirement": "FR-8", "why": "One title."},
+  "contribution.title.min": {"status": "active", "since": "2026-12-21", "reviewed": "2026-12-31", "requirement": "FR-8", "why": "Every contribution has a title (a placeholder when the caller sends none)."},
+  "note.created.date": {"status": "active", "since": "2026-12-21", "reviewed": "2026-12-31", "requirement": "FR-1", "why": "A note date is a date or a date-time."},
+  "note.created.max": {"status": "active", "since": "2026-12-21", "reviewed": "2026-12-31", "requirement": "FR-1", "why": "One creation date."},
+  "note.title.max": {"status": "active", "since": "2026-12-21", "reviewed": "2026-12-31", "requirement": "FR-8", "why": "One title."}
+ },
+ "retrieval_types": {
+  "lookup": "one term to one concept or one value",
+  "subsumption": "a concept and the concepts narrower than it",
+  "traversal": "a path of two or more links",
+  "inference": "a fact that no file states, derived from the axioms of the core"
+ },
+ "competency_questions": [
+  {"id": "CQ-01", "question": "What does EDCT mean?", "retrieval": "lookup", "layer": "term resolver over the merged scheme", "requirement": "FR-4", "reviewed": "2026-12-31",
+   "check": {"kind": "resolve", "text": "What does EDCT mean?", "expect": "acronym-edct"}},
+  {"id": "CQ-02", "question": "Is a context graph the same as our knowledge graph?", "retrieval": "lookup", "layer": "term resolver over the merged scheme", "requirement": "FR-4", "reviewed": "2026-12-31",
+   "check": {"kind": "resolve", "text": "How is a context graph built?", "expect": "platform-knowledge-graph"}},
+  {"id": "CQ-03", "question": "What is Jarvis's notebook?", "retrieval": "lookup", "layer": "term resolver; a folded exactMatch", "requirement": "FR-4", "reviewed": "2026-12-31",
+   "check": {"kind": "resolve", "text": "What is in Jarvis's notebook?", "expect": "platform-second-brain"}},
+  {"id": "CQ-04", "question": "Which domains are narrower than aviation?", "retrieval": "subsumption", "layer": "scheme broader and narrower", "requirement": "FR-5", "reviewed": "2026-12-31",
+   "check": {"kind": "narrower", "concept": "aviation", "expect": ["advanced_air_mobility", "aviation_safety"]}},
+  {"id": "CQ-05", "question": "Under which top concept does marine transport sit?", "retrieval": "traversal", "layer": "scheme broader chain to the top concept", "requirement": "FR-5", "reviewed": "2026-12-31",
+   "check": {"kind": "top", "concept": "marine_transport", "expect": "trains_yachts"}},
+  {"id": "CQ-06", "question": "Can a contribution also be a publication?", "retrieval": "inference", "layer": "OWL core: AllDisjointClasses", "requirement": "FR-2", "reviewed": "2026-12-31",
+   "check": {"kind": "disjoint", "a": "sb:Contribution", "b": "sb:Publication", "expect": true}},
+  {"id": "CQ-07", "question": "Is a relay a PROV-O activity and a PKO procedure execution?", "retrieval": "inference", "layer": "OWL core: transitive subClassOf", "requirement": "FR-9", "reviewed": "2026-12-31",
+   "check": {"kind": "subclass", "sub": "sb:Relay", "expect": ["prov:Activity", "pko:ProcedureExecution"]}},
+  {"id": "CQ-08", "question": "Which standard term means derives from?", "retrieval": "lookup", "layer": "external crosswalk", "requirement": "FR-9", "reviewed": "2026-12-31",
+   "check": {"kind": "external", "concept": "derives_from", "expect": "http://www.w3.org/ns/prov#wasDerivedFrom"}},
+  {"id": "CQ-09", "question": "Which rules can refuse a contribution now?", "retrieval": "lookup", "layer": "metadata blocking set minus inactive rules", "requirement": "FR-2", "reviewed": "2026-12-31",
+   "check": {"kind": "blocking", "expect": "every active contribution rule"}},
+  {"id": "CQ-11", "question": "Does the OWL core need any file from outside the box?", "retrieval": "lookup", "layer": "OWL core: no owl:imports, every external term declared", "requirement": "FR-7", "reviewed": "2026-12-31",
+   "check": {"kind": "offline", "expect": "no owl:imports"}},
+  {"id": "CQ-10", "question": "What changed in a council between two runs?", "retrieval": "traversal", "layer": "council pilot triples (common.council_changes)", "requirement": "FR-6", "reviewed": "2026-12-31",
+   "check": {"kind": "runtime", "command": "python3 -m second_brain.semantic --council-changes <council id>", "why": "It needs the live pilot file on the data volume. The pilot tests cover it with fixtures."}}
+ ]
+}

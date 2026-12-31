@@ -2346,6 +2346,19 @@
    }
   },
   {
+   "term": "application profile",
+   "expansion": "metadata application profile",
+   "definition": "The one file that states how the platform uses its vocabularies. It names the requirements, the warrants, the vocabularies, the shapes, the rules, the crosswalks and the competency questions.",
+   "scope": "governance",
+   "aliases": [
+    "MaP"
+   ],
+   "source": {
+    "cite": "Platform term: the second-brain application profile",
+    "path": "src/second_brain/semantic/profile.json"
+   }
+  },
+  {
    "term": "approval kinds",
    "expansion": "signed approval kinds",
    "definition": "The fixed set of things that an operator signature can approve. The set is sudo, council, council close, connector link and hold, gateway thaw, console login, liveness, board gate, weekly backup sync and radio transmit.",
@@ -2431,6 +2444,17 @@
    }
   },
   {
+   "term": "competency question",
+   "expansion": "ontology competency question",
+   "definition": "A question that the second brain must answer. Each question has a retrieval type (lookup, subsumption, traversal or inference) and a check that runs without a network.",
+   "scope": "governance",
+   "aliases": [],
+   "source": {
+    "cite": "Platform term: the second-brain application profile",
+    "path": "src/second_brain/semantic/profile.json"
+   }
+  },
+  {
    "term": "compile_seq",
    "expansion": "semantic compile sequence",
    "definition": "The gapless number of each successful semantic compile. The sentinel file is written after each compile commits.",
@@ -2452,6 +2476,28 @@
    "source": {
     "cite": "Platform term: assignment status values",
     "path": "src/common/gate_assignments.py"
+   }
+  },
+  {
+   "term": "context layer",
+   "expansion": "model context layer",
+   "definition": "All the material that gives a model the meaning of a question: the context pack, the term lines and the council facts. The ontology is one part of it.",
+   "scope": "governance",
+   "aliases": [],
+   "source": {
+    "cite": "Platform term: the context pack export",
+    "path": "src/second_brain/semantic/export.py"
+   }
+  },
+  {
+   "term": "controlled vocabulary",
+   "expansion": "Ontology Pipeline stage 1",
+   "definition": "A list of chosen terms, each with one definition. Stage 1 of the Ontology Pipeline. It removes ambiguity before a concept is built.",
+   "scope": "governance",
+   "aliases": [],
+   "source": {
+    "cite": "Platform term: Ontology Pipeline stage names (Jessica Talisman), as the scheme pipeline section cites them",
+    "path": "src/second_brain/semantic/ontology.json"
    }
   },
   {
@@ -2657,6 +2703,19 @@
    }
   },
   {
+   "term": "knowledge graph",
+   "expansion": "second-brain knowledge graph",
+   "definition": "The graph of notes, concepts and sources in the second brain, with typed links between them. A context graph is the same structure with decision and execution records.",
+   "scope": "governance",
+   "aliases": [
+    "context graph"
+   ],
+   "source": {
+    "cite": "Platform term: the knowledge graph build",
+    "path": "src/second_brain/knowledge_graph/build_graph.py"
+   }
+  },
+  {
    "term": "lane promotion",
    "expansion": "hot-lane promotion",
    "definition": "If an operational brief cannot get the long lane within one minute, it runs in the hot lane, if that lane is free. The hot lane holds only one job. If the hot lane is not free, the brief falls back as before.",
@@ -2812,6 +2871,17 @@
    "source": {
     "cite": "Platform term: the office skeletons overview",
     "path": "docs/deployment-profiles/office-skeletons/README.md"
+   }
+  },
+  {
+   "term": "ontology",
+   "expansion": "formal ontology",
+   "definition": "A formal and explicit model of classes and properties that allows inference. On this platform it is the OWL core, core.ttl. A list of terms is not an ontology.",
+   "scope": "governance",
+   "aliases": [],
+   "source": {
+    "cite": "Platform term: the OWL core",
+    "path": "src/second_brain/semantic/core.ttl"
    }
   },
   {
@@ -3013,6 +3083,17 @@
    }
   },
   {
+   "term": "rule lifecycle",
+   "expansion": "shape rule lifecycle",
+   "definition": "The status of each shape rule: active, deprecated or retired. Only an active rule can refuse a contribution. Each rule has a date and a reason.",
+   "scope": "governance",
+   "aliases": [],
+   "source": {
+    "cite": "Platform term: the second-brain application profile",
+    "path": "src/second_brain/semantic/profile.json"
+   }
+  },
+  {
    "term": "runner",
    "expansion": "live dispatch panel",
    "definition": "The live dispatch panel on production data. It shows an ETA only in answer to a request. It shows withheld aircraft, trains and vessels only on a device that holds the pass for that category or the master token.",
@@ -3024,6 +3105,21 @@
    "source": {
     "cite": "Platform term: dispatch panel parity",
     "path": "docs/DISPATCH_PANEL_PARITY.md"
+   }
+  },
+  {
+   "term": "scheme warrant",
+   "expansion": "application profile warrant",
+   "definition": "A stated reason for the scheme. The user warrant tells how it helps its users. The literary warrant tells how it fits other systems. The organisational warrant tells how it helps the business.",
+   "scope": "governance",
+   "aliases": [
+    "user warrant",
+    "literary warrant",
+    "organisational warrant"
+   ],
+   "source": {
+    "cite": "Platform term: the second-brain application profile",
+    "path": "src/second_brain/semantic/profile.json"
    }
   },
   {
@@ -3068,6 +3164,28 @@
    "source": {
     "cite": "Platform term: assignment status values",
     "path": "src/common/gate_assignments.py"
+   }
+  },
+  {
+   "term": "taxonomy",
+   "expansion": "Ontology Pipeline taxonomy stage",
+   "definition": "The terms of a controlled vocabulary put into a hierarchy of broader and narrower concepts.",
+   "scope": "governance",
+   "aliases": [],
+   "source": {
+    "cite": "Platform term: Ontology Pipeline stage names (Jessica Talisman), as the scheme pipeline section cites them",
+    "path": "src/second_brain/semantic/ontology.json"
+   }
+  },
+  {
+   "term": "thesaurus",
+   "expansion": "Ontology Pipeline thesaurus stage",
+   "definition": "A taxonomy with alternative labels, definitions, scope notes and links between related concepts. The second-brain scheme is a thesaurus. It is not an ontology.",
+   "scope": "governance",
+   "aliases": [],
+   "source": {
+    "cite": "Platform term: Ontology Pipeline stage names (Jessica Talisman), as the scheme pipeline section cites them",
+    "path": "src/second_brain/semantic/ontology.json"
    }
   },
   {

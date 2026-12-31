@@ -291,8 +291,10 @@ def parse_blocking(value: str | None) -> frozenset[str]:
 
 def blocking_rules() -> frozenset[str]:
     """The rule ids that block now, read from the environment at each call (no restart is needed). Unset means
-    every rule."""
-    return parse_blocking(os.getenv(BLOCKING_ENV))
+    every rule. 2026-12-31: a rule whose application-profile status is deprecated or retired never blocks
+    (rule lifecycle, profile.json). An unreadable profile removes nothing, so every listed rule still blocks."""
+    from second_brain.semantic.profile import inactive_rules
+    return parse_blocking(os.getenv(BLOCKING_ENV)) - inactive_rules()
 
 
 def blocking_violations(violations: list[Violation], rules: frozenset[str] | None = None) -> list[Violation]:
