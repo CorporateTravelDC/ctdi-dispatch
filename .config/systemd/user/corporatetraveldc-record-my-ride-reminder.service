@@ -1,0 +1,6 @@
+[Unit]
+Description=Corporate Travel DC -- Record My Ride reminder: pull the recording list (operator 2026-12-31)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /opt/corporatetraveldc/private/ctdi-dispatch-internal/scripts/record-my-ride-reminder.py

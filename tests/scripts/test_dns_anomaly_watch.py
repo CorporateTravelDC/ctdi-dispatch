@@ -47,6 +47,8 @@ def test_known_blocked_uber_domains_are_all_tracked(monkeypatch):
     assert m.classify_uber_domain("vehicles.uber.com") == "known-blocked"
     # 2026-12-31 (operator): tc2.uber.com is a deliberate block and still a reconnect marker
     assert "tc2.uber.com" in m.KNOWN_BLOCKED and "tc2.uber.com" in m.KNOWN_MARKER_DOMAINS
+    # 2026-12-31 (operator): cn-dc1.uber.com is a deliberate block too
+    assert "cn-dc1.uber.com" in m.KNOWN_BLOCKED and "cn-dc1.uber.com" in m.TRACKED_ANOMALY_ENDPOINTS
 
 
 def test_unmirrored_uber_denylist_entry_is_logged_not_alerted(monkeypatch, capsys):

@@ -1,0 +1,12 @@
+[Unit]
+Description=App shape: count and cap one app's upload traffic to its own addresses (config/app-shape/README.md)
+ConditionPathExists=/etc/ctdc-appshape/appshape.conf
+
+[Service]
+Type=oneshot
+Nice=19
+IOSchedulingClass=idle
+TimeoutStartSec=2min
+NoNewPrivileges=true
+PrivateTmp=true
+ExecStart=/usr/bin/python3 /usr/local/libexec/ctdc-appshape/app_shape.py run --conf /etc/ctdc-appshape/appshape.conf

@@ -1,0 +1,21 @@
+# app-shape (config/app-shape/README.md). Installed as /etc/ctdc-appshape/appshape.conf by `apply.sh init-conf`.
+# The SDK canary family these ranges belong to (config/sdk-canary/families.json "name"); the canary reads RANGES from
+# the report for that family, so the real ranges stay out of the tracked code.
+FAMILY=app
+# Watched clients: the phone's address as this host sees it (its Tailscale address when the box is its exit node).
+CLIENTS=192.0.2.10
+# The app's own registered ranges (from the registry, e.g. ARIN RDAP). IPv4 only. Never a shared CDN range.
+RANGES=198.51.100.0/24
+# Extra addresses the SDK canary learned (scripts/sdk_canary.py, SDK_CANARY_SHAPE_EXPORT).
+LEARNED_FILE=/var/lib/corporatetraveldc/app-shape-learned.json
+# Upload cap: yes drops upload packets above CAP_KBYTES/s (burst CAP_BURST_KBYTES) to those addresses. Downloads are
+# never limited. `apply.sh cap on|off` changes it; the next run (3 min) re-creates the table.
+CAP=no
+CAP_KBYTES=64
+CAP_BURST_KBYTES=512
+# Report: OUT_DIR/latest.json, 0640 root:READ_GROUP (the dispatch account reads it).
+OUT_DIR=/var/lib/ctdc-appshape
+READ_GROUP=root
+KEEP_RUNS=480
+MAX_LEARNED=256
+SET_TIMEOUT_H=48

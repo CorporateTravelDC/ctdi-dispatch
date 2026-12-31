@@ -166,3 +166,4 @@ def test_families_file_ships_uber_as_the_first_family():
     assert "vehicles.uber.com" in uber["intended_blocks"]
     assert "vehicles.uber.com" not in uber["canaries"]
     assert "tc2.uber.com" in uber["intended_blocks"]
+    assert "cn-dc1.uber.com" in uber["intended_blocks"]

@@ -1,0 +1,11 @@
+[Unit]
+Description=Record My Ride reminder at 09:00 and 21:00 America/New_York (operator 2026-12-31)
+
+[Timer]
+OnCalendar=*-*-* 09:00:00 America/New_York
+OnCalendar=*-*-* 21:00:00 America/New_York
+AccuracySec=1min
+Persistent=false
+
+[Install]
+WantedBy=timers.target

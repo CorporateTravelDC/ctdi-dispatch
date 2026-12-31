@@ -5,6 +5,8 @@
     {
       "name": "uber",
       "suffixes": ["uber.com"],
+      "address_ranges_note": "The registered ranges (ARIN RDAP 2026-12-31: handles NET-69-48-216-0-1 and NET-104-36-192-0-1, org UT-33) live in the private app-shape conf, not here; the canary reads them from the app-shape report (FAMILY=uber).",
+      "known_decoys": ["cn-dc1.oojoovae.org", "cn-cloudflare.pidetupop.com"],
       "canaries": ["m.uber.com", "auth.uber.com"],
       "cname_targets": [
         "frontends-cloud.uber.com",
@@ -20,7 +22,8 @@
         "pusher.uber.com",
         "cn-geo1.uber.com",
         "vehicles.uber.com",
-        "tc2.uber.com"
+        "tc2.uber.com",
+        "cn-dc1.uber.com"
       ]
     }
   ]
