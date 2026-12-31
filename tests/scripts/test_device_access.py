@@ -395,41 +395,51 @@ def test_a_pinned_name_on_a_different_node_starts_a_lockdown(tmp_path):
     assert r["lockdown"] and r["cut"] == 1 and any("different Tailscale node" in t for t in sent)
 
 
-def test_a_pinned_node_gone_from_the_tailnet_is_held_after_15_minutes(tmp_path):
-    # 2026-12-31 (operator): key expiry is off; a device not signed in for 15 min is held (gate-only), never locked
-    c = _bind_setup(tmp_path)
-    _go(c, now=1000.0)
-    sent = []
-    empty = lambda cmd: json.dumps({"Peer": {}})
-    r = _go(c, peers_run=empty, now=1060.0, notify=lambda c_, t, *_: sent.append(t))
-    assert not r["lockdown"] and not sent                                     # 14 min of grace left: nothing yet
-    r = _go(c, peers_run=empty, now=1060.0 + 900, notify=lambda c_, t, *_: sent.append(t))
-    assert not r["lockdown"] and len(sent) == 1 and "not signed in" in sent[0] and "asus" not in sent[0]
-    assert "HELD" in sent[0] and (tmp_path / "s/rebind/asus").exists()
-    _go(c, peers_run=empty, now=1060.0 + 1000, notify=lambda c_, t, *_: sent.append(t))
-    assert len(sent) == 1                                                     # once
-    r = _go(c, now=1060.0 + 1100)                                             # back, same node key: still held
-    assert r["gate"] == 1 and not r["lockdown"]
-
-
-def test_an_offline_pinned_node_is_held_after_15_minutes_and_a_return_clears_the_clock(tmp_path):
+def test_a_device_that_is_off_or_signed_out_for_days_is_never_held(tmp_path):
+    # 2026-12-31 (operator): "the tablet is almost never on ... the laptop also can go a day or two without being
+    # on. Those should not inherently lock it." The offline hold is retired.
     c = _bind_setup(tmp_path)
     _go(c, now=1000.0)
     status = json.dumps({"Peer": {"x": {"HostName": "asus", "TailscaleIPs": ["100.64.0.11"], "ID": "nA1", "Online": False}}})
     who = json.dumps({"Node": {"Machine": "mkey:a1", "Key": "nodekey:a"}})
     offline = lambda cmd: status if cmd[1] == "status" else who
+    empty = lambda cmd: json.dumps({"Peer": {}})
     sent = []
-    _go(c, peers_run=offline, now=1100.0, notify=lambda c_, t, *_: sent.append(t))
-    _go(c, now=1500.0)                                                        # back online inside 15 min
-    _go(c, peers_run=offline, now=1600.0, notify=lambda c_, t, *_: sent.append(t))
-    r = _go(c, peers_run=offline, now=1600.0 + 899, notify=lambda c_, t, *_: sent.append(t))
-    assert not sent and r["gate"] == 0                                        # the clock restarted at 1600
-    r = _go(c, peers_run=offline, now=1600.0 + 900, notify=lambda c_, t, *_: sent.append(t))
-    assert len(sent) == 1 and "offline" in sent[0] and not r["lockdown"]
-    assert "asus" in da.load_ledger(c)["rebind"]
+    for k, run in enumerate((offline, empty, offline)):
+        r = _go(c, peers_run=run, now=1000.0 + (k + 1) * 2 * 86400, notify=lambda c_, t, *_: sent.append(t))
+        assert r["gate"] == 0 and not r["lockdown"]
+    assert not sent and not (tmp_path / "s/rebind/asus").exists()
+    assert "asus" not in (da.load_ledger(c).get("rebind") or {})
+    r = _go(c, now=1000.0 + 7 * 86400)                                        # back after a week, same node key
+    assert r["gate"] == 0 and not sent
 
 
-def test_offline_hold_minutes_is_validated():
+def test_a_device_back_with_a_new_node_key_after_days_off_is_still_held(tmp_path):
+    c = _bind_setup(tmp_path)
+    _go(c, now=1000.0)
+    empty = lambda cmd: json.dumps({"Peer": {}})
+    _go(c, peers_run=empty, now=1000.0 + 3 * 86400)
+    sent = []
+    r = _go(c, peers_run=_peers_run("nodekey:a-relogin"), now=1000.0 + 4 * 86400,
+            notify=lambda c_, t, *_: sent.append(t))
+    assert r["gate"] == 1 and any("re-logged in" in t for t in sent)
+
+
+def test_holds_from_the_retired_offline_rule_are_released_on_the_next_pass(tmp_path):
+    c = _bind_setup(tmp_path)
+    _go(c, now=1000.0)
+    led = da.load_ledger(c)
+    led["rebind"] = {"asus": {"since": 1000.0, "b": "", "why": "offline"}}
+    led["offline"] = {"asus": {"since": 100.0, "why": "offline"}}
+    da.save_ledger(c, led)
+    (tmp_path / "s/rebind").mkdir(parents=True, exist_ok=True); (tmp_path / "s/rebind/asus").write_text("1\n")
+    r = _go(c, now=2000.0)
+    assert r["gate"] == 0 and any("offline hold released" in n for n in r["notes"])
+    led = da.load_ledger(c)
+    assert "asus" not in led["rebind"] and "offline" not in led and not (tmp_path / "s/rebind/asus").exists()
+
+
+def test_offline_hold_minutes_is_still_parsed_so_an_old_config_loads():
     with pytest.raises(da.ConfError):
         da.parse_conf("OFFLINE_HOLD_MIN=abc\n")
     assert da.parse_conf("OFFLINE_HOLD_MIN=0\n")["OFFLINE_HOLD_MIN"] == "0"

@@ -51,12 +51,11 @@ no raw ID or key is stored or shown). Each pass compares the hash with what is l
 |---|---|---|
 | Same node ID, **new node key** | The device re-logged in to Tailscale: a key renewal, a sign-in, or someone with the device unlocked | **That device is held**: gate-only until a pass is signed on it (`ctdc-release`, the operator's passphrase), or `sudo config/device-access/apply.sh release <name or tag>`. A quiet notice names its tag. |
 | A pinned name on a **different node ID**, online | A reinstall, or another device using the name (it needed a Tailnet Lock signature to join) | **Device lockdown**: every device gate-only until a signed thaw. |
-| A pinned node **not connected** (offline) for `OFFLINE_HOLD_MIN` minutes (default 15) | The device is off the tailnet, or its Tailscale is stopped | **That device is held** like a re-login: gate-only until a signed pass or a root release. A push and an email name its tag, once per hold. It is never locked. |
-| A pinned node **not signed in** (gone from the tailnet) for `OFFLINE_HOLD_MIN` minutes | Logged out, removed or wiped in the admin console | **That device is held** in the same way. A lost phone removed in the console never locks you out of the box. |
+| A pinned node **offline** or **not signed in**, for any time | The device is switched off, or its Tailscale is stopped or logged out | **Nothing.** A device that is off is never held (operator, 2026-12-31: the tablet is almost never on, and the laptop can be off for a day or two). If it comes back with a new node key, the re-login row above holds it. |
 
 Key expiry is off on every device (operator, 2026-12-31: the Tailscale login needs Gmail, a password and a hardware
-token), so a disconnect or a sign-out is evidence, not maintenance. A return inside the grace time restarts the clock.
-A signed pass or a release also restarts it.
+token). The offline hold of 2026-12-31 (`OFFLINE_HOLD_MIN`) is retired the same day: it held devices that were only
+switched off. Holds that it placed are released on the first pass of the new code. The key stays in the config, unused.
 
 `REAUTH_PASSES` now defaults to `no`: a re-login is a trigger, so only a signed pass brings a device back. A stale
 offline node with a pinned name does not count; a replacement has to be online to be a threat.

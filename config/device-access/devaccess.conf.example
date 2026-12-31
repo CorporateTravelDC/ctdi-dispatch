@@ -48,7 +48,7 @@ TAG_KEY_FILE=/var/lib/ctdc-dnsleak/hold-tag.key
 # from its TS_LOGIN_HOSTS, IPv4 and IPv6). A gate-only device may reach them over HTTP(S) through this box, ahead of
 # the gate-only forward drop, so it can re-authenticate; a locked device may not. Missing file = empty allow set.
 TS_LOGIN_LIST=/etc/ctdc-dnsleak/tailscale-login.txt
-# 2026-12-31 (operator): Tailscale key expiry is off, so a pinned device that is not connected (offline) or not signed
-# in (gone from the tailnet) for this many minutes is HELD: gate-only until a pass is signed on the device. Held only,
-# never locked. 0 holds at once.
+# RETIRED 2026-12-31 (operator): a device that is off or signed out is never held, however long it is away (a tablet
+# that is almost never on, a laptop off for a day or two). The key is still parsed so an existing config loads; nothing
+# reads it. A device that comes back with a new node key is still held by the re-login rule.
 OFFLINE_HOLD_MIN=15
