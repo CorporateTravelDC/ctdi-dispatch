@@ -5,7 +5,7 @@
     {
       "name": "uber",
       "suffixes": ["uber.com"],
-      "canaries": ["m.uber.com", "auth.uber.com", "vehicles.uber.com"],
+      "canaries": ["m.uber.com", "auth.uber.com"],
       "cname_targets": [
         "frontends-cloud.uber.com",
         "cn-neg.cfe.uber.com",
@@ -18,7 +18,8 @@
         "ak04a6qc.uber.com",
         "driver.android.mobile-config.uber.com",
         "pusher.uber.com",
-        "cn-geo1.uber.com"
+        "cn-geo1.uber.com",
+        "vehicles.uber.com"
       ]
     }
   ]

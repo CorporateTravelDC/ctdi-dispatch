@@ -162,4 +162,6 @@ def test_families_file_ships_uber_as_the_first_family():
     uber = [f for f in data["families"] if f["name"] == "uber"][0]
     assert "frontends-cloud.uber.com" in uber["cname_targets"]
     assert not set(uber["cname_targets"]) & set(uber["intended_blocks"])
-    assert "vehicles.uber.com" not in uber["intended_blocks"]
+    # 2026-12-31 (operator): vehicles.uber.com is a deliberate block again, so it is no longer a canary
+    assert "vehicles.uber.com" in uber["intended_blocks"]
+    assert "vehicles.uber.com" not in uber["canaries"]

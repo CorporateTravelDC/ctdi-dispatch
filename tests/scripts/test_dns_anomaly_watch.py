@@ -41,10 +41,10 @@ def test_known_blocked_uber_domains_are_all_tracked(monkeypatch):
     assert m.KNOWN_BLOCKED == uber_tracked
     assert {"cn-geo1.uber.com", "pusher.uber.com",
             "driver.android.mobile-config.uber.com"} <= m.KNOWN_BLOCKED
-    # 2026-12-11 (operator): vehicles.uber.com moved to the allowlist trial; nothing else changed
-    assert "vehicles.uber.com" not in m.KNOWN_BLOCKED and "vehicles.uber.com" not in m.TRACKED_ANOMALY_ENDPOINTS
-    assert set(m.OPERATOR_ALLOWED) == {"vehicles.uber.com"}
-    assert m.classify_uber_domain("vehicles.uber.com") == "operator-allowed"
+    # 2026-12-31 (operator): the 2026-12-11 allowlist trial ended; vehicles.uber.com is blocked and tracked again
+    assert "vehicles.uber.com" in m.KNOWN_BLOCKED and "vehicles.uber.com" in m.TRACKED_ANOMALY_ENDPOINTS
+    assert m.OPERATOR_ALLOWED == {}
+    assert m.classify_uber_domain("vehicles.uber.com") == "known-blocked"
 
 
 def test_unmirrored_uber_denylist_entry_is_logged_not_alerted(monkeypatch, capsys):
