@@ -40,6 +40,7 @@ lockdown began, which takes the operator's Tailscale login). `thaw` ends the loc
 """
 from __future__ import annotations
 
+import hashlib
 import os
 import pty
 import re
@@ -58,6 +59,7 @@ NOTICE_TOPIC = os.environ.get("DEVICE_RELEASE_NOTICE_TOPIC", "device-hold")
 NOTICE_PRIORITY = int(os.environ.get("DEVICE_RELEASE_NOTICE_PRIORITY", "1"))
 SIGN_TIMEOUT_S = 120
 HOST_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,62}")
+EVENT_RE = re.compile(r"[a-z]{2,16}(:[A-Za-z0-9-]{1,64}){1,2}")   # notice event key: kind:tag:start or kind:start
 
 
 def say(msg: str) -> None:
@@ -155,8 +157,9 @@ def _notify(host: str, why: str) -> None:
     try:
         sys.path.insert(0, str(REPO / "src"))
         from common import db, ntfy_push
-        ntfy_push.send(NOTICE_TOPIC, body, title=f"{t}: closed", priority=NOTICE_PRIORITY, tags="lock",
-                       kind="device_release_locked", vertical="platform_ops", entity=t, detail={"host": t})
+        ntfy_push.send(NOTICE_TOPIC, body, title=f"{t}: closed", priority=NOTICE_PRIORITY, tags="lock", email=True,
+                       kind="device_release_locked", vertical="platform_ops", entity=t,
+                       detail={"host": t, "event": f"lock:{t}:{int(time.time())}"})
         db.board_insert(from_side="dispatch", to_side="dispatch", thread="coord", subject=f"device release locked: {t}",
                         body=body)
     except Exception as e:   # noqa: BLE001 -- the lock itself already holds
@@ -557,14 +560,18 @@ def main(argv=None) -> int:
     a = list(sys.argv[1:] if argv is None else argv)
     forced = "SSH_ORIGINAL_COMMAND" in os.environ
     operator_cmds = {"unlock", "pin", "unpin", "lockdown", "thaw", "locks", "notice", "signers"}
-    if a[:1] == ["notice"] and len(a) == 2 and not forced:     # the firewall's quiet notice (run as the operator)
+    if a[:1] == ["notice"] and len(a) in (2, 3) and not forced:     # the firewall's notice (run as the operator)
+        # 2026-12-30 (operator, after a re-login hold at 20:57Z went to the board only): the push identity was the
+        # constant "device-access", so the push policy suppressed every notice after the first one ever. EVENT
+        # (kind:tag:start, from device_access.py) is now the identity, and every notice is also emailed.
         text = " ".join(a[1].split())[:600]
+        event = a[2] if len(a) == 3 and EVENT_RE.fullmatch(a[2]) else f"text:{hashlib.sha256(text.encode()).hexdigest()[:16]}"
         try:
             sys.path.insert(0, str(REPO / "src"))
             from common import db, ntfy_push
-            ntfy_push.send(NOTICE_TOPIC, text, title="device access", priority=NOTICE_PRIORITY, tags="lock",
+            ntfy_push.send(NOTICE_TOPIC, text, title="device access", priority=NOTICE_PRIORITY, tags="lock", email=True,
                            kind="device_release_locked", vertical="platform_ops", entity="device-access",
-                           detail={"host": "device-access"})
+                           detail={"host": "device-access", "event": event})
             db.board_insert(from_side="dispatch", to_side="dispatch", thread="coord", subject="device access", body=text)
         except Exception as e:   # noqa: BLE001
             print(f"(notice not sent: {type(e).__name__})", file=sys.stderr)

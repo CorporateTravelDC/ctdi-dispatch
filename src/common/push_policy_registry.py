@@ -252,8 +252,16 @@ KINDS: dict[tuple[str, str], Rule] = {
     ("platform_ops", "agent_lapse_nudge"): _S(first=2, identity=("stage", "episode")),
     ("platform_ops", "agent_lapse_email"): _S(first=3, identity=("stage", "episode")),
     ("platform_ops", "agent_lapse_escalate"): _S(first=4, identity=("stage", "episode")),
-    # a device's release key locked by scripts/device-release-gate.py (no response, or a refused signature)
-    ("platform_ops", "device_release_locked"): _S(first=1, identity=("host",)),
+    # a device's release key locked by scripts/device-release-gate.py (no response, or a refused signature), and the
+    # firewall's notices (re-login hold, device gone, lockdown). 2026-12-30: identity = host AND event; with host alone
+    # every notice after the first one ever was suppressed as unchanged (a re-login hold went to the board only).
+    ("platform_ops", "device_release_locked"): _S(first=1, identity=("host", "event")),
+    # 2026-12-30 (operator): an agent asked to exclude a name from the country block (pihole.embargo.exclude.add);
+    # p4 and emailed, once per request
+    ("platform_ops", "pihole_embargo_exception"): _S(first=4, identity=("request",)),
+    # 2026-12-31 (operator): agent slice changes over the caps wait for a human's GPG-signed approval; one push and
+    # email per batch (common/slice_overcap.notify_new).
+    ("platform_ops", "slice_overcap"): _S(first=4, identity=("batch",)),
     # 2026-12-22 (operator): the LADD intake watcher (scripts/ladd-intake-watch.sh), counts only; one push per run
     ("platform_ops", "ladd_intake_ok"): _S(first=3, identity=("state", "run")),
     ("platform_ops", "ladd_intake_fail"): _S(first=4, identity=("state", "run")),

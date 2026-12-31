@@ -146,11 +146,11 @@ def test_a_rogue_signer_starts_a_lockdown_once(tmp_path):
     peers_run = lambda cmd: status if cmd[1] == "status" else who
     notes = []
     rogue = LOCK_OK + f"\t{K('e')}\t1\n"
-    r = da.run(c, identity="box-1", peers_run=peers_run, nft=lambda t: True, lock_run=lambda cmd: rogue, notify=lambda c_, t: notes.append(t))
+    r = da.run(c, identity="box-1", peers_run=peers_run, nft=lambda t: True, lock_run=lambda cmd: rogue, notify=lambda c_, t, *_: notes.append(t))
     ld = json.loads((tmp_path / "s/lockdown.json").read_text())
     assert ld["nodekeys"] == {"asus": "nodekey:a"} and "not in the pin" in ld["reason"]
     assert r["lockdown"] and r["gate"] == 1 and r["tailnet_lock"]["matches"] is False and len(notes) == 1
-    da.run(c, identity="box-1", peers_run=peers_run, nft=lambda t: True, lock_run=lambda cmd: rogue, notify=lambda c_, t: notes.append(t))
+    da.run(c, identity="box-1", peers_run=peers_run, nft=lambda t: True, lock_run=lambda cmd: rogue, notify=lambda c_, t, *_: notes.append(t))
     assert len(notes) == 1                                                       # already in lockdown: once
 
 
@@ -229,7 +229,7 @@ def test_a_migrated_or_cloned_install_starts_a_lockdown(tmp_path):
     da.save_ledger(c, da.new_ledger(c, "box-1"))
     sent = []
     assert not _go(c)["lockdown"]
-    r = _go(c, identity="another-box", notify=lambda c_, t: sent.append(t))
+    r = _go(c, identity="another-box", notify=lambda c_, t, *_: sent.append(t))
     assert r["lockdown"] and r["gate"] == 1 and "not on the box" in sent[0]
     assert "box-1" not in json.dumps(r) and "another-box" not in json.dumps(r)   # the identity is never reported
 
@@ -239,7 +239,7 @@ def test_a_missing_ledger_beside_a_lock_pin_starts_a_lockdown(tmp_path):
     (tmp_path / "pin").write_text(f"pi5 {K('a')}\nasus {K('b')}\n")
     c = conf(tmp_path, f"LOCK_PIN={tmp_path}/pin\n")
     sent = []
-    r = _go(c, lock_run=lambda cmd: LOCK_OK, notify=lambda c_, t: sent.append(t))
+    r = _go(c, lock_run=lambda cmd: LOCK_OK, notify=lambda c_, t, *_: sent.append(t))
     assert r["lockdown"] and "ledger is missing" in sent[0]
 
 
@@ -361,14 +361,14 @@ def _bind_setup(tmp_path):
 def test_a_relogin_holds_only_that_device_until_a_signed_pass(tmp_path):
     c = _bind_setup(tmp_path)
     sent = []
-    r = _go(c, notify=lambda c_, t: sent.append(t))
+    r = _go(c, notify=lambda c_, t, *_: sent.append(t))
     assert r["gate"] == 0 and not sent                                        # first sight: the binding is recorded
     led = json.loads((tmp_path / "ledger.json").read_text())
     assert "a1" not in json.dumps(led["bindings"]) and "nodekey" not in json.dumps(led["bindings"])   # hashes only
-    r = _go(c, peers_run=_peers_run("nodekey:a-relogin"), notify=lambda c_, t: sent.append(t))
+    r = _go(c, peers_run=_peers_run("nodekey:a-relogin"), notify=lambda c_, t, *_: sent.append(t))
     assert r["gate"] == 1 and not r["lockdown"] and any("re-logged in" in t for t in sent)
     assert (tmp_path / "s/rebind/asus").exists() and "asus" not in sent[0]   # the notice names the tag only
-    _go(c, peers_run=_peers_run("nodekey:a-relogin"), notify=lambda c_, t: sent.append(t))
+    _go(c, peers_run=_peers_run("nodekey:a-relogin"), notify=lambda c_, t, *_: sent.append(t))
     assert len([t for t in sent if "re-logged in" in t]) == 1                 # once
     r = _go(c, peers_run=_peers_run("nodekey:a-relogin"), verify=lambda *a: False)
     assert r["gate"] == 1                                                     # no verified pass: still held
@@ -391,19 +391,48 @@ def test_a_pinned_name_on_a_different_node_starts_a_lockdown(tmp_path):
     status = json.dumps({"Peer": {"x": {"HostName": "asus", "TailscaleIPs": ["100.64.0.12"], "ID": "nNEWNODE01CNTRL"}}})
     who = json.dumps({"Node": {"StableID": "nNEWNODE01CNTRL", "Key": "nodekey:new"}})
     sent = []
-    r = _go(c, peers_run=lambda cmd: status if cmd[1] == "status" else who, notify=lambda c_, t: sent.append(t))
+    r = _go(c, peers_run=lambda cmd: status if cmd[1] == "status" else who, notify=lambda c_, t, *_: sent.append(t))
     assert r["lockdown"] and r["cut"] == 1 and any("different Tailscale node" in t for t in sent)
 
 
-def test_a_pinned_node_gone_from_the_tailnet_is_a_quiet_alert_only(tmp_path):
+def test_a_pinned_node_gone_from_the_tailnet_is_held_after_15_minutes(tmp_path):
+    # 2026-12-31 (operator): key expiry is off; a device not signed in for 15 min is held (gate-only), never locked
     c = _bind_setup(tmp_path)
-    _go(c)
+    _go(c, now=1000.0)
     sent = []
     empty = lambda cmd: json.dumps({"Peer": {}})
-    r = _go(c, peers_run=empty, notify=lambda c_, t: sent.append(t))
-    assert not r["lockdown"] and len(sent) == 1 and "gone from the tailnet" in sent[0] and "asus" not in sent[0]
-    _go(c, peers_run=empty, notify=lambda c_, t: sent.append(t))
+    r = _go(c, peers_run=empty, now=1060.0, notify=lambda c_, t, *_: sent.append(t))
+    assert not r["lockdown"] and not sent                                     # 14 min of grace left: nothing yet
+    r = _go(c, peers_run=empty, now=1060.0 + 900, notify=lambda c_, t, *_: sent.append(t))
+    assert not r["lockdown"] and len(sent) == 1 and "not signed in" in sent[0] and "asus" not in sent[0]
+    assert "HELD" in sent[0] and (tmp_path / "s/rebind/asus").exists()
+    _go(c, peers_run=empty, now=1060.0 + 1000, notify=lambda c_, t, *_: sent.append(t))
     assert len(sent) == 1                                                     # once
+    r = _go(c, now=1060.0 + 1100)                                             # back, same node key: still held
+    assert r["gate"] == 1 and not r["lockdown"]
+
+
+def test_an_offline_pinned_node_is_held_after_15_minutes_and_a_return_clears_the_clock(tmp_path):
+    c = _bind_setup(tmp_path)
+    _go(c, now=1000.0)
+    status = json.dumps({"Peer": {"x": {"HostName": "asus", "TailscaleIPs": ["100.64.0.11"], "ID": "nA1", "Online": False}}})
+    who = json.dumps({"Node": {"Machine": "mkey:a1", "Key": "nodekey:a"}})
+    offline = lambda cmd: status if cmd[1] == "status" else who
+    sent = []
+    _go(c, peers_run=offline, now=1100.0, notify=lambda c_, t, *_: sent.append(t))
+    _go(c, now=1500.0)                                                        # back online inside 15 min
+    _go(c, peers_run=offline, now=1600.0, notify=lambda c_, t, *_: sent.append(t))
+    r = _go(c, peers_run=offline, now=1600.0 + 899, notify=lambda c_, t, *_: sent.append(t))
+    assert not sent and r["gate"] == 0                                        # the clock restarted at 1600
+    r = _go(c, peers_run=offline, now=1600.0 + 900, notify=lambda c_, t, *_: sent.append(t))
+    assert len(sent) == 1 and "offline" in sent[0] and not r["lockdown"]
+    assert "asus" in da.load_ledger(c)["rebind"]
+
+
+def test_offline_hold_minutes_is_validated():
+    with pytest.raises(da.ConfError):
+        da.parse_conf("OFFLINE_HOLD_MIN=abc\n")
+    assert da.parse_conf("OFFLINE_HOLD_MIN=0\n")["OFFLINE_HOLD_MIN"] == "0"
 
 
 def test_root_release_ends_a_relogin_hold(tmp_path):
@@ -422,7 +451,7 @@ def test_root_release_ends_a_relogin_hold_with_no_lock(tmp_path, capsys):
     c = _bind_setup(tmp_path)
     _go(c)
     sent = []
-    _go(c, peers_run=_peers_run("nodekey:a-relogin"), notify=lambda c_, t: sent.append(t))
+    _go(c, peers_run=_peers_run("nodekey:a-relogin"), notify=lambda c_, t, *_: sent.append(t))
     led = da.load_ledger(c)
     assert "asus" in led["rebind"] and not led.get("locks")
     tag = da.tag_of("mkey:a1", path=c["TAG_KEY_FILE"])

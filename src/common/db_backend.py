@@ -151,6 +151,10 @@ PG_TABLES: frozenset[str] = frozenset({
     "itws_forecast_accuracy", "itws_runway_alerts", "itws_wx_hourly", "itws_wind_profiles",
     # 2026-12-26: ITWS TRACON hazard map detections (pg_schema/0113)
     "itws_detections",
+    # 2026-12-30: scoped Pi-hole action requests (pg_schema/0114)
+    "pihole_requests",
+    # 2026-12-31: over-cap batches of agent slice changes, signed by a human (pg_schema/0115)
+    "slice_batches",
     # 2026-11-27: TFMS de-icing and RAPT (pg_schema/0091)
     "tfms_deicing_status", "tfms_rapt_route_status",
     # 2026-11-27: FDPS holds (pg_schema/0092)

@@ -1,0 +1,2 @@
+# /etc/ctdc-pihole-actions/protected.conf -- names an agent may never deny (each line covers its subdomains).
+# The applier also has a built-in list (the tailnet, this box's own sites, the operator's tools). Add your own here.

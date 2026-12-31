@@ -125,6 +125,10 @@ def explain(r):
         "licence-issue": (f"A LICENCE ISSUE: {r.get('command_pattern')}. The text below names the holder, class, term, capabilities and machine fingerprint.",
                           "Read the holder, the class and the use statement. Approve only if the use matches the class and a check-in (if listed) passed its tamper checks.",
                           "APPROVE: licence-issue.py may write exactly this key or refresh token once; you send it by email. DENY or let it expire: nothing is issued."),
+        # (operator 2026-12-31) common/slice_overcap.py: agent slice changes over the caps (50 a day, 10 an hour)
+        "slice-overcap": (f"AN OVER-CAP BATCH of agent changes: {r.get('command_pattern')}. The text below lists every change in it, one per line.",
+                          "Read every line. Approve only if you want all of them; scripts/slice-approve.sh sign already checked your GPG signature over this exact text.",
+                          "APPROVE: the applier takes exactly these changes (it checks the GPG signature again and every normal rule still applies). DENY or let it expire: none of them is applied."),
         "sudo": ("A privileged (sudo) command on the host.", "Read the exact command below before signing.",
                  "APPROVE: that exact command may run once. DENY: it does not run."),
         # (operator 2026-10-16)

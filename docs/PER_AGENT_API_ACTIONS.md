@@ -24,6 +24,42 @@ For a flight watch, normalize the operating callsign, include the requested orig
 
 A watch-add scope does not grant watch deletion, batch addition, manual alert pushes, approval, deployment, publication or vault administration. If the skill also asks for pushes, perform only separately authorized actions and report any unavailable ones. Do not ask for the shared `NTFY_TOKEN` or `DISPATCH_ADMIN_TOKEN`.
 
+## Pi-hole actions (2026-12-30)
+
+The operator asked for a scoped permission for routine Pi-hole work, like the watchlist adds, and added `deny.add`. Each route has its own scope. A route only records a request and answers 202 with its id. The root applier (`config/pihole-actions/applier.py`, timer every 2 minutes) checks the request again against the live Pi-hole, then applies it or refuses it. Read the outcome with `GET /api/v1/pihole/requests/{id}`.
+
+| scope | route | what it does |
+|---|---|---|
+| `pihole.read` | `POST /api/v1/pihole/check`, `GET /api/v1/pihole/requests[/{id}]` | how Pi-hole treats a name now; the requests and their outcomes |
+| `pihole.allow.add` | `POST /api/v1/pihole/allow` | an exact or wildcard allow |
+| `pihole.deny.add` | `POST /api/v1/pihole/deny` | an exact or wildcard deny |
+| `pihole.rule.remove` | `POST /api/v1/pihole/remove` | removes a rule that an agent request added |
+| `pihole.client.label` | `POST /api/v1/pihole/client-label` | labels a tailnet or home address |
+| `pihole.embargo.exclude.add` | `POST /api/v1/pihole/embargo-exclude` | keeps a name out of the country block; pushes and emails the operator |
+| `pihole.request.apply` | `GET /api/v1/pihole/pending`, `POST /api/v1/pihole/requests/{id}/result` | the applier's own token only (root, `/etc/ctdc-pihole-actions/token`) |
+
+The applier refuses these requests:
+
+- A regex from an agent, or a wildcard on a top-level domain, a public suffix or a shared hosting zone.
+- An allow of a name on the DoH or threat-intelligence adlists, an allow over an operator deny, and an allow over a country-block deny (use the exclusion, which tells the operator).
+- A deny of a name that a device got an answer for in the last 30 days, and a deny of a protected name (the built-in list and `/etc/ctdc-pihole-actions/protected.conf`).
+- A removal of a rule that is not tagged `agent ...`, and a label over one the operator set.
+- A change over the caps that is not in a batch a human signed (the applier verifies the signature itself).
+
+Each rule an agent adds has the comment `agent ACCOUNT REQUEST-ID DATE`.
+
+### Over the caps: a human's signed approval (2026-12-31)
+
+The operator set the caps: 50 changes a UTC day and 10 changes an hour, for all accounts together. Checks do not count. A refused change does not count. The caps are in `src/common/slice_overcap.py` `SLICE_CAPS`. Pi-hole is the first slice. A new slice adds its caps there and its lines in `lines_for`.
+
+1. A change over a cap is not refused. The route answers 202 with state `awaiting-approval` and a batch id. The change waits in the open batch of the account. The operator gets one push and one email for each batch.
+2. A human runs `scripts/slice-approve.sh sign BATCH`. The script seals the batch and creates one `slice-overcap` approval that lists every change. Then it makes a detached GPG signature over that exact text, and the platform verifies the signature. Then it runs `approve.sh allow`, which gives the SSH signature.
+3. The accepted GPG keys are the pinned owner key of the deployment (`security/signing.env`, the operator on this box) and the keys in `security/slice-approvers.conf` (`account FPR` lines, key in `security/slice-approvers/<account>.asc`). The account must be an active human board signer. The agent signing key never counts. The public version uses the same files for its own humans.
+4. The changes go to the applier only when the approval is allowed and the GPG signature is verified. The applier verifies the GPG signature again with its own copy of the keys (`apply.sh install` copies them to `/etc/ctdc-pihole-actions/approvers/`). The change must be in the signed text, and every normal rule still applies.
+5. A denied, withdrawn or expired approval refuses the changes in its batch. An unsigned request expires after 1 hour by default, and after 4 hours at most.
+
+`GET /api/v1/pihole/batches` (`pihole.read`) lists the batches that wait. `scripts/slice-approve.sh list` and `show BATCH` give the same list and the exact text on the box.
+
 ## Distribution and casebook evidence
 
 The tracked `skills/` files are source instructions. Installed skill copies and connector-served skill content must be checked against that source; matching names are insufficient. The operator signs and deploys changes and reconciles granted copies. Agents prepare patches in their own clone and use workspace contributions for durable findings. Never overwrite root-owned skill copies or the rendered home pamphlet.

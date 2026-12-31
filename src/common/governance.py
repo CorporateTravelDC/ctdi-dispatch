@@ -61,7 +61,8 @@ APPROVAL_KINDS = ("sudo", "council", "council-close", "connector-link", "connect
                   "device-access",  # (operator 2026-11-28): device lockdown thaw, a device unlock, a lockdown pass; scripts/device-release-gate.py
                   "radio-tx",     # (operator 2026-11-27): one attended amateur transmit session, scripts/radio/radio_tx_gate.py
                   "ledger-promote",  # (operator 2026-12-23): append one batch of filed entries to a vault master, scripts/vault-master-promote.py
-                  "licence-issue")   # (operator 2026-12-24): issue one CTDI Dispatch licence key or refresh token, scripts/licence-issue.py
+                  "licence-issue",   # (operator 2026-12-24): issue one CTDI Dispatch licence key or refresh token, scripts/licence-issue.py
+                  "slice-overcap")   # (operator 2026-12-31): one over-cap batch of agent slice changes (Pi-hole first), GPG + SSH signed by a human, scripts/slice-approve.sh
 COUNCIL_MODES = ("council", "arena")
 COUNCIL_APPROVAL_TTL_S = 24 * 3600
 WORKSPACE_ROOT = "01-Sources/personal-notes/Series"
@@ -249,6 +250,11 @@ APPROVAL_TTL_POLICY = {
     # raises it when ready to sign, so it waits 1 h by default and 4 h at most, inside the platform cap. An allow
     # binds the exact request, check-in, kind and term (command sha256). The requester never signs its own.
     "licence-issue": (3600, 600, 14400),
+    # (operator 2026-12-31): one over-cap batch of agent slice changes (common/slice_overcap.py). A human seals it when
+    # ready to sign (scripts/slice-approve.sh sign), so it waits 1 h by default and 4 h at most. An allow binds the exact
+    # list of changes (command sha256) and also needs that human's GPG signature over the same text. An unsigned
+    # request expires and its changes are refused, never applied.
+    "slice-overcap": (3600, 600, 14400),
 }
 # 2026-12-23 (operator): kinds whose request waits until it is resolved (backup-sync, ledger-promote). Their TTL is 10 years, written as an ordinary
 # integer expires_at, so the signed canonical text and expiry-on-read keep working unchanged. Every other kind keeps

@@ -71,6 +71,7 @@ from web.routes.sectors import router as sectors_router
 from web.routes.remember import router as remember_router
 from web.routes.swim_positions import router as swim_positions_router  # 2026-10-24: aircraft map SWIM layer
 from web.routes.withheld import router as withheld_router  # 2026-11-02: withheld categories
+from web.routes.pihole_actions import router as pihole_actions_router  # 2026-12-30: scoped Pi-hole actions
 from web.sse import live_events
 
 app = FastAPI(
@@ -119,6 +120,7 @@ app.include_router(agent_gateway_router)
 app.include_router(console_router)
 app.include_router(swim_positions_router)
 app.include_router(withheld_router)
+app.include_router(pihole_actions_router)
 
 # ── Startup ────────────────────────────────────────────────────────────────────
 

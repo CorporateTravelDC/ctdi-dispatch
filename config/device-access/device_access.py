@@ -55,7 +55,7 @@ from pathlib import Path
 TABLE = "ctdc_devaccess"
 KEYS = {"STATE_DIR", "LOCK_DIR", "PINS", "IFACE", "ALLOWLIST", "SSH_PORT", "REPORT", "READ_GROUP", "REAUTH_PASSES",
         "LOCK_PIN", "OWNER", "GATE", "LEDGER", "SIGNERS", "BIND", "BOOT_TABLE", "EDGE_EXPIRE", "TS_API_TOKEN_FILE", "TAG_KEY_FILE",
-        "TS_LOGIN_LIST"}
+        "TS_LOGIN_LIST", "OFFLINE_HOLD_MIN"}
 DEFAULTS = {"STATE_DIR": "/var/lib/corporatetraveldc/device-access",
             "LOCK_DIR": "/var/lib/corporatetraveldc/device-release-locks",
             "PINS": "/var/lib/corporatetraveldc/device-release-pins.conf", "IFACE": "tailscale0", "ALLOWLIST": "no",
@@ -66,7 +66,10 @@ DEFAULTS = {"STATE_DIR": "/var/lib/corporatetraveldc/device-access",
             "BIND": "yes", "BOOT_TABLE": "/etc/ctdc-devaccess/boot.nft", "EDGE_EXPIRE": "no",
             "TS_API_TOKEN_FILE": "/etc/ctdc-devaccess/tailscale-api.token",
             "TAG_KEY_FILE": "/var/lib/ctdc-dnsleak/hold-tag.key",
-            "TS_LOGIN_LIST": "/etc/ctdc-dnsleak/tailscale-login.txt"}
+            "TS_LOGIN_LIST": "/etc/ctdc-dnsleak/tailscale-login.txt",
+            # 2026-12-31 (operator): key expiry is off, so a pinned device that is not connected (offline) or not
+            # signed in (gone) for this many minutes is HELD (gate-only until a signed pass). Held only: no lock.
+            "OFFLINE_HOLD_MIN": "15"}
 HOST_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,62}")
 IDENTITY_SOURCES = ("/sys/firmware/devicetree/base/serial-number", "/etc/machine-id")
 TS_API = "https://api.tailscale.com/api/v2"
@@ -101,6 +104,8 @@ def parse_conf(text: str) -> dict:
             raise ConfError(f"{k}: yes or no")
     if c["EDGE_EXPIRE"] not in ("no", "locked", "all"):
         raise ConfError("EDGE_EXPIRE: no, locked or all")
+    if not re.fullmatch(r"\d{1,4}", c["OFFLINE_HOLD_MIN"]) or int(c["OFFLINE_HOLD_MIN"]) > 1440:
+        raise ConfError("OFFLINE_HOLD_MIN: 0-1440 minutes")
     if not re.fullmatch(r"\d{1,5}", c["SSH_PORT"]) or not 1 <= int(c["SSH_PORT"]) <= 65535:
         raise ConfError("SSH_PORT: 1-65535")
     c["SSH_PORT"] = int(c["SSH_PORT"])
@@ -309,13 +314,17 @@ def start_lockdown(c: dict, peers: list[dict], pins: dict, why: str, now: float,
     for p in (sd / "passes").glob("*") if (sd / "passes").is_dir() else []:
         p.unlink(missing_ok=True)
     (notify or _notice)(c, f"device LOCKDOWN started automatically: {why}. Every pinned device is gate-only. "
-                           f"End it (signed): scripts/device-release-gate.sh thaw")
+                           f"End it (signed): scripts/device-release-gate.sh thaw", f"lockdown:{int(now)}")
 
 
-def _notice(c: dict, text: str) -> None:
-    """The quiet notice, sent through the gate as OWNER (it has the dispatch env); never as root, never a shell."""
+def _notice(c: dict, text: str, event: str = "") -> None:
+    """The notice, sent through the gate as OWNER (it has the dispatch env); never as root, never a shell.
+    2026-12-30 (operator, after a silent re-login hold): EVENT names this one event (kind, device tag, the event's own
+    start time). The gate makes it the push identity and emails it, so a second hold is never suppressed as a repeat
+    of the first."""
     try:
-        subprocess.run(["runuser", "-u", c["OWNER"], "--", c["GATE"], "notice", text[:600]], capture_output=True,
+        subprocess.run(["runuser", "-u", c["OWNER"], "--", c["GATE"], "notice", text[:600], *([event] if event else [])],
+                       capture_output=True,
                        timeout=60, stdin=subprocess.DEVNULL)
     except Exception:
         pass
@@ -515,7 +524,8 @@ def edge_push(c: dict, eff: dict, peers: list[dict], led: dict, now: float, post
 #       -> HELD: gate-only until a pass is signed on the device (ctdc-release); REAUTH_PASSES defaults to no
 #   a pinned name (host or tailnet name) on a DIFFERENT node ID (a reinstall, or another device)
 #       -> device LOCKDOWN (start_lockdown): every device gate-only until a signed thaw
-#   a pinned node gone from the tailnet (removed, expired, wiped) -> a quiet alert, once
+#   a pinned node not connected (offline) or not signed in (gone from the tailnet) for OFFLINE_HOLD_MIN minutes
+#       -> HELD like a re-login (2026-12-31, operator: key expiry is off, so this is evidence, not maintenance)
 # Only hashes are stored; no node key or ID appears in a report or a notice (tags only).
 def _binding(key: bytes, node_id: str, nodekey: str) -> str:
     import hmac
@@ -531,17 +541,29 @@ def check_bindings(c: dict, eff: dict, peers: list[dict], led: dict, now: float,
     tg = lambda h: tag_of(eff["pins"][h]["machine"] or h, path=c["TAG_KEY_FILE"])
     send = notify or _notice
     pins = eff["pins"]
-    binds, rh, gone = led.setdefault("bindings", {}), led.setdefault("rebind", {}), led.setdefault("gone", {})
+    binds, rh, off = led.setdefault("bindings", {}), led.setdefault("rebind", {}), led.setdefault("offline", {})
+    led.pop("gone", None)                                     # the pre-12-31 quiet alert; replaced by the hold
+    hold_s = int(c.get("OFFLINE_HOLD_MIN", DEFAULTS["OFFLINE_HOLD_MIN"])) * 60
     live = {p["machine"]: p for p in peers if p.get("machine")}
     notes, replaced = [], ""
     for h, v in pins.items():
         p = live.get(v["machine"])
-        if p is None:
-            if h not in gone:
-                gone[h] = now
-                send(c, f"{tg(h)}: a pinned device is gone from the tailnet (removed, expired or wiped in the console)")
-            continue
-        gone.pop(h, None)
+        down = "gone" if p is None else ("" if p.get("online", True) else "offline")
+        if down:
+            first = off.setdefault(h, {"since": now, "why": down})
+            first["why"] = down
+            if now - float(first["since"]) >= hold_s and h not in rh:
+                rh[h] = {"since": now, "b": binds.get(h, {}).get("b", ""), "why": down}
+                _mark_rebind(c, h, now)
+                what = ("not signed in to Tailscale (gone from the tailnet)" if down == "gone"
+                        else "not connected to Tailscale (offline)")
+                send(c, f"{tg(h)}: {what} for {hold_s // 60} min or more. HELD: gate-only until a pass is signed on "
+                        f"the device (ctdc-release), or: sudo config/device-access/apply.sh release {tg(h)}",
+                     f"{down}:{tg(h)}:{int(now)}")
+            if p is None:
+                continue
+        else:
+            off.pop(h, None)
         if not p.get("nodekey"):
             continue
         cur = _binding(key, v["machine"], p["nodekey"])
@@ -551,10 +573,14 @@ def check_bindings(c: dict, eff: dict, peers: list[dict], led: dict, now: float,
             rh[h] = {"since": now, "b": cur}
             _mark_rebind(c, h, now)
             send(c, f"{tg(h)}: re-logged in to Tailscale (a new node key). HELD: gate-only until a pass is signed on "
-                    f"the device (ctdc-release), or: sudo config/device-access/apply.sh release {tg(h)}")
+                    f"the device (ctdc-release), or: sudo config/device-access/apply.sh release {tg(h)}",
+                 f"rebind:{tg(h)}:{int(now)}")
     for h in list(rh):
         if receipt_ok(c, "pass", h, float(rh[h]["since"]), verify):
-            binds[h] = {"b": rh[h].get("b", binds.get(h, {}).get("b", "")), "at": now}
+            p = live.get(pins[h]["machine"]) if h in pins else None
+            cur = _binding(key, pins[h]["machine"], p["nodekey"]) if p and p.get("nodekey") else ""
+            binds[h] = {"b": cur or rh[h].get("b", binds.get(h, {}).get("b", "")), "at": now}
+            off.pop(h, None)                                  # a signed pass restarts the offline clock
             del rh[h]
             _mark_rebind(c, h, None)
             notes.append(f"{tg(h)}: re-login accepted (signed pass verified)")
@@ -790,10 +816,11 @@ def main(argv=None) -> int:
                 locks.pop(name, None)
                 parts.append("lock")
             if name in holds:                                # a re-login hold: accept the device's new binding
-                led["rebind"].pop(name, None)
+                why = (led["rebind"].pop(name, None) or {}).get("why", "")
                 led.get("bindings", {}).pop(name, None)
+                led.get("offline", {}).pop(name, None)       # 12-31: a release restarts the offline clock
                 _mark_rebind(c, name, None)
-                parts.append("re-login hold")
+                parts.append({"offline": "offline hold", "gone": "not-signed-in hold"}.get(why, "re-login hold"))
             what = f"the {' and '.join(parts)} on {mtag(name)}"
         else:
             print("device-access: release HOST | release --thaw", file=sys.stderr)
