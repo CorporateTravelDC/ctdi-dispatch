@@ -31,7 +31,8 @@ other device's pass away (B). A device gets full access back during the lockdown
 device-access-pass-<host>) or a Tailscale re-authentication (its node key differs from the one recorded when the
 lockdown began, which takes the operator's Tailscale login). `thaw` ends the lockdown, SIGNED (device-access-thaw).
 
-  device-release-gate.sh HOST              forced command (SSH_ORIGINAL_COMMAND: release | status)
+  device-release-gate.sh HOST              forced command (SSH_ORIGINAL_COMMAND: release | status |
+                                           window TIER [MINUTES]: the device asks for its own privacy window)
   device-release-gate.sh pin HOST [admin]  operator: record HOST's Tailscale machine key (the allowlist; the tailnet pass)
   device-release-gate.sh unlock HOST       operator: request, then (once signed) apply a device unlock
   device-release-gate.sh lockdown on       operator: start the device lockdown (records each pinned node key)
@@ -57,6 +58,7 @@ TIMEOUT_S = int(os.environ.get("DEVICE_RELEASE_TIMEOUT_S", "600"))
 # status-bar icon), because the device that just got locked may be the phone itself
 NOTICE_TOPIC = os.environ.get("DEVICE_RELEASE_NOTICE_TOPIC", "device-hold")
 NOTICE_PRIORITY = int(os.environ.get("DEVICE_RELEASE_NOTICE_PRIORITY", "1"))
+NOTICE_URGENT_PRIORITY = 4   # 2027-01-01: a privacy window that failed to close (device_access.py, "urgent")
 SIGN_TIMEOUT_S = 120
 HOST_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,62}")
 EVENT_RE = re.compile(r"[a-z]{2,16}(:[A-Za-z0-9-]{1,64}){1,2}")   # notice event key: kind:tag:start or kind:start
@@ -556,10 +558,114 @@ def release(host: str, stream=None, runner=None, spawn=None, notify=None, client
     return 0
 
 
+# -------------------------------------------------------------------------------------- privacy window --
+# 2027-01-01 (operator): a device may open its own privacy window when its class in the window policy says self=yes
+# (config/device-access/window-policy.conf.example). The gate checks the silent tailnet pass and the policy, asks for
+# the operator's signature when the class needs one, and files the request. The root firewall pass checks it all
+# again (the policy, the age, the signed receipt, once only), opens the window and writes the result, which
+# `status` shows. The gate never opens a window itself.
+WINDOW_POLICY = Path(os.environ.get("DEVICE_WINDOW_POLICY", "/etc/ctdc-devaccess/window-policy.conf"))
+WINDOW_TIERS = ("captive", "open", "bypass", "travel")
+
+
+def _engine():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("ctdc_device_access", REPO / "config/device-access/device_access.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def window_precheck(host: str, tier: str, minutes, client_ip: str, whois_runner=None) -> tuple[bool, str]:
+    """(needs the operator's signature, refusal or ''), from the same policy code the root pass runs."""
+    eng = _engine()
+    who = _whois(client_ip, whois_runner)
+    peer = {"user": str((who.get("UserProfile") or {}).get("LoginName") or ""),
+            "tags": [t for t in (who.get("Node") or {}).get("Tags") or [] if isinstance(t, str)]}
+    try:
+        pol = eng.parse_policy(WINDOW_POLICY.read_text())
+        req = eng.window_args(tier, minutes, None, False, None, "self-opened through the device gate", self_=True)
+        res = eng.resolve_policy(pol, host, dev_tag(host), peer)
+        return eng.check_policy(res, req, True), ""
+    except OSError:
+        return False, "no window policy on this box"
+    except (eng.PolicyError, eng.WindowError) as e:
+        return False, str(e)
+
+
+def window_self(host: str, tier: str, minutes, stream=None, spawn=None, notify=None, client_ip=None,
+                whois_runner=None, access_requester=None, access_receipt=None, precheck=None) -> int:
+    import json
+    if locked(host):
+        say("locked")
+        return 3
+    ip = client_ip if client_ip is not None else (os.environ.get("SSH_CLIENT") or "").split(" ")[0]
+    why = tailnet_pass(host, ip, whois_runner)
+    if why == "unpinned":
+        say("refused")
+        return 6
+    if why:
+        lock(host, why, notify)                            # silent: the device only ever sees "locked"
+        say("locked")
+        return 7
+    if lockdown_state() is not None:
+        say("refused: a device lockdown is on")
+        return 8
+    if tier not in WINDOW_TIERS or (minutes is not None and not re.fullmatch(r"\d{1,4}", minutes)):
+        say("usage: window captive|open|bypass|travel [MINUTES]")
+        return 1
+    needs, refusal = (precheck or window_precheck)(host, tier, minutes, ip, whois_runner)
+    if refusal:
+        say(f"refused: {refusal}")
+        return 9
+    at = time.time()
+    approval = ""
+    if needs:
+        rid = (access_requester or access_request)("window", host, requester=f"device:{dev_tag(host)}")
+        if not rid:
+            say("no request")
+            return 2
+        say("ready")
+        passphrase = read_line(TIMEOUT_S, stream)
+        if not passphrase:
+            lock(host, f"no response within {TIMEOUT_S // 60} min", notify)
+            say("locked")
+            return 4
+        ok = sign(rid, passphrase, spawn)
+        passphrase = ""
+        if not ok:
+            lock(host, "the signature was refused (wrong passphrase, or signing failed)", notify)
+            say("locked")
+            return 5
+        try:
+            approval = (access_receipt or access_signed)("window", host, at)
+        except Exception:                                  # noqa: BLE001 -- no receipt = the firewall refuses it
+            approval = ""
+        if not approval:
+            say("refused: the signature could not be verified")
+            return 5
+    _write(ACCESS_DIR / "window-requests" / host, json.dumps({"tier": tier, "minutes": minutes, "at": at,
+                                                              "approval": approval}))
+    say("requested: the box opens it within a minute (ask status for the result)")
+    return 0
+
+
+def window_result(host: str) -> str:
+    import json
+    try:
+        r = json.loads((ACCESS_DIR / "window-results" / host).read_text())
+        return f"window {time.strftime('%m-%d %H:%MZ', time.gmtime(float(r['at'])))}: {r['text']}"
+    except (OSError, ValueError, KeyError, TypeError):
+        return ""
+
+
 def main(argv=None) -> int:
     a = list(sys.argv[1:] if argv is None else argv)
     forced = "SSH_ORIGINAL_COMMAND" in os.environ
     operator_cmds = {"unlock", "pin", "unpin", "lockdown", "thaw", "locks", "notice", "signers"}
+    urgent = len(a) == 4 and a[:1] == ["notice"] and a[3] == "urgent"   # 2027-01-01: a failed privacy-window close
+    if urgent:
+        a = a[:3]
     if a[:1] == ["notice"] and len(a) in (2, 3) and not forced:     # the firewall's notice (run as the operator)
         # 2026-12-30 (operator, after a re-login hold at 20:57Z went to the board only): the push identity was the
         # constant "device-access", so the push policy suppressed every notice after the first one ever. EVENT
@@ -569,7 +675,9 @@ def main(argv=None) -> int:
         try:
             sys.path.insert(0, str(REPO / "src"))
             from common import db, ntfy_push
-            ntfy_push.send(NOTICE_TOPIC, text, title="device access", priority=NOTICE_PRIORITY, tags="lock", email=True,
+            ntfy_push.send(NOTICE_TOPIC, text, title="device access",
+                           priority=max(NOTICE_PRIORITY, NOTICE_URGENT_PRIORITY) if urgent else NOTICE_PRIORITY,
+                           tags="lock", email=True,
                            kind="device_release_locked", vertical="platform_ops", entity="device-access",
                            detail={"host": "device-access", "event": event})
             db.board_insert(from_side="dispatch", to_side="dispatch", thread="coord", subject="device access", body=text)
@@ -610,7 +718,13 @@ def main(argv=None) -> int:
     want = (os.environ.get("SSH_ORIGINAL_COMMAND") or "").strip()
     if want == "status":
         say("locked" if locked(a[0]) else ("lockdown" if lockdown_state() is not None else "open"))
+        res = window_result(a[0])
+        if res:
+            say(res)
         return 0
+    w = want.split()
+    if w[:1] == ["window"] and len(w) in (2, 3):
+        return window_self(a[0], w[1], w[2] if len(w) == 3 else None)
     if want != "release":
         say("refused")
         return 1

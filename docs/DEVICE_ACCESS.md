@@ -121,6 +121,142 @@ sudo config/device-access/apply.sh status           # the firewall's last pass: 
 Every one of these refuses to run through a device key. A cut-off device cannot release itself: the unlock is made
 from the operator's own shell (another allowlisted machine, the local console, or the Cloudflare operator console).
 
+## The privacy window (2027-01-01, operator)
+
+The operator asked for "a privacy window in multiple phases", "without making the entire network a target. Also, if
+something happens, it limits it just to that specific device." A window is for ONE pinned device and a set time.
+
+| Tier | Longest | For | What changes |
+|---|---|---|---|
+| `captive` | 10 minutes | a captive portal (hotel Wi-Fi) | through Pi-hole and logged, but no block for that device (the default); `--allow` (5 exact names) keeps its blocks |
+| `open` | 30 minutes | a demo, research on a few sites | `--allow` with at most 25 exact names, or `--all` |
+| `bypass` | 30 minutes | an executive on their own VPN, or who does not trust our DNS filter | the WHOLE device is out of the stack, with no records; needs `--i-understand-no-records` |
+| `travel` | 24 hours (1440 minutes) | a long trip or a long board meeting over the device's own VPN | as bypass |
+
+```
+sudo config/device-access/apply.sh window captive TAG --reason "hotel Wi-Fi portal"
+sudo config/device-access/apply.sh window open TAG --minutes 20 --allow a.example.com,b.example.com --reason "..."
+sudo config/device-access/apply.sh window open TAG --all --lan 10.x.x.x --reason "demo"
+sudo config/device-access/apply.sh window bypass TAG --reason "..." --i-understand-no-records
+sudo config/device-access/apply.sh window travel TAG --minutes 720 --reason "..."
+sudo config/device-access/apply.sh window close TAG
+sudo config/device-access/apply.sh window status
+sudo config/device-access/apply.sh window policy
+```
+
+What every tier does:
+- **Gate side.** A re-login on that device (the same node ID with a new node key) is accepted, not held, until the
+  window ends. At the close, the device's current key becomes the recorded one. If the device is not on the tailnet
+  at the close, its key stays as last recorded, and a later re-login is held as usual. Every other device is held as
+  before. For bypass and travel, only a re-login with the SAME Tailscale login is accepted (see below).
+- **Limits.** One window for each device. At most two captive, open or bypass windows on the box, and one bypass of
+  them. Travel windows count apart: `TRAVEL_MAX_CONCURRENT` (default 4). A window never opens during a lockdown, and
+  a lockdown closes every window (a travel window with an urgent notice). A LOCKED device is refused, and so is a
+  device HELD after a re-login: release it first. A device in the DNS leak quarantine gets no bypass or travel.
+- **Close.** The minute pass (`ctdc-devaccess.timer`) closes a window on the first pass after its end. This does not
+  depend on the command that opened it. A failed close is tried again each minute. It sends an urgent notice the
+  first time and then every tenth try. A failed open undoes itself and refuses. A travel window sends a quiet
+  reminder one hour before its end.
+
+### Captive and open: the Pi-hole side
+
+- The device's tailnet addresses, and its home-LAN address with `--lan`, answer from a Pi-hole group of their own,
+  `ctdc-window-<tag>`.
+  - `--allow`: the group gets every adlist and deny entry that the device had, plus exact allows that belong to this
+    group only. Pi-hole's trigger puts each new row in Default, so the window takes it back out in the same
+    transaction.
+  - `--all`, and captive by default: the group has no adlist and no deny entry.
+  - The operator's deny entries and adlists are never edited, disabled or removed.
+  - After each change the window runs `pihole reloaddns`. It re-reads the lists and flushes the cache, so no answer
+    cached during the window outlives it.
+- The close deletes the group and the allows that the window made, and it gives each client back its own groups. An
+  allow or client that was there before keeps its row.
+- **Records.** The ledger keeps tags, times, counts and Pi-hole row numbers, never an address, a key, a name or the
+  reason. The reason is kept as a hash. `window status` shows the open windows and the last 10 events.
+
+### Bypass and travel: the whole device out of the stack
+
+The operator's words: "If bypass or travel is enabled, it is a full device or full user on-device split tunnel.
+Beyond the time, the user, and the approval reason, nothing during that period is tracked whatsoever on Pi-hole or
+anything." The device is matched by its tailnet addresses (IPv4 and IPv6). `--lan` is refused for these two tiers.
+
+| Recorder on this box | What the window does |
+|---|---|
+| Egress through this box (exit node) | A table of its own per device, `ctdc_privwin_dev_<hex>`, drops its forwarded traffic to or from anything off the tailnet, ahead of every other forward chain, so it never reaches MASQUERADE and never leaves through our public address |
+| Pi-hole query log, Unbound query log | The same table refuses everything from the device to this box except the release gate's SSH port, DNS included: no query reaches Pi-hole or Unbound |
+| DNS lock (`ctdc_dnslock` `pre`) | An accept first, so its port-53 traffic is not redirected to Pi-hole |
+| DNS leak watch (`ctdc_dnsleak` `pre_dns`, `forward_main`) | Accepts first: no DNS-destination or new-flow records |
+| Exit-node DoH drops (`ctdc_exitnode` `forward_aggressive_dns_ip`) | An accept first: no drop and no `ctdc-doh-ip` log line |
+| Uplink meter (`ctdc_uplink_meter` `count_flows`) | Accepts in both directions: no byte counters |
+| SNI watch | A runtime exclude, `/run/ctdc-privwin/exclude-<tag>.json`: the capture filter leaves the device out (the capture unit restarts at open and close), and the extraction drops any row from it after the window's start |
+| DNS anomaly watch, blocklist gap, device labels | These read Pi-hole, which sees nothing from the device |
+| Device-access table | No log rules |
+
+- The accept rules carry the comment `ctdc-privwin <tag>`. The minute pass puts back any rule that a table reload
+  removed, and it removes any rule, table or exclude file whose window is gone. The weekly DNS-lock reload can leave
+  up to one minute before the accept is back. The egress table is also in the boot table, so it is in place at a
+  reboot before `tailscaled` starts.
+- **The device's own DNS.** The Tailscale DNS setting is tailnet-wide. During the window the device must use its own
+  resolver or its own VPN (or turn off "Use Tailscale DNS"), because this box refuses its DNS.
+- **Login change.** If the Tailscale login on the device changes during the window, the window closes at once with an
+  urgent notice, and the new login is held as a re-login until a pass is signed.
+- **Records, the only ones.** The ledger (root 0600) keeps the start and end, the Tailscale login, the device tag, the
+  approval (the operator, the operator with the policy override, or "self" with the matched line and class, and a
+  signed approval id when the class needs one), the reason as TEXT, and the egress proof. No traffic, no DNS, no
+  counters. Notices carry only the tag, the tier and the times, never the reason or the login.
+
+### What bypass proves
+
+The operator's reason: "if something comes down the pipe because they do something sketchy and the DMCA or anything
+similar comes down on that IP address, we can prove: that nothing on our sanctioned network ever went to or executed
+whatever is on the list; that it was something that went outside of our Tailscale; that we have a name to tie to it."
+
+- **The egress proof.** At the open, the engine installs the device's egress table and records the sha256 of the
+  table as `nft list table` prints it, with the time. At the close, it records the sha256 again, just before it
+  removes the table, with the removal time. If the table had to be put back during the window, each reinstall is
+  recorded with its time and sha256, and an urgent notice goes out.
+- **The window record.** The start and end, the login, the tag, the approval and the reason.
+- Together they show that our public address could not carry that device in that window, and whose device and
+  login it was.
+- **Off the home network only.** Bypass and travel are for use OFF the home network. On home Wi-Fi the traffic
+  leaves through our IP and is not covered: the home router, which this box does not control, sends it out. The open
+  notice says so.
+- **Home-network check.** Each pass compares Tailscale's current direct endpoint of the device with the home LAN
+  (`HOME_LAN_NETS`: `auto` = this box's own private IPv4 networks off the tailnet). If the device is there, a
+  priority notice goes out once, with the tag only: "device on home network during bypass". This is a presence check
+  from live Tailscale state, not a traffic record. The device-labels mapping has no LAN addresses (it maps tailnet
+  addresses only), so it cannot serve this check. A device relayed through DERP shows no direct endpoint, so the
+  check cannot see it.
+- **What it does not prove.** Tailscale keeps its own network flow logs for the tailnet (the tailnet has
+  `data-plane-audit-logs` on), outside this box. Traffic that leaves through the home router is out of scope.
+
+### The window policy
+
+`WINDOW_POLICY` (`/etc/ctdc-devaccess/window-policy.conf`, root 0644) gives each device a class, much like DHCP
+classes. The template is `config/device-access/window-policy.conf.example`. `apply.sh install` writes it only when the
+file is not there, and never overwrites it.
+
+- Membership, most specific first: device + user + group, device + user, device + group, device, user, tag, group,
+  then `default`. Two classes at one level are refused as ambiguous. A `deny` line wins over everything.
+- Bypass and travel need a compound device line: device + user, device + group, or all three.
+- A class sets its tiers, its caps (`max_min`, `travel_max_min`), `self` and whether a self-opened bypass or travel
+  needs the operator's signature (`approve_bypass`, default operator, and `approve_travel`, default none).
+- The operator's own command goes through the policy too. `--override-policy` skips it, and the ledger records it.
+- A missing or invalid policy refuses every window (fail closed) until it is fixed, or `--override-policy`.
+- `apply.sh window policy` prints the resolved class of each pinned device, by tag only.
+
+### A device opens its own window
+
+Through the release gate: SSH command `window TIER [MINUTES]` on the device's gate key.
+- The gate checks the silent tailnet pass (a mismatch locks the device, as for `release`), a lockdown, and the
+  policy (the same code the root pass runs).
+- When the class needs the operator's signature, the gate files `device-access-window-<host>`, asks for the
+  passphrase and signs, as for `release`. A failure locks the device.
+- The gate files the request in `STATE_DIR/window-requests/<host>`. The root minute pass checks it again (age at most
+  10 minutes, the policy, the signed receipt made after the request, each receipt once only) and opens the window.
+  The result goes to `STATE_DIR/window-results/<host>`, and the gate's `status` shows it. The notices say
+  "Self-opened by <tag>".
+
 ## What it cannot do
 
 - It cannot see traffic that never reaches the box: a device off the tailnet is the Tailscale console's to judge.

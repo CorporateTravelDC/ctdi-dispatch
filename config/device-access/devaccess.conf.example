@@ -52,3 +52,21 @@ TS_LOGIN_LIST=/etc/ctdc-dnsleak/tailscale-login.txt
 # that is almost never on, a laptop off for a day or two). The key is still parsed so an existing config loads; nothing
 # reads it. A device that comes back with a new node key is still held by the re-login rule.
 OFFLINE_HOLD_MIN=15
+# 2027-01-01 (operator): the privacy window's Pi-hole side (apply.sh window ... --allow / --all). The window writes a
+# group of its own for ONE device into Pi-hole's database and reloads the lists; it never edits the operator's entries.
+PIHOLE_GRAVITY_DB=/etc/pihole/gravity.db
+PIHOLE_CMD=/usr/local/sbin/pihole
+# 2027-01-01 (operator): the window policy (who may have which tier, and whether a device may open its own window).
+# apply.sh install writes the template once if the file is not there; it is never overwritten.
+WINDOW_POLICY=/etc/ctdc-devaccess/window-policy.conf
+# Bypass and travel windows: the runtime exclude files (the SNI watch reads them; tmpfs, gone at a reboot, and the
+# minute pass writes them again for any window still open), and the two tools the window runs.
+PRIVWIN_RUN_DIR=/run/ctdc-privwin
+NFT_CMD=/usr/sbin/nft
+SYSTEMCTL_CMD=/usr/bin/systemctl
+# Travel windows open at the same time (they do not count toward the two captive/open/bypass windows).
+TRAVEL_MAX_CONCURRENT=4
+# The home-network presence check of a bypass or travel window: the home LAN networks. auto = this box's own private
+# IPv4 networks off the tailnet; none = no check; or a list such as 10.x.x.x/24 (Tailscale's current direct
+# endpoint of the device on one of them means the device is on home Wi-Fi, where a window cannot cover it).
+HOME_LAN_NETS=auto

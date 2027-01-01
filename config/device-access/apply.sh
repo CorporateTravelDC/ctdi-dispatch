@@ -12,6 +12,15 @@
 #   edge-token               store the Tailscale API token for EDGE_EXPIRE (typed blind; root 0600; never echoed)
 #   release HOST|TAG | thaw  drop a lock or a re-login hold (2026-12-06) / the lockdown from the root ledger by hand (sudo)
 #   rebind                   after a deliberate move to new hardware: bind the ledger to this box
+#   window captive|open HOST [--minutes N] [--allow D1,D2 | --all] [--lan IP] --reason "..."
+#   window bypass HOST [--minutes N] [--lan IP] --reason "..." --i-understand-no-records
+#   window travel HOST [--minutes N] [--lan IP] --reason "..."
+#                            2027-01-01: a timed privacy window for ONE pinned device. captive: at most 10 minutes,
+#                            no block by default. open: at most 30. bypass: at most 30, the WHOLE device outside the
+#                            stack and every record on this box. travel: like bypass, at most 24 hours. The window
+#                            policy (WINDOW_POLICY) decides who may have which; --override-policy is recorded.
+#                            Closed by the minute pass at its end, or by hand:
+#   window close HOST | window status | window policy (the resolved class of each pinned device, by tag)
 #   status                   units and the last pass's report
 #   remove                   stop the units and DELETE the table and the boot table (config, ledger, state kept)
 set -euo pipefail
@@ -35,6 +44,12 @@ install_all() {
   [[ -f "$CONF" ]] || { install -m 0644 -o root -g root "$HERE/devaccess.conf.example" "$CONF"; echo "device-access: wrote $CONF"; }
   python3 "$LIB/device_access.py" status --conf "$CONF" >/dev/null || die "$CONF does not validate"
   install -d -m 0700 -o "$owner" -g "$owner" "$(get STATE_DIR)" "$(get STATE_DIR)/passes" "$(get STATE_DIR)/receipts" "$(get LOCK_DIR)"
+  install -d -m 0700 -o "$owner" -g "$owner" "$(get STATE_DIR)/window-requests" "$(get STATE_DIR)/window-results"
+  # 2027-01-01: the window policy template, only when none is there (never overwritten: it is the operator's file)
+  if [[ ! -e "$(get WINDOW_POLICY)" ]]; then
+    install -m 0644 -o root -g root "$HERE/window-policy.conf.example" "$(get WINDOW_POLICY)"
+    echo "device-access: wrote $(get WINDOW_POLICY) (edit the device lines: every device is class default until then)"
+  fi
   [[ -f "$(get LEDGER)" ]] || python3 "$LIB/device_access.py" bind --conf "$CONF" || die "could not bind the firewall ledger"
   local tmp; tmp="$(mktemp)"
   python3 "$LIB/device_access.py" render --conf "$CONF" > "$tmp" || { rm -f "$tmp"; die "could not render (is Tailscale up?)"; }
@@ -85,6 +100,11 @@ status() {
 }
 
 remove_all() {
+  # 2027-01-01: a bypass or travel window has live rules in other tables; the minute pass must close it first
+  if python3 "$LIB/device_access.py" window status --conf "$CONF" 2>/dev/null | grep -q '^OPEN'; then
+    die "a privacy window is open: apply.sh window close HOST first (or wait for its end)"
+  fi
+  nft delete table inet ctdc_privwin 2>/dev/null || true
   systemctl disable --now ctdc-devaccess.timer ctdc-devaccess.path 2>/dev/null || true
   systemctl disable ctdc-devaccess-boot.service 2>/dev/null || true
   nft delete table inet ctdc_devaccess 2>/dev/null || true
@@ -104,6 +124,10 @@ case "${1:-}" in
            python3 "$LIB/device_access.py" release "$1" --conf "$CONF"; systemctl start ctdc-devaccess.service || true ;;
   thaw) python3 "$LIB/device_access.py" release --thaw --conf "$CONF"; systemctl start ctdc-devaccess.service || true ;;
   rebind) python3 "$LIB/device_access.py" bind --conf "$CONF"; systemctl start ctdc-devaccess.service || true ;;
+  window) shift; rc=0
+          python3 "$LIB/device_access.py" window "$@" --conf "$CONF" || rc=$?
+          systemctl start ctdc-devaccess.service || true
+          exit "$rc" ;;
   remove) remove_all ;;
-  *) die "usage: apply.sh install [--owner USER] | set KEY=VALUE | signers FILE | edge-token | release HOST | thaw | rebind | status | remove" ;;
+  *) die "usage: apply.sh install [--owner USER] | set KEY=VALUE | signers FILE | edge-token | release HOST | thaw | rebind | window ... | status | remove" ;;
 esac

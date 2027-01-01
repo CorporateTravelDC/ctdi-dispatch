@@ -1,0 +1,38 @@
+# /etc/ctdc-devaccess/window-policy.conf -- the privacy window policy (2027-01-01, operator: "per device, per
+# username, or group identifier ... much like a DHCP would allow certain devices to be able to do certain things").
+# apply.sh install writes this template once, only when the file is not there; it never overwrites it. Root 0644.
+# Check what each pinned device resolves to (by tag only): sudo config/device-access/apply.sh window policy
+#
+# A CLASS says what its members may have:
+#   tiers=captive,open,bypass,travel   the tiers allowed (captive <=10 min, open and bypass <=30, travel <=1440)
+#   max_min=N           cap for captive, open and bypass (1-30, default 10; captive never exceeds 10)
+#   travel_max_min=N    cap for travel (1-1440, default 1440)
+#   self=yes|no         may the device open its own window through the release gate (default no)
+#   approve_bypass=operator|none   a self-opened bypass needs the operator's signature first (default operator)
+#   approve_travel=operator|none   the same for travel (default none)
+#
+# MEMBERSHIP, most specific first (the first level that matches wins; two classes at one level = refused):
+#   device REF + user LOGIN + group NAME = CLASS
+#   device REF + user LOGIN = CLASS
+#   device REF + group NAME = CLASS
+#   device REF = CLASS          REF = the pinned name or its dev- tag
+#   user LOGIN = CLASS          LOGIN = the Tailscale login on the device
+#   tag tag:NAME = CLASS        a Tailscale ACL tag
+#   group NAME = CLASS          NAME needs a "members NAME = REF,REF" line
+#   otherwise class default
+# BYPASS and TRAVEL are granted ONLY by a compound device line (device + user, device + group, or all three).
+# deny device|user|tag|group X   refuses every window, whatever else matches.
+# Any line this parser does not understand refuses the whole file (fail closed): fix it, or --override-policy.
+#
+# Bypass and travel are for use OFF the home network: on home Wi-Fi the traffic leaves through our IP and is not
+# covered (docs/DEVICE_ACCESS.md, "What bypass proves").
+
+class exec: tiers=captive,open,bypass,travel max_min=30 travel_max_min=1440 self=yes approve_bypass=operator
+class staff: tiers=captive,open,travel max_min=30 travel_max_min=1440 self=yes
+class default: tiers=captive max_min=10 self=yes
+
+# Examples (made-up names; replace with the pinned names or dev- tags, and the Tailscale logins, then uncomment):
+# members leadership = dev-0000000000
+# device dev-0000000000 + user swimuser@example.com + group leadership = exec
+# device dev-0000000000 + user someone@corporatetraveldc-dispatch.invalid = staff
+# deny user someone@corporatetraveldc-dispatch.invalid

@@ -230,14 +230,50 @@ def load_conf(path: str | os.PathLike) -> dict:
     return parse_conf(Path(path).read_text())
 
 
-def render_bpf(c: dict) -> str:
+# 2027-01-01 (operator): a bypass or travel privacy window (config/device-access/device_access.py) takes the WHOLE
+# device out of every recorder on the box. The device-access engine writes one runtime file per open window,
+# PRIVWIN_RUN_DIR/exclude-<tag>.json {tag, ips, start}, and restarts the capture, so the capture filter leaves the
+# device out; the extraction also drops any row from those addresses at or after the window's start (a ring file
+# written before the restart). The files are removed at the close.
+PRIVWIN_RUN_DIR = Path(os.environ.get("CTDC_PRIVWIN_RUN_DIR", "/run/ctdc-privwin"))
+
+
+def privwin_excludes(run_dir: Path | None = None) -> list[tuple]:
+    """[(address, start)] from the open bypass and travel windows. A file that does not parse is skipped."""
+    d = run_dir or PRIVWIN_RUN_DIR
+    out = []
+    for f in sorted(d.glob("exclude-dev-*.json")) if d.is_dir() else []:
+        try:
+            e = json.loads(f.read_text())
+            start = float(e.get("start", 0))
+            out += [(ipaddress.ip_address(a), start) for a in e.get("ips") or []]
+        except (OSError, ValueError, TypeError, AttributeError):
+            continue
+    return out
+
+
+def render_bpf(c: dict, run_dir: Path | None = None) -> str:
     ports = " or ".join(f"dst port {p}" for p in c["ports"])
     src = " or ".join(f"src net {n}" for n in c["client_nets"])
     dst_tailnet = " or ".join(f"dst net {n}" for n in TAILNET)
     expr = f"(tcp or udp) and ({ports}) and ({src}) and not ({dst_tailnet})"
-    for a in c["exclude_src"]:
+    extra = [a for a, _ in privwin_excludes(run_dir)]
+    for a in list(c["exclude_src"]) + [a for a in extra if a not in c["exclude_src"]]:
         expr += f" and not src host {a}"
     return expr
+
+
+def drop_privwin(rows: list[dict], run_dir: Path | None = None) -> list[dict]:
+    ex = privwin_excludes(run_dir)
+    if not ex:
+        return rows
+    def hidden(r: dict) -> bool:
+        try:
+            a = ipaddress.ip_address(r["client"])
+        except ValueError:
+            return False
+        return any(a == x and float(r["ts"]) >= s for x, s in ex)
+    return [r for r in rows if not hidden(r)]
 
 
 def dumpcap_argv(c: dict, dumpcap: str = "/usr/bin/dumpcap") -> list[str]:
@@ -595,7 +631,7 @@ def run(c: dict, now: float | None = None, runner=subprocess.run, loadavg=os.get
                     pcap.rename(bad / pcap.name)
                     stats["err"] = f"tshark failed on {pcap.name}"
                     continue
-                rows = dedupe([x for x in map(parse_tshark_line, r.stdout.splitlines()) if x])
+                rows = drop_privwin(dedupe([x for x in map(parse_tshark_line, r.stdout.splitlines()) if x]))
                 for x in rows:
                     x["client"] = v6map.get(str(ipaddress.ip_address(x["client"])), x["client"])
                 orgs = cert_orgs(con)
