@@ -22,15 +22,91 @@
 #   es-invite.sh retire-legacy                     revoke the pre-invite ?token grants (exec_standard_tokens)
 #   es-invite.sh status                            summary + recent activity
 #
+# Paid plans (2027-01-01): an invite that runs to the monthly (31 d) or annual (366 d) limit, + 3 days grace.
+#   es-invite.sh plan-stage FILE                   'email,name,plan[,source]' per line (plan: monthly | annual |
+#                                                  founding = annual); records a batch, issues NOTHING; counts only
+#   es-invite.sh plan-review BATCH                 counts by plan, renewals vs new links, problems by line number
+#   es-invite.sh plan-approve BATCH --reason TEXT  your own act after the review: issues or extends one plan
+#                                                  invite per line; new links go to ~/es-invites-<UTC>.csv (0600)
+#   es-invite.sh plan-refuse BATCH --reason TEXT   drop a staged batch
+#   es-invite.sh renew EMAIL --plan monthly|annual one more period from the later of now and the paid end;
+#                                                  a reader with no live plan gets a new link, shown ONCE
+#   es-invite.sh readers-template                  ~/es-readers-<UTC>.csv (0600): 'email,name,plan' for every
+#                                                  members-era invite, plan blank for you to fill in
+#   es-invite.sh retire-readers --yes              revoke every members-era invite (not on a plan) and end its
+#                                                  devices; plan invites and promos are kept; counts only
+#   es-invite.sh plan-status                       live plan invites by plan, members-era left, staged batches
+#   es-invite.sh author EMAIL [--label L] [--devices N]
+#                                                  your permanent editor/author invite (default 5 devices); no
+#                                                  plan, payment event or retire-readers touches it; prints the
+#                                                  link ONCE; a new link later: reissue GRANT
+#
 # Runs inside the web container (scripts/lib/gov-exec.sh): the operator's
 # rootless podman, so no agent account can issue or revoke reader access.
 set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 . "${REPO_ROOT}/scripts/lib/gov-exec.sh"
-usage() { sed -n '2,26p' "$0" | sed 's/^# \{0,1\}//'; exit 64; }
+usage() { sed -n '2,44p' "$0" | sed 's/^# \{0,1\}//'; exit 64; }
 CMD="${1:-}"; shift || true
 [[ -n "$CMD" ]] || usage
 ACTOR="${SUDO_USER:-${USER:-operator}}"
+if [[ "$CMD" == plan-stage ]]; then
+  # the list travels in the environment (never argv); nothing is issued here and only counts are printed
+  file="${1:-}"
+  [[ -r "$file" ]] || { echo "refused: cannot read plan file '$file'" >&2; exit 64; }
+  ES_BATCH="$(cat -- "$file")"; export ES_BATCH
+  GOV_PASS_ENV=ES_BATCH gov_py "$ACTOR" <<'PYEOF'
+import os, sys
+from common import es_invites as es
+try:
+    r = es.plan_stage(sys.argv[1], os.environ.get("ES_BATCH", ""))
+except es.InviteError as e:
+    sys.exit(f"refused: {e.detail}")
+plans = ", ".join(f"{k} {v}" for k, v in sorted(r["by_plan"].items())) or "none"
+print(f"staged {r['batch']}: {r['total']} line(s); {plans}; {r['issue']} new link(s), {r['extend']} renewal(s); "
+      f"{len(r['problems'])} problem(s)")
+for p in r["problems"][:50] + r["source_problems"]:
+    print(f"  {p}")
+print(f"next: es-invite.sh plan-review {r['batch']}, then plan-approve {r['batch']} --reason \"...\"" if not
+      (r["problems"] or r["source_problems"]) else "fix the file and stage it again; this batch cannot be approved")
+PYEOF
+  rc=$?; unset ES_BATCH; exit $rc
+fi
+if [[ "$CMD" == plan-approve || "$CMD" == readers-template ]]; then
+  # links and emails go to a 0600 file (mktemp, unique per run), never to the screen
+  stem=es-invites; [[ "$CMD" == readers-template ]] && stem=es-readers
+  OUT="$(umask 077; mktemp "${HOME}/${stem}-$(date -u +%Y%m%dT%H%M%SZ)-XXXXXX.csv")"
+  ( umask 077; gov_py "$ACTOR" "$CMD" "$@" >"$OUT" <<'PYEOF'
+import argparse, csv, sys, time
+from common import es_invites as es
+actor, cmd, rest = sys.argv[1], sys.argv[2], sys.argv[3:]
+day = lambda t: time.strftime("%Y-%m-%d", time.gmtime(t)) if t else ""
+w = csv.writer(sys.stdout)
+try:
+    if cmd == "readers-template":
+        rows = es.readers_template()
+        w.writerow(["email", "name", "plan"])
+        for email, name in rows:
+            w.writerow([email, name, ""])
+        print(f"{len(rows)} members-era reader(s) listed; fill in plan (monthly or annual) on each line you keep, "
+              f"delete the rest, then: es-invite.sh plan-stage FILE", file=sys.stderr)
+    else:
+        ap = argparse.ArgumentParser(prog="es-invite.sh plan-approve")
+        ap.add_argument("batch"); ap.add_argument("--reason", required=True)
+        a = ap.parse_args(rest)
+        r = es.plan_approve(actor, a.batch, a.reason)
+        w.writerow(["email", "name", "plan", "grant", "link", "paid_until", "access_ends"])
+        for i in r["issued"]:
+            w.writerow([i["email"], i["name"], i["plan"], i["grant"], i["url"], day(i["paid_until"]), day(i["expires_at"])])
+        print(f"approved {r['batch']}: {len(r['issued'])} new link(s), {r['extended']} renewal(s) (same link)",
+              file=sys.stderr)
+except es.InviteError as e:
+    sys.exit(f"refused: {e.detail}")
+PYEOF
+  ) || { rm -f "$OUT"; exit 1; }
+  echo "written (shown nowhere else): $OUT -- $([[ "$CMD" == readers-template ]] && echo 'fill in the plans' || echo 'send each reader their own line, then delete the file')"
+  exit 0
+fi
 if [[ "$CMD" == invite && " $* " == *" --batch "* ]]; then
   # the list travels in the environment (never argv); links go to a 0600 file, not the screen
   args=(); file=""
@@ -130,6 +206,40 @@ try:
             n = c.execute("UPDATE exec_standard_tokens SET status = 'revoked' WHERE status = 'active'").rowcount
         es._event(actor, "retire-legacy", "", f"{n} pre-invite token(s) revoked")
         print(f"{n} pre-invite token(s) revoked (their es_auth cookies stop working now)")
+    elif cmd == "plan-review":
+        ap.add_argument("batch"); a = ap.parse_args(rest)
+        r = es.plan_review(a.batch)
+        plans = ", ".join(f"{k} {v}" for k, v in sorted(r["by_plan"].items())) or "none"
+        print(f"{r['batch']} ({r['state']}): {r['total']} line(s); {plans}; {r['issue']} new link(s), "
+              f"{r['extend']} renewal(s); sources {', '.join(r['sources']) or '-'}; {len(r['problems'])} problem(s)")
+        for p in r["problems"][:50] + r["source_problems"]:
+            print(f"  {p}")
+    elif cmd == "plan-refuse":
+        ap.add_argument("batch"); ap.add_argument("--reason", required=True); a = ap.parse_args(rest)
+        print(f"{es.plan_refuse(actor, a.batch, a.reason)['batch']} refused")
+    elif cmd == "renew":
+        ap.add_argument("email"); ap.add_argument("--plan", required=True); a = ap.parse_args(rest)
+        r = es.renew(actor, a.email, a.plan)
+        day = lambda t: time.strftime("%Y-%m-%d", time.gmtime(t))
+        print(f"{r['action']} {r['grant']} ({r['plan']}): paid to {day(r['paid_until'])}, access ends {day(r['expires_at'])} UTC")
+        if r["url"]:
+            print(f"link (shown once): {r['url']}")
+    elif cmd == "retire-readers":
+        ap.add_argument("--yes", action="store_true"); a = ap.parse_args(rest)
+        if not a.yes:
+            sys.exit("refused: this revokes every members-era invite; run readers-template first, then add --yes")
+        r = es.retire_members_readers(actor)
+        print(f"{r['revoked']} members-era invite(s) revoked; {r['devices_signed_out']} device(s) signed out")
+    elif cmd == "author":
+        ap.add_argument("email"); ap.add_argument("--label", default="editor/author")
+        ap.add_argument("--devices", type=int, default=es.AUTHOR_DEFAULT_DEVICES); a = ap.parse_args(rest)
+        r = es.author_issue(actor, a.email, a.label, max_devices=a.devices)
+        print(f"author invite {r['grant']} ({a.label}): permanent until you revoke it; {a.devices} device(s)")
+        print(f"link (shown once): {r['url']}")
+    elif cmd == "plan-status":
+        r = es.plan_counts()
+        print(f"author invites live: {r['author']}; plan invites live: monthly {r['monthly']}, annual {r['annual']}; members-era invites live "
+              f"{r['members_era']}; staged batches {r['staged_batches']}")
     elif cmd == "status":
         s = es.summary()
         print(f"{'FROZEN -- no new sign-ins' if s['frozen'] else 'open'}; invites {s['invites']}, promo readers "

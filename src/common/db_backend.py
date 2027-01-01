@@ -127,6 +127,8 @@ PG_TABLES: frozenset[str] = frozenset({
     # 2026-10-05: Executive Standard invites + promo codes (pg_schema/0072)
     "es_grants", "es_promos", "es_exchanges", "es_sessions", "es_invite_settings", "es_invite_events",
     "exec_standard_sources",
+    # 2027-01-01: paid-plan invites, the reviewed batches and the plan-event ledger (pg_schema/0116)
+    "es_plan_batches", "es_plan_rows", "es_plan_events",
     # 2026-10-05: gateway kill switch + operator console (pg_schema/0073)
     "agent_gateway_settings", "console_sessions",
     # 2026-10-09: reference-data import ledger (pg_schema/0074)

@@ -145,6 +145,44 @@ line, then delete the file.
 with the operator's rootless podman, so no agent account can issue or revoke
 reader access.
 
+### Paid plans (2027-01-01)
+
+Operator 2027-01-01: a paid subscription comes with an invite that runs to the monthly or the annual limit. The
+members section is gone (the members host 301s to `executivestandard.example.com`), so its readers are
+retired and readers come back on a plan.
+
+- **Limits.** `monthly` = 31 days, `annual` = 366 days, `founding` counts as annual. Access ends 3 days after the
+  paid end (`PLAN_GRACE_DAYS`). A plan invite is an ordinary personal invite with `plan` and `paid_until` set and
+  `expires_at` = paid end + grace, so the gate (the verifier's `_grant_live`) is unchanged (migration 0116).
+- **Hand-validated batch** (the operator validates, then the system acts):
+  1. `es-invite.sh plan-stage FILE` -- `email,name,plan[,source]` per line (the template header line is skipped,
+     `source` defaults to `paid`). It records a batch and issues nothing. It prints counts only, and problems by
+     line number only.
+  2. `es-invite.sh plan-review BATCH` -- counts by plan, new links against renewals, sources.
+  3. `es-invite.sh plan-approve BATCH --reason "what you checked"` -- refused while any line has a problem or the
+     batch is already decided. It issues a new plan invite per new reader and extends a reader who already holds
+     a live plan (same link, devices stay signed in). New links go to a unique 0600 `~/es-invites-<UTC>-XXXXXX.csv`.
+  4. `es-invite.sh plan-refuse BATCH --reason "..."` drops a staged batch.
+- **One reader:** `es-invite.sh renew EMAIL --plan monthly|annual` adds one period from the later of now and the
+  paid end. A reader with no live plan gets a new link, shown once.
+- **The members-era readers:** `es-invite.sh readers-template` writes `~/es-readers-<UTC>-XXXXXX.csv` (0600) with
+  `email,name,plan` for every live invite not on a plan. Fill in the plan on the lines you keep, delete the rest,
+  and stage the file. `es-invite.sh retire-readers --yes` revokes every live invite not on a plan (named guests
+  included), signs out their devices and closes their open hand-offs. Plan invites, promo codes and promo readers
+  are kept. A second run finds nothing. `es-invite.sh retire-legacy` still retires the pre-invite `?token` grants.
+- **Status:** `es-invite.sh plan-status` -- live author invites, live plan invites by plan, members-era invites left, staged batches.
+- **Author invite:** `es-invite.sh author EMAIL [--label L] [--devices N]` (operator 2027-01-01: "an editor/author
+  permanent invite code for myself"). A personal invite with plan `author`: it never expires, and no renewal, payment
+  event (`apply_plan_event` answers "author invite: unchanged"), plan batch (the line is refused) or `retire-readers`
+  touches it. Only `revoke` ends it, and `reissue GRANT` gives a new link. It opens the same reader access as any
+  invite: the gate has no separate editor role. One live author invite per email; 5 devices by default.
+- **Automation seam.** `common.es_invites.apply_plan_event(actor, email, plan, event_kind, ext_ref)` is the one
+  function a future Stripe webhook (or a Substack-to-Executive-Standard feed) calls. `paid` and `renewed` renew,
+  `cancelled` changes nothing (access runs to the end of the period), `refunded` revokes now. It is idempotent on
+  `ext_ref` (the provider's event id): a replay never extends twice and never shows a link again. Only a hash of
+  the email is kept in `es_plan_events`. No route calls it yet: wiring one needs its own signed change.
+- The console has no plan forms yet. Use the CLI.
+
 Installable apps: members as "Exec Standard"; console as "Dispatch Ops" (no
 service worker -- nothing cached on the phone).
 
