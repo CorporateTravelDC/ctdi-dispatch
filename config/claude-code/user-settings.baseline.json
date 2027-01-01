@@ -69,6 +69,9 @@
     },
     "claude-fable-5-2": {
       "autoCompactWindow": 400000
+    },
+    "claude-opus-5-5": {
+      "autoCompactWindow": 400000
     }
   }
 }
