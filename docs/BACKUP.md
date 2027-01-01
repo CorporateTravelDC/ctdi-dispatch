@@ -217,6 +217,8 @@ The FAA LADD tables (`faa_ladd_aircraft`, `faa_ladd_removals`) are CUI. By defau
   - `off_box: false`.
   - the head (`seq`, `entry_hash`) of the in-database **reference-import ledger** (`reference_import_ledger`, migration 0074). Every LADD filter/remove import and every weekly FAA registry download appends to that chain: source basename, size, SHA-256 and the resulting row counts. So each backup also pins exactly which LADD and registry source files were loaded.
 
+**SNI watch (2027-01-01, operator: "just like the LADD records").** The SNI watch database (`config/sni-watch`) gets the same treatment. The watch writes a plain hourly snapshot (`/var/lib/ctdc-sniwatch/snapshot/sni.sqlite`, `BACKUP_SNI_SNAPSHOT`). Each run copies it to `cui-local/sni-<ts>.sqlite` (0600, the newest `BACKUP_CUI_LOCAL_KEEP` kept). Its SHA-256 goes into the same `#` stamp as the LADD dump (`local_dump` holds both), with its row counts in `sni_rows`, so the restore test checks it too. It goes into the off-box set only with `BACKUP_INCLUDE_CUI=1`. A missing snapshot is logged and never stops the backup.
+
 The stamp is hash-chained with every other ledger entry, and a copy of the ledger rides in each encrypted archive. So the off-box copy proves which LADD state existed at each backup without carrying it, and an on-box dump can be checked against its stamp at any time with `backup_ledger.py file <dump>`. `BACKUP_INCLUDE_CUI=1` puts the data in the off-box set as well, but only where the target is authorised for CUI. The stamp is still written, with `off_box: true`.
 
 ## The private ledger

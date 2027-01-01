@@ -308,11 +308,31 @@ pg_dump_in "$DISPATCH_PG" "$cui_file" "--data-only $(printf -- '--table=%s ' "${
 chmod 600 "$cui_file"
 count_sql=$(printf "SELECT json_build_object(%s)" "$(printf "'%s', (SELECT count(*) FROM %s)," $(for t in "${LADD_TABLES[@]}"; do echo "$t $t"; done) | sed 's/,$//')")
 ladd_rows=$(podman exec -i "$DISPATCH_PG" sh -c "PGPASSWORD=\"\$POSTGRES_PASSWORD\" psql -At -U \"\$POSTGRES_USER\" -d \"\$POSTGRES_DB\" -c \"${count_sql}\"" </dev/null)
-cui_meta=$(python3 "$LEDGER_PY" file "$cui_file")
+# 2027-01-01 (operator: "all the SNI records should be just like the LADD records and added to the nightly backups"):
+# the SNI watch (config/sni-watch) keeps a plain hourly snapshot of its database. It gets the LADD treatment: a
+# local-only copy beside the LADD dump, its hash in the same "#" stamp (so the restore test checks it too), and the
+# off-box set only with BACKUP_INCLUDE_CUI=1. A missing snapshot is logged, never fatal.
+SNI_SNAP="$(setting BACKUP_SNI_SNAPSHOT /var/lib/ctdc-sniwatch/snapshot/sni.sqlite)"
+sni_file=""; sni_rows=null
+if [[ -r "$SNI_SNAP" ]]; then
+  sni_file="$WORK/cui-local/sni-${ts}.sqlite"
+  if cp "$SNI_SNAP" "$sni_file" 2>/dev/null; then
+    chmod 600 "$sni_file"
+    sni_rows=$(sqlite3 -readonly "$sni_file" "SELECT json_object('hello', (SELECT count(*) FROM hello), 'cert', (SELECT count(*) FROM cert), 'newest', (SELECT datetime(max(ts), 'unixepoch') FROM hello))" 2>/dev/null) || sni_rows=null
+    [[ -n "$sni_rows" ]] || sni_rows=null
+    [[ "$INCLUDE_CUI" == 1 ]] && cp "$sni_file" "$stage/sni.sqlite"
+  else
+    log "SNI snapshot could not be copied; the # stamp records it as missing"; rm -f "$sni_file"; sni_file=""
+  fi
+elif [[ -e "$SNI_SNAP" ]]; then
+  log "SNI snapshot exists but is not readable by $(id -un); skipped"
+fi
+cui_meta=$(python3 "$LEDGER_PY" file "$cui_file" ${sni_file:+"$sni_file"})
 # head of the in-database reference-import ledger (pg_schema/0074): pins WHICH LADD/registry source files are loaded
 import_head=$(podman exec -i "$DISPATCH_PG" sh -c "PGPASSWORD=\"\$POSTGRES_PASSWORD\" psql -At -U \"\$POSTGRES_USER\" -d \"\$POSTGRES_DB\" -c \"SELECT json_build_object('seq', seq, 'entry_hash', entry_hash) FROM reference_import_ledger ORDER BY seq DESC LIMIT 1\"" </dev/null 2>/dev/null || true)
-python3 "$LEDGER_PY" append cui-stamp --json "{\"stamp\": \"#\", \"rows\": ${ladd_rows:-null}, \"off_box\": $( [[ "$INCLUDE_CUI" == 1 ]] && echo true || echo false ), \"local_dump\": ${cui_meta}, \"import_ledger_head\": ${import_head:-null}}" >/dev/null
+python3 "$LEDGER_PY" append cui-stamp --json "{\"stamp\": \"#\", \"rows\": ${ladd_rows:-null}, \"off_box\": $( [[ "$INCLUDE_CUI" == 1 ]] && echo true || echo false ), \"local_dump\": ${cui_meta}, \"sni_rows\": ${sni_rows}, \"import_ledger_head\": ${import_head:-null}}" >/dev/null
 ls -1t "$WORK/cui-local"/ladd-*.pgdump 2>/dev/null | tail -n +$((CUI_KEEP + 1)) | while read -r old; do shred -fu "$old"; done
+ls -1t "$WORK/cui-local"/sni-*.sqlite 2>/dev/null | tail -n +$((CUI_KEEP + 1)) | while read -r old; do shred -fu "$old"; done
 
 dumps_meta=$(python3 "$LEDGER_PY" file "$stage/dispatch.pgdump" "$stage/nextcloud.pgdump" $( [[ -f "$stage/dispatch-compressed.pgdump" ]] && echo "$stage/dispatch-compressed.pgdump" ))
 cp "${BACKUP_LEDGER:-$STATE/ledger.jsonl}" "$stage/ledger.jsonl"

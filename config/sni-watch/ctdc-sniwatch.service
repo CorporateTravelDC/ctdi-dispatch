@@ -1,0 +1,17 @@
+[Unit]
+Description=SNI watch: read closed ring files, join Pi-hole, fetch certificates, report (config/sni-watch/README.md)
+ConditionPathExists=/etc/ctdc-sniwatch/sniwatch.conf
+
+[Service]
+Type=oneshot
+Nice=19
+IOSchedulingClass=idle
+TimeoutStartSec=20min
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/ctdc-sniwatch
+MemoryMax=768M
+CPUQuota=100%
+ExecStart=/usr/bin/python3 /usr/local/libexec/ctdc-sniwatch/sni_watch.py run --conf /etc/ctdc-sniwatch/sniwatch.conf

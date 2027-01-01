@@ -1,0 +1,36 @@
+# sni-watch (config/sni-watch/README.md). Installed as /etc/ctdc-sniwatch/sniwatch.conf by `apply.sh init-conf`.
+# Interface the exit-node traffic arrives on.
+IFACE=tailscale0
+# Sources to record: the tailnet (every device that uses this host as its exit node). Must stay inside the tailnet.
+CLIENT_NETS=100.64.0.0/10,fd7a:115c:a1e0::/48
+# This host's own tailnet addresses (filled by init-conf from `tailscale ip`), never recorded as a client.
+EXCLUDE_SRC=100.64.0.1
+PORTS=443
+RING_DIR=/var/lib/ctdc-sniwatch/ring
+RING_SECONDS=300
+RING_FILES=48
+DB=/var/lib/ctdc-sniwatch/sni.db
+OUT_DIR=/var/lib/ctdc-sniwatch
+# The database and report are 0640 root:READ_GROUP (the nightly backup runs as the operator's account), plus a read
+# ACL for each READ_USERS account.
+READ_GROUP=root
+READ_USERS=
+RETENTION_DAYS=90
+# Flags. The real values live only in the private conf: documentation values here.
+FLAG_RANGES=198.51.100.0/24
+FLAG_SUFFIXES=example.com
+FLAG_BRAND=example
+FLAG_ORG=Example Organisation
+PIHOLE_DB=/etc/pihole/pihole-FTL.db
+DNS_WINDOW_S=900
+CERT_FETCH=yes
+CERT_SCOPE=all
+CERT_MAX_PER_RUN=40
+CERT_TIMEOUT_S=5
+CERT_REFRESH_DAYS=7
+MAX_FILES_PER_RUN=24
+# Fallback for the shared load gate (src/common/load_baseline.py bringup_bar); never a fixed bar of its own.
+LOAD_FALLBACK=24
+REPO_SRC=/opt/corporatetraveldc/private/ctdi-dispatch-internal/src
+TSHARK=/usr/bin/tshark
+TAILSCALE=/usr/sbin/tailscale

@@ -1,0 +1,22 @@
+[Unit]
+Description=SNI watch: capture exit-node ClientHello packets into a ring (config/sni-watch/README.md)
+ConditionPathExists=/etc/ctdc-sniwatch/sniwatch.conf
+After=tailscaled.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+Nice=10
+ExecStart=/usr/bin/python3 /usr/local/libexec/ctdc-sniwatch/sni_watch.py capture --conf /etc/ctdc-sniwatch/sniwatch.conf
+Restart=always
+RestartSec=30
+CapabilityBoundingSet=CAP_NET_RAW CAP_NET_ADMIN CAP_CHOWN CAP_FOWNER CAP_DAC_OVERRIDE
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/ctdc-sniwatch
+MemoryMax=256M
+
+[Install]
+WantedBy=multi-user.target
