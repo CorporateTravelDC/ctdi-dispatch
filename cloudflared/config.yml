@@ -137,5 +137,12 @@ ingress:
   - hostname: invite.executivestandard.example.com
     service: http://127.0.0.1:80
 
+  # executivestandard -- the self-hosted blog (operator 2027-01-01: the cutover at midnight ET, 05:00Z). It was
+  # Substack's custom domain from 2026-10-03; now nginx vhost executivestandard.example.com.conf
+  # (executivestandard-website repo, root <docroot>/current from deploy-targets.conf). Every article is behind the
+  # invite gate (nginx auth_request to the verifier); no Cloudflare Access application covers this host.
+  - hostname: executivestandard.example.com
+    service: http://127.0.0.1:80
+
   # catch-all
   - service: http_status:404
