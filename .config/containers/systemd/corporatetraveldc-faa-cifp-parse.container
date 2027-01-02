@@ -25,5 +25,6 @@ MemoryLow=85M
 Type=oneshot
 TimeoutStartSec=180
 
-[Install]
-WantedBy=default.target
+# 2027-01-02 (operator: fix the failed units): no [Install] section. The timer of the same name starts this job.
+# WantedBy=default.target also started it at every boot, before the stack was up: faa-cifp-parse exited 1 at the
+# 2027-01-01 06:51Z boot, 42 s after it started. tests/scripts/test_timer_quadlets_no_boot_start_20270102.py.
