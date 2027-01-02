@@ -32,7 +32,8 @@ The carve-out is always the exact queried name (`pihole allow`), never a regex a
 Nothing here changes Pi-hole: this account cannot, and the operator decides each carve-out.
 
 Tunables (dispatch.env, optional): SDK_CANARY_ENABLED=true, SDK_CANARY_FAMILIES=<path>, SDK_CANARY_PROBE_MIN=10,
-SDK_CANARY_MAX_ALERTS=6, SDK_CANARY_UPSTREAM_PORT=5335, SDK_CANARY_EMAIL=true; decoys and shape:
+SDK_CANARY_MAX_ALERTS=6, SDK_CANARY_UPSTREAM_PORT=5335, SDK_CANARY_EMAIL=true,
+SDK_CANARY_TRACKERS=<path> (default config/trackers/tracker-firms.json); decoys and shape:
 SDK_CANARY_DECOYS_ENABLED=0 (the deployment turns it on), SDK_CANARY_DECOY_MAX=120,
 SDK_CANARY_SHAPE_EXPORT=/var/lib/corporatetraveldc/app-shape-learned.json,
 SDK_CANARY_SHAPE_REPORT=/var/lib/ctdc-appshape/latest.json, SDK_CANARY_VIDEO_KBPS=96, SDK_CANARY_VIDEO_CAPPED_MB=1,
@@ -48,6 +49,10 @@ import statistics
 import subprocess
 
 DEFAULT_FAMILIES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "config", "sdk-canary", "families.json")
+# 2027-01-02 (operator): tracking firms (LexisNexis ThreatMetrix, Sift and the like) are blocked on purpose, also when
+# an app hides one behind its own name (a CNAME alias). Such a CNAME block is a finding, never a carve-out.
+DEFAULT_TRACKERS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "config", "trackers",
+                                "tracker-firms.json")
 BOX_CLIENTS = ("127.0.0.1", "::1")
 CNAME_STATUSES = (9, 10, 11)
 # Pi-hole v6 statuses that are a block: gravity, regex, denylist, upstream-blocked (6, 7, 8, 18), the three CNAME
@@ -107,6 +112,37 @@ def load_families(path):
             "known_decoys": [s.lower() for s in fam.get("known_decoys", []) if is_host(s.lower())],
         })
     return out
+
+
+def load_trackers(path):
+    """[{suffix, firm, owner, kind}] for the firms marked block, longest suffix first; [] if the list is absent."""
+    try:
+        with open(path) as f:
+            data = json.load(f)
+    except (OSError, ValueError) as e:
+        print(f"{LOG} tracker list unreadable ({e.__class__.__name__}); no cloaked-tracker check")
+        return []
+    out = []
+    for firm in data.get("firms", []):
+        if firm.get("block") is not True:
+            continue
+        for sfx in firm.get("suffixes", []):
+            sfx = str(sfx).lower()
+            if is_host(sfx):
+                out.append({"suffix": sfx, "firm": str(firm.get("name", "")), "owner": str(firm.get("owner", "")),
+                            "kind": str(firm.get("kind", ""))})
+    out.sort(key=lambda t: -len(t["suffix"]))
+    return out
+
+
+def tracker_in(names, trackers):
+    """The first tracker firm that any name in `names` falls under, else None."""
+    for name in names:
+        n = name.lower()
+        for t in trackers:
+            if n == t["suffix"] or n.endswith("." + t["suffix"]):
+                return t
+    return None
 
 
 def _nets(values):
@@ -382,7 +418,8 @@ def run(cfg, state, now, query, send, lookup=None):
     first = "last_ts" not in state
     since = int(float(state.get("last_ts", now - 600)))
     box = _sql_list(BOX_CLIENTS)
-    found = {"cname": 0, "family": 0, "probe": 0, "new": 0}
+    found = {"cname": 0, "cloaked": 0, "family": 0, "probe": 0, "new": 0}
+    trackers = load_trackers(cfg.get("SDK_CANARY_TRACKERS") or DEFAULT_TRACKERS)
 
     # 1 and 2: blocks seen in the query log since the last pass.
     rows = query(
@@ -402,6 +439,17 @@ def run(cfg, state, now, query, send, lookup=None):
         if status in CNAME_STATUSES and not deliberate:
             chain = upstream_chain(domain, port)
             hop = " -> ".join([domain] + chain) if chain else domain
+            tr = tracker_in([domain] + chain, trackers)
+            if tr is not None:
+                # A tracking firm behind an app's own name: blocked on purpose. Say who it is; offer no carve-out.
+                found["cloaked"] += 1
+                alerts.fire(
+                    f"cloaked|{domain}", f"Tracker cloaked behind {domain}",
+                    f"{domain} is an alias for {tr['firm']} ({tr['owner']}, {tr['kind']}). Deep CNAME inspection "
+                    f"blocked it {n} time(s), on purpose. Chain: {hop}. Devices: {devices}. No carve-out: the "
+                    f"tracker list blocks this firm.",
+                    3, False)
+                continue
             label = f"{fam['name']} family" if fam else "an app SDK"
             found["cname"] += 1
             alerts.fire(

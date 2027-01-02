@@ -65,7 +65,7 @@ SCHEMA = 1
 KEYS = {"IFACE", "CLIENT_NETS", "EXCLUDE_SRC", "PORTS", "RING_DIR", "RING_SECONDS", "RING_FILES", "DB", "OUT_DIR",
         "READ_GROUP", "READ_USERS", "RETENTION_DAYS", "FLAG_RANGES", "FLAG_SUFFIXES", "FLAG_BRAND", "FLAG_ORG",
         "PIHOLE_DB", "DNS_WINDOW_S", "CERT_FETCH", "CERT_SCOPE", "CERT_MAX_PER_RUN", "CERT_TIMEOUT_S",
-        "CERT_REFRESH_DAYS", "MAX_FILES_PER_RUN", "LOAD_FALLBACK", "REPO_SRC", "TSHARK", "TAILSCALE"}
+        "CERT_REFRESH_DAYS", "MAX_FILES_PER_RUN", "LOAD_FALLBACK", "REPO_SRC", "TSHARK", "TAILSCALE", "TRACKER_LIST"}
 DEFAULTS = {"IFACE": "tailscale0", "CLIENT_NETS": "100.64.0.0/10,fd7a:115c:a1e0::/48", "EXCLUDE_SRC": "",
             "PORTS": "443", "RING_DIR": "/var/lib/ctdc-sniwatch/ring", "RING_SECONDS": "300", "RING_FILES": "48",
             "DB": "/var/lib/ctdc-sniwatch/sni.db", "OUT_DIR": "/var/lib/ctdc-sniwatch", "READ_GROUP": "root",
@@ -74,7 +74,8 @@ DEFAULTS = {"IFACE": "tailscale0", "CLIENT_NETS": "100.64.0.0/10,fd7a:115c:a1e0:
             "CERT_SCOPE": "all", "CERT_MAX_PER_RUN": "40", "CERT_TIMEOUT_S": "5", "CERT_REFRESH_DAYS": "7",
             "MAX_FILES_PER_RUN": "24", "LOAD_FALLBACK": "24",
             "REPO_SRC": "/opt/corporatetraveldc/private/ctdi-dispatch-internal/src",
-            "TSHARK": "/usr/bin/tshark", "TAILSCALE": "/usr/sbin/tailscale"}
+            "TSHARK": "/usr/bin/tshark", "TAILSCALE": "/usr/sbin/tailscale",
+            "TRACKER_LIST": "/usr/local/libexec/ctdc-sniwatch/tracker-firms.json"}
 TAILNET = (ipaddress.ip_network("100.64.0.0/10"), ipaddress.ip_network("fd7a:115c:a1e0::/48"))
 # Never a flag range: private, loopback, link-local or unspecified space. The documentation ranges stay allowed
 # for tests. The check uses the ipaddress flags, so this file carries no address literals for the public scrub.
@@ -219,11 +220,53 @@ def parse_conf(text: str) -> dict:
     for u in c["read_users"]:
         if not re.fullmatch(r"[a-z_][a-z0-9_-]{0,63}", u):
             raise ConfError(f"READ_USERS: {u}")
-    for k in ("RING_DIR", "DB", "OUT_DIR", "PIHOLE_DB", "REPO_SRC", "TSHARK", "TAILSCALE"):
+    for k in ("RING_DIR", "DB", "OUT_DIR", "PIHOLE_DB", "REPO_SRC", "TSHARK", "TAILSCALE", "TRACKER_LIST"):
         if not raw[k].startswith("/") or ".." in raw[k].split("/"):
             raise ConfError(f"{k}: must be an absolute path")
         c[k.lower()] = Path(raw[k])
+    c["trackers"], c["tracker_error"] = load_trackers(c["tracker_list"])
     return c
+
+
+# 2027-01-02 (operator: LexisNexis ThreatMetrix, Sift and every similar tracking firm in the SNI traps). The list is
+# config/trackers/tracker-firms.json, installed beside this script by apply.sh. Flag 8: the SNI is under a tracker
+# firm's suffix. Flag 16: a flag-8 connection that had no ANSWERED DNS question for that name from that client within
+# DNS_WINDOW_S: no question at all (a cached or built-in address, or DNS over HTTPS) or a blocked one. That is the
+# trap: the app reached the tracker past the Pi-hole block.
+TRACKER_FLAG, PAST_DNS_FLAG = 8, 16
+ANSWERED = (2, 3, 12, 13, 14, 17)   # Pi-hole v6 statuses that answered the question
+
+
+def load_trackers(path: Path) -> tuple[list[tuple[str, str, str]], str | None]:
+    """[(suffix, firm, owner)], longest suffix first; a missing or bad list gives [] and the reason."""
+    try:
+        doc = json.loads(Path(path).read_text())
+    except FileNotFoundError:
+        return [], "no tracker list"
+    except (OSError, ValueError) as e:
+        return [], f"tracker list: {type(e).__name__}"
+    out = []
+    for f in doc.get("firms", []):
+        for sfx in f.get("suffixes", []):
+            sfx = str(sfx).strip().lower().lstrip(".")
+            if HOST_RE.match(sfx) and "." in sfx:
+                out.append((sfx, str(f.get("name", "")), str(f.get("owner", ""))))
+    out.sort(key=lambda t: -len(t[0]))
+    return out, None
+
+
+def tracker_of(c: dict, sni: str | None) -> tuple[str, str] | None:
+    name = (sni or "").lower()
+    for sfx, firm, owner in c.get("trackers", ()):
+        if name == sfx or name.endswith("." + sfx):
+            return firm, owner
+    return None
+
+
+def mark_past_dns(rows: list[dict]) -> None:
+    for r in rows:
+        if r.get("flagged", 0) & TRACKER_FLAG and r.get("dns_status") not in ANSWERED:
+            r["flagged"] |= PAST_DNS_FLAG
 
 
 def load_conf(path: str | os.PathLike) -> dict:
@@ -371,6 +414,8 @@ def flag_row(c: dict, row: dict, cert_orgs: dict | None = None) -> int:
         f |= 2
     if c["flag_org"] and cert_orgs and cert_orgs.get(name) == c["flag_org"]:
         f |= 4
+    if name and tracker_of(c, name):
+        f |= TRACKER_FLAG
     return f
 
 
@@ -545,10 +590,25 @@ def report(con: sqlite3.Connection, c: dict, now: float) -> dict:
     fl = [{"sni": s, "flags": f, "count": n, "no_dns_before": nd, "proto": p,
            "last": dt.datetime.fromtimestamp(t, dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
            "unbranded": unbranded(c, s, f)} for s, f, n, nd, p, t in flagged]
+    tr = con.execute(
+        "SELECT sni, MAX(flagged), COUNT(*), SUM(flagged & ?), GROUP_CONCAT(DISTINCT client), MAX(ts) FROM hello "
+        "WHERE ts >= ? AND flagged & ? GROUP BY sni ORDER BY COUNT(*) DESC LIMIT 500",
+        (PAST_DNS_FLAG, since, TRACKER_FLAG)).fetchall()
+    trackers: dict[str, dict] = {}
+    for s, f, n, past, clients, t in tr:
+        firm, owner = tracker_of(c, s) or ("unknown", "")
+        e = trackers.setdefault(firm, {"firm": firm, "owner": owner, "connections": 0, "past_dns": 0, "names": []})
+        e["connections"] += n
+        e["past_dns"] += (past or 0) // PAST_DNS_FLAG
+        e["names"].append({"sni": s, "count": n, "past_dns": (past or 0) // PAST_DNS_FLAG,
+                           "clients": len((clients or "").split(",")),
+                           "last": dt.datetime.fromtimestamp(t, dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")})
     last = con.execute("SELECT ts, files, rows, certs, skipped, err FROM runs ORDER BY ts DESC LIMIT 1").fetchone()
     return {"schema": SCHEMA, "generated": dt.datetime.fromtimestamp(now, dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "window_h": 24, "connections": rows[0], "clients": rows[1], "names": rows[2],
             "flagged": fl, "unbranded": [x for x in fl if x["unbranded"]],
+            "trackers": sorted(trackers.values(), key=lambda e: (-e["past_dns"], -e["connections"])),
+            "tracker_list": c.get("tracker_error") or f"{len(c.get('trackers', ()))} suffixes",
             "last_run": dict(zip(("ts", "files", "rows", "certs", "skipped", "err"), last)) if last else None}
 
 
@@ -641,6 +701,7 @@ def run(c: dict, now: float | None = None, runner=subprocess.run, loadavg=os.get
                     dns_join(rows, pihole_queries(c, rows), c["dns_window_s"])
                 except sqlite3.Error as e:
                     stats["err"] = f"pihole: {type(e).__name__}"
+                mark_past_dns(rows)
                 with con:
                     stats["rows"] += insert_rows(con, rows, pcap.name)
                 pcap.unlink()
@@ -681,6 +742,8 @@ def status(c: dict) -> str:
     lr = r.get("last_run") or {}
     return (f"sni-watch: report {r['generated']}: 24 h {r['connections']} connections, {r['clients']} clients, "
             f"{r['names']} names; {len(r['flagged'])} flagged names, {len(r['unbranded'])} unbranded; "
+            f"trackers: {sum(t['connections'] for t in r.get('trackers', []))} connections, "
+            f"{sum(t['past_dns'] for t in r.get('trackers', []))} past DNS ({r.get('tracker_list', 'no list')}); "
             f"last run files={lr.get('files')} rows={lr.get('rows')} certs={lr.get('certs')} "
             f"skipped={lr.get('skipped')} err={lr.get('err')}")
 

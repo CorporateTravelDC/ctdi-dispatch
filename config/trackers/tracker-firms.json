@@ -1,0 +1,303 @@
+{
+ "schema": 1,
+ "note": "Tracker firms (operator 2027-01-02: LexisNexis ThreatMetrix and Sift, and any similar firm that tracks, in CNAME deep inspection and the SNI traps). block true: a Pi-hole deny regex for each suffix and every subdomain, with the comment below; deep CNAME inspection then also blocks any name whose alias chain reaches it. block false: watch only (SNI flag and canary), because a block breaks sign-ins and checkouts on sites that use the firm. Domains are from each firm's public documentation and known SDK hosts; the relay rehearsal shows which resolve. Add a firm with its evidence. Comments: letters, digits, _ # : / . , space and hyphen only (Pi-hole).",
+ "exact_blocks": [
+  {
+   "name": "s-cdn.anthropic.com",
+   "firm": "sift",
+   "why": "first-party alias (CNAME) for b-0.hexagon-cdn.com that serves the Sift script and beacon",
+   "comment": "Threat: Sift fraud profiling, Anthropic sent chat titles to Sift 2024-06 to 2026-12"
+  }
+ ],
+ "firms": [
+  {
+   "name": "threatmetrix",
+   "owner": "LexisNexis Risk Solutions",
+   "kind": "device fingerprinting for fraud scores",
+   "suffixes": [
+    "online-metrix.net",
+    "threatmetrix.com"
+   ],
+   "block": true,
+   "comment": "Threat: LexisNexis Risk Solutions ThreatMetrix device fingerprinting, driver phone 2027-01-02 18:44Z"
+  },
+  {
+   "name": "lexisnexis",
+   "owner": "LexisNexis Risk Solutions (RELX)",
+   "kind": "data broker, consumer reports and risk scoring; every LexisNexis host, the consumer portal consumer.risk.lexisnexis.com included (operator 2027-01-02: nothing goes to LexisNexis; a consumer report is fetched through a bypass window)",
+   "suffixes": [
+    "lexisnexis.com",
+    "lexisnexisrisk.com",
+    "lexis.com",
+    "accurint.com"
+   ],
+   "block": true,
+   "comment": "Threat: LexisNexis Risk Solutions data broker, all LexisNexis hosts, operator 2027-01-02"
+  },
+  {
+   "name": "sagestream",
+   "owner": "LexisNexis Risk Solutions (RELX)",
+   "kind": "consumer reporting agency owned by LexisNexis Risk Solutions",
+   "suffixes": [
+    "sagestreamllc.com"
+   ],
+   "block": true,
+   "comment": "Threat: SageStream, a LexisNexis Risk Solutions consumer reporting agency, operator 2027-01-02"
+  },
+  {
+   "name": "sift",
+   "owner": "Sift",
+   "kind": "fraud profiling beacon; Hexagon is its CDN",
+   "suffixes": [
+    "sift.com",
+    "siftscience.com",
+    "sift-science.com",
+    "hexagon-cdn.com",
+    "hexagon-analytics.com"
+   ],
+   "block": true,
+   "comment": "Threat: Sift fraud profiling, Anthropic sent chat titles to Sift 2024-06 to 2026-12"
+  },
+  {
+   "name": "iovation",
+   "owner": "TransUnion TruValidate",
+   "kind": "device fingerprinting for fraud scores",
+   "suffixes": [
+    "iovation.com",
+    "iesnare.com"
+   ],
+   "block": true,
+   "comment": "Threat: TransUnion iovation device fingerprinting"
+  },
+  {
+   "name": "kount",
+   "owner": "Equifax",
+   "kind": "device fingerprinting for fraud scores",
+   "suffixes": [
+    "kount.com",
+    "kaxsdc.com"
+   ],
+   "block": true,
+   "comment": "Threat: Equifax Kount device fingerprinting"
+  },
+  {
+   "name": "forter",
+   "owner": "Forter",
+   "kind": "fraud profiling script",
+   "suffixes": [
+    "forter.com"
+   ],
+   "block": true,
+   "comment": "Threat: Forter fraud profiling"
+  },
+  {
+   "name": "riskified",
+   "owner": "Riskified",
+   "kind": "fraud profiling beacon",
+   "suffixes": [
+    "riskified.com"
+   ],
+   "block": true,
+   "comment": "Threat: Riskified fraud profiling beacon"
+  },
+  {
+   "name": "signifyd",
+   "owner": "Signifyd",
+   "kind": "fraud profiling script",
+   "suffixes": [
+    "signifyd.com"
+   ],
+   "block": true,
+   "comment": "Threat: Signifyd fraud profiling"
+  },
+  {
+   "name": "sardine",
+   "owner": "Sardine",
+   "kind": "device and behaviour profiling",
+   "suffixes": [
+    "sardine.ai"
+   ],
+   "block": true,
+   "comment": "Threat: Sardine device and behaviour profiling"
+  },
+  {
+   "name": "seon",
+   "owner": "SEON",
+   "kind": "device fingerprinting for fraud scores",
+   "suffixes": [
+    "seon.io"
+   ],
+   "block": true,
+   "comment": "Threat: SEON device fingerprinting"
+  },
+  {
+   "name": "fingerprint",
+   "owner": "Fingerprint",
+   "kind": "browser and device fingerprinting",
+   "suffixes": [
+    "fingerprint.com",
+    "fpjs.io",
+    "fpjscdn.net"
+   ],
+   "block": true,
+   "comment": "Threat: Fingerprint browser and device fingerprinting"
+  },
+  {
+   "name": "nudata",
+   "owner": "Mastercard",
+   "kind": "behavioural biometrics",
+   "suffixes": [
+    "nudatasecurity.com"
+   ],
+   "block": true,
+   "comment": "Threat: Mastercard NuData behavioural biometrics"
+  },
+  {
+   "name": "biocatch",
+   "owner": "BioCatch",
+   "kind": "behavioural biometrics",
+   "suffixes": [
+    "biocatch.com"
+   ],
+   "block": true,
+   "comment": "Threat: BioCatch behavioural biometrics"
+  },
+  {
+   "name": "incognia",
+   "owner": "Incognia",
+   "kind": "location behaviour profiling",
+   "suffixes": [
+    "incognia.com",
+    "inlocomedia.com"
+   ],
+   "block": true,
+   "comment": "Threat: Incognia location behaviour profiling"
+  },
+  {
+   "name": "socure",
+   "owner": "Socure",
+   "kind": "identity and device profiling",
+   "suffixes": [
+    "socure.com"
+   ],
+   "block": true,
+   "comment": "Threat: Socure identity and device profiling"
+  },
+  {
+   "name": "castle",
+   "owner": "Castle",
+   "kind": "device fingerprinting for account risk",
+   "suffixes": [
+    "castle.io"
+   ],
+   "block": true,
+   "comment": "Threat: Castle device fingerprinting"
+  },
+  {
+   "name": "accertify",
+   "owner": "Accertify",
+   "kind": "fraud profiling",
+   "suffixes": [
+    "accertify.com"
+   ],
+   "block": true,
+   "comment": "Threat: Accertify fraud profiling"
+  },
+  {
+   "name": "liveramp",
+   "owner": "LiveRamp",
+   "kind": "identity graph, cross-site ID matching",
+   "suffixes": [
+    "liveramp.com",
+    "rlcdn.com"
+   ],
+   "block": true,
+   "comment": "Threat: LiveRamp identity graph tracking"
+  },
+  {
+   "name": "tapad",
+   "owner": "Experian",
+   "kind": "cross-device identity graph",
+   "suffixes": [
+    "tapad.com"
+   ],
+   "block": true,
+   "comment": "Threat: Experian Tapad cross-device identity graph"
+  },
+  {
+   "name": "bluekai",
+   "owner": "Oracle",
+   "kind": "data broker tracking",
+   "suffixes": [
+    "bluekai.com",
+    "bkrtx.com"
+   ],
+   "block": true,
+   "comment": "Threat: Oracle BlueKai data broker tracking"
+  },
+  {
+   "name": "lotame",
+   "owner": "Lotame",
+   "kind": "data broker tracking",
+   "suffixes": [
+    "lotame.com",
+    "crwdcntrl.net"
+   ],
+   "block": true,
+   "comment": "Threat: Lotame data broker tracking"
+  },
+  {
+   "name": "neustar",
+   "owner": "TransUnion",
+   "kind": "identity graph tracking",
+   "suffixes": [
+    "agkn.com"
+   ],
+   "block": true,
+   "comment": "Threat: TransUnion Neustar identity graph tracking"
+  },
+  {
+   "name": "id5",
+   "owner": "ID5",
+   "kind": "cross-site ID syncing",
+   "suffixes": [
+    "id5-sync.com"
+   ],
+   "block": true,
+   "comment": "Threat: ID5 cross-site ID syncing"
+  },
+  {
+   "name": "human",
+   "owner": "HUMAN Security",
+   "kind": "bot challenge and device profiling",
+   "suffixes": [
+    "perimeterx.net",
+    "px-cdn.net",
+    "px-cloud.net",
+    "pxchk.net",
+    "humansecurity.com"
+   ],
+   "block": false
+  },
+  {
+   "name": "arkose",
+   "owner": "Arkose Labs",
+   "kind": "bot challenge and device profiling",
+   "suffixes": [
+    "arkoselabs.com",
+    "funcaptcha.com"
+   ],
+   "block": false
+  },
+  {
+   "name": "datadome",
+   "owner": "DataDome",
+   "kind": "bot challenge and device profiling",
+   "suffixes": [
+    "datadome.co",
+    "captcha-delivery.com"
+   ],
+   "block": false
+  }
+ ]
+}

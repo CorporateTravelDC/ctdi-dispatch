@@ -17,6 +17,10 @@ die() { echo "sni-watch: $*" >&2; exit 1; }
 copy_lib() {
   install -d -m 0755 -o root -g root "$LIB"
   install -m 0755 -o root -g root "$HERE/sni_watch.py" "$LIB/sni_watch.py"
+  # 2027-01-02: the tracker firm list (config/trackers/tracker-firms.json) sits beside the script; flag 8 and 16 use it.
+  [[ -f "$HERE/../trackers/tracker-firms.json" ]] || die "config/trackers/tracker-firms.json is missing"
+  python3 -I -m json.tool "$HERE/../trackers/tracker-firms.json" >/dev/null || die "tracker-firms.json does not parse"
+  install -m 0644 -o root -g root "$HERE/../trackers/tracker-firms.json" "$LIB/tracker-firms.json"
 }
 
 init_conf() {
