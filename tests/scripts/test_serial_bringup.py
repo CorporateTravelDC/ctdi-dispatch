@@ -41,6 +41,19 @@ esac
 exit 0
 """
 
+FAKE_STACK_READY = r"""#!/bin/bash
+# fake scripts/stack-ready.py (2027-01-02): logs each call, and for mark how many units had started by then.
+case "$1" in
+  wait-safeties) echo "wait-safeties" >> "$FAKE_SR_CALLS"; exit "${FAKE_SR_SAFE_RC:-0}" ;;
+  members) echo "members $2" >> "$FAKE_SR_CALLS"
+           if [[ "$2" == --dbs ]]; then printf '%s\n' corporatetraveldc-pgsql nextcloud-db
+           else for u in ${FAKE_SR_LATE:-}; do echo "$u"; done; fi ;;
+  mark) echo "mark after=$(wc -l < "$FAKE_CALLS")" >> "$FAKE_SR_CALLS"; exit "${FAKE_SR_MARK_RC:-0}" ;;
+  status) echo "status" >> "$FAKE_SR_CALLS" ;;
+esac
+exit 0
+"""
+
 FAKE_SLEEP = r"""#!/bin/bash
 # fake sleep: advance the virtual clock one tick and replay the load schedule
 # (one load1 value per line; the last line repeats forever).
@@ -54,7 +67,7 @@ echo "$(sed -n "${n}p" "$FAKE_SCHED") 0.00 0.00 1/1 1" > "$SERIAL_BRINGUP_LOADAV
 def harness(tmp_path):
     bindir = tmp_path / "bin"
     bindir.mkdir()
-    for name, body in (("systemctl", FAKE_SYSTEMCTL), ("sleep", FAKE_SLEEP)):
+    for name, body in (("systemctl", FAKE_SYSTEMCTL), ("sleep", FAKE_SLEEP), ("stack-ready", FAKE_STACK_READY)):
         p = bindir / name
         p.write_text(body)
         p.chmod(0o755)
@@ -64,6 +77,7 @@ def harness(tmp_path):
     active = tmp_path / "active"
     tick = tmp_path / "tick"
     thermal = tmp_path / "thermal"   # millidegrees, like thermal_zone0/temp
+    sr_calls = tmp_path / "sr_calls"
     calls.touch()
     active.touch()
 
@@ -72,6 +86,7 @@ def harness(tmp_path):
         loadavg.write_text(f"{initial_load} 0.00 0.00 1/1 1\n")
         thermal.write_text(f"{temp_mc}\n")
         calls.write_text("")
+        sr_calls.write_text("")
         tick.write_text("0")
         env = dict(os.environ)
         env.update({
@@ -85,6 +100,7 @@ def harness(tmp_path):
             "SERIAL_BRINGUP_SAMPLE_S": "10",
             "FAKE_SCHED": str(sched), "FAKE_CALLS": str(calls),
             "FAKE_ACTIVE": str(active), "FAKE_TICK": str(tick),
+            "STACK_READY_CMD": str(bindir / "stack-ready"), "FAKE_SR_CALLS": str(sr_calls),
         })
         env.update(extra_env or {})
         r = subprocess.run(
@@ -97,6 +113,7 @@ def harness(tmp_path):
         return r, parsed
 
     run.active = active
+    run.sr_calls = lambda: sr_calls.read_text().splitlines()
     return run
 
 
@@ -180,21 +197,25 @@ def test_cli_usage_rejects_bad_action(harness):
 
 
 def test_stack_boot_ctl_order_is_serial_and_load_gated(harness):
-    # ntfy, pgsql, then the six SWIM feeds lightest-first, ingest-core,
-    # poller, pusher, web, runner, then the rest -- one at a time.
+    # 2027-01-02 (operator: databases first, safeties green): the safeties, then every database, then the
+    # ready mark, then ntfy, the six SWIM feeds lightest-first, ingest-core, poller, pusher, web, the
+    # execstandard verifier, runner, then the rest -- one at a time.
     r, calls = harness(["start", "--stagger=10"], schedule=[3], script=STACK_BOOT)
     assert r.returncode == 0, r.stdout + r.stderr
     units = [c[1] for c in calls]
-    assert units[:14] == [
-        "ntfy", "corporatetraveldc-pgsql",
+    assert units[:16] == [
+        "corporatetraveldc-pgsql", "nextcloud-db",
+        "ntfy",
         "corporatetraveldc-ingest-notam", "corporatetraveldc-ingest-itws",
         "corporatetraveldc-ingest-tbfm", "corporatetraveldc-ingest-tfms",
         "corporatetraveldc-ingest-stdds", "corporatetraveldc-ingest-fdps",
         "corporatetraveldc-ingest-tfdm",
         "corporatetraveldc-ingest-core",
         "corporatetraveldc-poller", "corporatetraveldc-pusher",
-        "corporatetraveldc-web", "corporatetraveldc-runner",
+        "corporatetraveldc-web", "corporatetraveldc-execstandard-verifier", "corporatetraveldc-runner",
     ]
+    sr = harness.sr_calls()
+    assert sr[:3] == ["wait-safeties", "members --dbs", "mark after=2"], sr   # mark after the 2 databases only
     assert len(units) == len(set(units))
     # The four ADS-B feeders come right after ultrafeeder (their Wants=).
     uf = units.index("corporatetraveldc-ultrafeeder")
@@ -264,3 +285,29 @@ def test_ingest_feed_ctl_stop_is_unchanged(harness):
     assert r.returncode == 0, r.stdout + r.stderr
     assert calls == []   # fake systemctl only logs start/restart
     assert "all at once" in r.stdout
+
+
+def test_stack_boot_ctl_starts_nothing_while_the_safeties_are_not_green(harness):
+    # 2027-01-02: the 2027-01-01 06:51Z boot was uncommanded; nothing may start inside the hold.
+    r, calls = harness(["start"], schedule=[3], script=STACK_BOOT, extra_env={"FAKE_SR_SAFE_RC": "1"})
+    assert r.returncode == 1
+    assert calls == []
+    assert "nothing started" in r.stdout
+
+
+def test_stack_boot_ctl_starts_only_the_databases_when_they_are_not_ready(harness):
+    r, calls = harness(["start"], schedule=[3], script=STACK_BOOT, extra_env={"FAKE_SR_MARK_RC": "1"})
+    assert r.returncode == 1
+    assert [c[1] for c in calls] == ["corporatetraveldc-pgsql", "nextcloud-db"]
+    assert "nothing else started" in r.stdout
+
+
+def test_stack_boot_ctl_starts_the_enabled_extras_last(harness):
+    # operator 2027-01-02: the office apps and the radio units join when they are enabled (stack-ready.py
+    # members --late decides from live state; this script names none of them).
+    late = "corporatetraveldc-freshrss corporatetraveldc-whisper corporatetraveldc-pat"
+    r, calls = harness(["start", "--stagger=10"], schedule=[3], script=STACK_BOOT, extra_env={"FAKE_SR_LATE": late})
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert [c[1] for c in calls][-3:] == late.split()
+    r, calls = harness(["start", "--stagger=10"], schedule=[3], script=STACK_BOOT)
+    assert not set(late.split()) & {c[1] for c in calls}

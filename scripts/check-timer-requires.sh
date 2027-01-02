@@ -70,6 +70,46 @@ for dir in "${HOME}/.config/systemd/user" /etc/systemd/system; do
     done
 done
 
+# 2027-01-02 (operator: "all the databases have to be loaded before any quadlet ever starts moving, and the
+# bootstrap trigger safeties have to be green before something launches"). Same mechanism, third path: a quadlet
+# with [Install] WantedBy= (or RequiredBy=) starts at login, outside stack-boot-ctl.sh and before the databases.
+# faa-cifp-parse did that at the 2027-01-01 06:51Z boot and exited 1. Every tracked quadlet (retired-* excluded)
+# and every live one under ~/.config/containers/systemd (any depth) must have no active WantedBy=/RequiredBy=,
+# and the tracked gate drop-in must exist and run scripts/stack-ready.py gate.
+QUADLET_FAIL=0
+check_quadlet() {
+    local f="$1" hits
+    [[ -f "$f" ]] || return 0
+    hits="$(grep -nE '^[[:space:]]*(WantedBy|RequiredBy|UpheldBy)=' "$f")"
+    if [[ -n "${hits}" ]]; then
+        echo "[check-timer-requires] FAIL -- quadlet starts itself outside the bring-up: ${f}:"
+        echo "${hits}" | sed 's/^/    /'
+        QUADLET_FAIL=1
+    fi
+}
+while IFS= read -r f; do
+    check_quadlet "${f}"
+done < <(git ls-files '.config/containers/systemd/*.container' | grep -v '/retired')
+if [[ -d "${HOME}/.config/containers/systemd" ]]; then
+    while IFS= read -r -d '' f; do
+        case "$f" in */retired*) continue ;; esac
+        check_quadlet "$f"
+    done < <(find "${HOME}/.config/containers/systemd" -name '*.container' -type f -print0)
+fi
+GATE_DROPIN=".config/containers/systemd/container.d/10-stack-ready.conf"
+if ! grep -qE '^ExecStartPre=/usr/bin/python3 -I [^ ]*/scripts/stack-ready\.py gate %N$' "${GATE_DROPIN}" 2>/dev/null; then
+    echo "[check-timer-requires] FAIL -- ${GATE_DROPIN} is missing or no longer runs scripts/stack-ready.py gate %N"
+    QUADLET_FAIL=1
+fi
+if [[ "${QUADLET_FAIL}" -eq 1 ]]; then
+    echo ""
+    echo "[check-timer-requires] A quadlet must never start itself. stack-boot-ctl.sh starts the databases,"
+    echo "                        writes the ready mark, then starts the rest; a timer starts a job. Remove the"
+    echo "                        [Install] section. See docs/BOOT_STORM_TIMER_REQUIRES.md,"
+    echo "                        \"Databases first, safeties green\"."
+    FAIL=1
+fi
+
 if [[ "${FAIL}" -eq 1 ]]; then
     echo ""
     echo "[check-timer-requires] A timer's [Unit] Requires=/Wants= on its own service"
@@ -80,4 +120,4 @@ if [[ "${FAIL}" -eq 1 ]]; then
     exit 1
 fi
 
-echo "[check-timer-requires] OK -- no self-referential timer dependencies found."
+echo "[check-timer-requires] OK -- no self-referential timer dependencies, no quadlet starts itself, the gate drop-in is in place."

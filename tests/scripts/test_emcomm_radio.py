@@ -15,7 +15,8 @@ ardopcf, rigctld and FLDigi, built and installed, VARA excluded
   * KISS/AGW never published, publishes are tailnet-only on 8110-8112, no clash with host port 8000;
   * the sound-card modems conflict with each other;
   * secrets examples carry names and placeholders only, and emcomm-ctl.py never prints a value;
-  * absent from every boot / stack / rollout script, and no dispatch quadlet joins the emcomm networks.
+  * absent from every boot / stack / rollout script (the bring-up learns the enabled ones from
+    scripts/stack-ready.py at boot), no [Install] section, and no dispatch quadlet joins the emcomm networks.
 Offline; never touches /etc, podman, devices or the network.
 """
 from __future__ import annotations
@@ -115,11 +116,15 @@ def test_hardware_and_secrets_are_conditions(unit):
 
 
 def test_install_sections_match_the_operator_decision():
+    # 2027-01-02 (operator: databases first, safeties green; the radio units join the bring-up "if they are
+    # enabled"): no radio unit starts itself. stack-boot-ctl.sh starts the boot set at its end when every
+    # ConditionPathExists= path exists (scripts/stack-ready.py RADIO_AT_BOOT); ardopcf and fldigi stay on demand.
     for unit in UNITS:
-        has = "[Install]" in active(q(unit))
-        assert has == (unit not in ON_DEMAND), unit
-        if has:
-            assert keys(q(unit), "WantedBy") == ["default.target"], unit
+        assert "[Install]" not in active(q(unit)), unit
+    spec = importlib.util.spec_from_file_location("stack_ready", REPO / "scripts/stack-ready.py")
+    sr = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(sr)
+    assert set(sr.RADIO_AT_BOOT) == set(UNITS) - ON_DEMAND
 
 
 def test_receive_only_no_playback_node_and_no_ptt_anywhere():

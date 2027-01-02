@@ -27,5 +27,5 @@ Slice=production.slice
 Restart=always
 MemoryMax=256M
 
-[Install]
-WantedBy=default.target
+# 2027-01-02 (operator: databases first, safeties green): no [Install] section. stack-boot-ctl.sh starts this
+# unit after web, once every database is ready. WantedBy=default.target started it at login, before the stack.

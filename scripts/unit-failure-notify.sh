@@ -22,6 +22,12 @@ set -uo pipefail
 authhdr() { local -n _ah="$1"; [[ -n "${_AUTHHDR_FD:-}" ]] && exec {_AUTHHDR_FD}<&-; exec {_AUTHHDR_FD}<<<"Authorization: Bearer $2"; _ah=(-H "@/dev/fd/${_AUTHHDR_FD}"); }
 
 UNIT="${1:-unknown-unit}"
+# 2027-01-02: an optional second argument is the reason (scripts/stack-ready.py, a refused start). Without it,
+# the message is the one the OnFailure= template has always sent.
+REASON="${2:-}"
+TITLE="${UNIT} failed"
+BODY="systemctl --user is marking ${UNIT} as failed. This unit only runs weekly -- check it now rather than waiting for the next scheduled fire. journalctl --user -u ${UNIT} for detail."
+if [[ -n "${REASON}" ]]; then TITLE="${UNIT}: start refused"; BODY="${REASON}"; fi
 
 ENV_FILE="/etc/corporatetraveldc/dispatch.env"
 SECRETS_FILE="/etc/corporatetraveldc/dispatch-secrets.env"
@@ -44,10 +50,10 @@ auth_args=()
 
 curl -sf --max-time 5 \
     "${auth_args[@]}" \
-    -H "Title: ${UNIT} failed" \
+    -H "Title: ${TITLE}" \
     -H "Priority: 4" \
     -H "Tags: warning" \
-    -d "systemctl --user is marking ${UNIT} as failed. This unit only runs weekly -- check it now rather than waiting for the next scheduled fire. journalctl --user -u ${UNIT} for detail." \
+    -d "${BODY}" \
     "${NTFY_BASE}/${NTFY_OPS}" >/dev/null 2>&1
 
 exit 0

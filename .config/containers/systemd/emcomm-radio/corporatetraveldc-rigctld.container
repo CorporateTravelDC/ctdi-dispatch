@@ -24,5 +24,6 @@ CPUQuota=25%
 Restart=on-failure
 RestartSec=30
 
-[Install]
-WantedBy=default.target
+# 2027-01-02 (operator: databases first, safeties green; "a trigger that adds them to the lists ... if they are
+# enabled"): no [Install] section. stack-boot-ctl.sh starts this unit at the end of the bring-up when every
+# ConditionPathExists= path above exists (scripts/stack-ready.py members --late). It still never names it.

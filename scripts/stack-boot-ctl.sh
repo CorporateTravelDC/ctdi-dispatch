@@ -50,6 +50,21 @@
 # dependents (acarshub, dumpvdl2, nextcloud-app), then the demo/runner
 # chain last (lowest operational priority).
 #
+# 2027-01-02 (operator: "all the databases have to be loaded before any quadlet ever starts moving, and the
+# bootstrap trigger safeties have to be green before something launches"): start is now, in this order:
+#   1. scripts/stack-ready.py wait-safeties -- the boot guard verified this boot, no uncommanded-reboot hold, no
+#      lockdown marker, the manifest verifies the gate files. Nothing starts while they are not green.
+#   2. every required database (stack-ready.py members --dbs: the main Postgres, the Nextcloud database, and the
+#      office database when the office units are enabled), serially and load-gated like the rest.
+#   3. stack-ready.py mark -- waits until every database passes its health check, then writes the ready mark for
+#      this boot. If it does not, nothing else starts and one alert goes out.
+#   4. ORDER below (pgsql and nextcloud-db left it for step 2; execstandard-verifier joined after web, when its
+#      WantedBy=default.target was removed).
+#   5. stack-ready.py members --late -- the enabled office apps and the radio units whose hardware and secrets
+#      are present. This script names none of them (the office and EMCOMM radio rules).
+# Every quadlet also runs stack-ready.py gate at its own start (container.d/10-stack-ready.conf), so a timer job or
+# a manual start before step 3 waits and then refuses loudly.
+#
 # ASCII output only -- no Unicode symbols (repo convention).
 
 set -uo pipefail
@@ -70,16 +85,15 @@ declare -A UNIT_NAME=(
   [ingest-fdps]="${UNIT_PREFIX}ingest-fdps"
   [ingest-tfdm]="${UNIT_PREFIX}ingest-tfdm"
   [ingest-core]="${UNIT_PREFIX}ingest-core"
-  [pgsql]="${UNIT_PREFIX}pgsql"
   [ntfy]="ntfy"
   [poller]="${UNIT_PREFIX}poller"
   [web]="${UNIT_PREFIX}web"
   [ultrafeeder]="${UNIT_PREFIX}ultrafeeder"
   [acarsrouter]="${UNIT_PREFIX}acarsrouter"
   [protonbridge]="${UNIT_PREFIX}protonbridge"
-  [nextcloud-db]="nextcloud-db"
   [csexec-contact]="csexec-contact"
   [pusher]="${UNIT_PREFIX}pusher"
+  [execstandard-verifier]="${UNIT_PREFIX}execstandard-verifier"
   [acarshub]="${UNIT_PREFIX}acarshub"
   [dumpvdl2]="${UNIT_PREFIX}dumpvdl2"
   [nextcloud-app]="nextcloud-app"
@@ -111,7 +125,6 @@ declare -A UNIT_NAME=(
 # ultrafeeder, which each of them Wants=/After=.
 ORDER=(
   ntfy:30
-  pgsql:30
   ingest-notam
   ingest-itws
   ingest-tbfm
@@ -124,6 +137,7 @@ ORDER=(
   poller:180
   pusher
   web:90
+  execstandard-verifier
   runner:90
   # ultrafeeder/acarsrouter/acarshub/dumpvdl2 re-added 2026-08-19 -- both
   # SDR dongles confirmed enumerating again via lsusb (RTL2838 x2, bus 001
@@ -143,7 +157,6 @@ ORDER=(
   opensky
   acarsrouter
   protonbridge
-  nextcloud-db
   csexec-contact
   acarshub
   dumpvdl2
@@ -156,6 +169,9 @@ ORDER=(
   amtrak-tracker
 )
 
+# The gate (2027-01-02). STACK_READY_CMD replaces it in tests only.
+read -r -a STACK_READY <<< "${STACK_READY_CMD:-/usr/bin/python3 -I ${SCRIPT_DIR}/stack-ready.py}"
+DB_WINDOW=30
 # --stagger=Ns: default per-unit minimum window (was the fixed delay).
 STAGGER="${SERIAL_BRINGUP_MIN_WINDOW_S}"
 
@@ -165,8 +181,15 @@ usage() {
 }
 
 cmd_start() {
-    local total=${#ORDER[@]} i=0 name win unit
+    local total=${#ORDER[@]} i=0 name win unit dbs late
     SERIAL_BRINGUP_MIN_WINDOW_S="${STAGGER}"
+    "${STACK_READY[@]}" wait-safeties || { echo "stack-boot-ctl: boot safeties not green -- nothing started"; exit 1; }
+    dbs="$("${STACK_READY[@]}" members --dbs)" || { echo "stack-boot-ctl: database list unavailable -- nothing started"; exit 1; }
+    for unit in ${dbs}; do
+        echo "[db] starting ${unit}.service (min window ${DB_WINDOW}s)"
+        serial_bringup_unit start "${unit}" "${DB_WINDOW}"
+    done
+    "${STACK_READY[@]}" mark || { echo "stack-boot-ctl: databases not ready -- nothing else started"; exit 1; }
     echo "stack-boot-ctl: starting ${total} units serially, min window ${STAGGER}s, load gate < ${SERIAL_BRINGUP_LOAD_MAX}, cap ${SERIAL_BRINGUP_MAX_WAIT_S}s"
     for spec in "${ORDER[@]}"; do
         i=$((i + 1))
@@ -176,7 +199,12 @@ cmd_start() {
         echo "[$i/$total] starting ${unit}.service (min window ${win}s)"
         serial_bringup_unit start "${unit}" "${win}"
     done
-    echo "stack-boot-ctl: all ${total} units started"
+    late="$("${STACK_READY[@]}" members --late)" || late=""
+    for unit in ${late}; do
+        echo "[enabled] starting ${unit}.service (min window ${STAGGER}s)"
+        serial_bringup_unit start "${unit}" "${STAGGER}"
+    done
+    echo "stack-boot-ctl: all ${total} units started, after $(echo ${dbs} | wc -w) database(s); enabled extras: ${late:-none}"
 }
 
 cmd_status() {
@@ -186,6 +214,7 @@ cmd_status() {
         state=$(systemctl --user is-active "${unit}" 2>/dev/null || echo "unknown")
         printf '%-20s %-20s %s\n' "${name}" "${unit}" "${state}"
     done
+    "${STACK_READY[@]}" status
 }
 
 [[ $# -lt 1 ]] && usage

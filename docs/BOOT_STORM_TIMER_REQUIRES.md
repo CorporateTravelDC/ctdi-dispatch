@@ -130,6 +130,70 @@ the same change, and the installed copies are replaced by
 `scripts/install-root-copies.sh`. Every other self-referential hit is inside a
 `retired-*` directory, kept as history.
 
+
+## Databases first, safeties green (operator 2027-01-02)
+
+**Standing rule:** no quadlet starts before every database is ready and the boot safeties are green. The only
+exception is a diagnostic pass that a human set for that one unit. A refusal is loud: the unit fails, and one
+alert for each boot and reason goes to ops-health.
+
+Operator, 2027-01-02: "all the databases have to be loaded before any quadlet ever starts moving, and the bootstrap
+trigger safeties have to be green before something launches (unless a human in the loop has already set a
+diagnostic run for this). Those things are going to blow up loudly." Also: "nothing in production lanes should
+ever go that way" (systemd guessing the order).
+
+### Why (the third path of the same mechanism)
+
+The boot of 2027-01-01 06:51Z was uncommanded. The boot guard wrote the hold, and the operator cleared it at
+07:47:56Z. In that window:
+
+- `corporatetraveldc-faa-cifp-parse` started at 06:51:51Z and exited 1. Its quadlet had `[Install]
+  WantedBy=default.target` in addition to its timer, so it started at login, before the stack was up.
+- `corporatetraveldc-office-enabled` ran at 07:11Z (its timer is `OnBootSec=20min`) and exited 1.
+
+The timer rule above closed the `Requires=` path. The 2026-07-28 and 2026-09-06 changes closed `WantedBy=` on the
+long-running units. Neither check looked at a timer-started quadlet that also had `WantedBy=`, and the bring-up
+waited a fixed 30 s after Postgres without a check that it accepted connections. Only 7 of 87 tracked quadlets
+named the database they need.
+
+### What enforces it
+
+| Part | What it does |
+|---|---|
+| `.config/containers/systemd/container.d/10-stack-ready.conf` | One quadlet drop-in for every `.container` unit: `ExecStartPre=... scripts/stack-ready.py gate %N`. |
+| `scripts/stack-ready.py gate UNIT` | A database unit starts once the safeties are green. Any other unit starts once the ready mark for this boot exists, no uncommanded-reboot hold exists, and every required database is running and healthy. It waits up to 30 min, then refuses. |
+| `scripts/stack-ready.py mark` | The bring-up calls it after the databases. It waits for the safeties and for each database health check, then writes the ready mark for this boot (`$XDG_RUNTIME_DIR/ctdc-stack-ready/ready.json`). |
+| `scripts/stack-boot-ctl.sh start` | Safeties, then every database, then the mark, then the usual order, then the enabled extras. If a step fails, nothing after it starts. |
+| `scripts/check-timer-requires.sh` | The signing pass and the 15-minute sweep fail on any tracked or live quadlet with `WantedBy=`, `RequiredBy=` or `UpheldBy=`, and on a missing gate drop-in. |
+| `scripts/stack-ready.py diag UNIT [--minutes N]` | A diagnostic pass for one unit (default 60 min, at most 1440), in the operator's runtime directory (mode 0700), which no agent account can write. |
+
+Boot safeties: `/run/ctdc-boot-guard/verified` exists, `/var/lib/ctdc-lockdown/uncommanded-reboot-hold` does not
+exist, `/var/lib/ctdc-lockdown/lockdown-active` does not exist, and the signed manifest verifies the gate files. A
+lockdown that starts later in a session does not refuse starts at the gate: `lockdown.sh` keeps its own behaviour.
+
+Required databases: `corporatetraveldc-pgsql`, `nextcloud-db`, `corporatetraveldc-pgsql-office` when
+`corporatetraveldc-office-enabled.timer` is enabled, and `es-postgres` when its quadlet is installed.
+
+### Enabled extras (operator 2027-01-02)
+
+"A trigger that adds them to the lists ... if they are enabled": `stack-ready.py members --late`, at each boot.
+
+- Office: when `corporatetraveldc-office-enabled.timer` is enabled, the office database joins the databases, and
+  the other `ENABLED_UNITS` of `scripts/office-skeleton-ctl.py` join the end of the bring-up. The office timer
+  stays as a safety net. It finds the units active.
+- Radio: `RADIO_AT_BOOT` (aprs-igate, direwolf, pat, rigctld) lost `[Install]`. Each joins the end of the
+  bring-up when every `ConditionPathExists=` path of its quadlet exists. ardopcf and fldigi stay on demand. No
+  stack script names a radio or office unit.
+- `corporatetraveldc-execstandard-verifier` lost its `[Install]` and joined the order after web.
+- Blog: The Executive Standard's stack (executivestandard-website) lost `[Install]` in that repository. The first
+  rehearsal of this change found it: the live-quadlet check refused es-postgres, es-artalk and es-newsletter, and
+  on 2027-01-01 es-postgres and es-newsletter had started at 06:51:34Z and 06:51:36Z, inside the reboot hold. When
+  its quadlet is installed in `~/.config/containers/systemd`, es-postgres joins the databases, and es-artalk, then
+  es-newsletter, join the end of the bring-up.
+
+Tests: `tests/scripts/test_stack_ready_gate_20270102.py`, `tests/scripts/test_serial_bringup.py`,
+`tests/scripts/test_emcomm_radio.py`, `tests/scripts/test_timer_quadlets_no_boot_start_20270102.py`.
+
 ---
 
 ---
