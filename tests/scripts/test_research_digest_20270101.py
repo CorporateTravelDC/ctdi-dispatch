@@ -189,3 +189,43 @@ def test_a_second_filing_for_the_same_lane_and_date_is_superseded(tmp_path):
     assert w == sum(1 for i in kept if i["verdict"] != "withheld") and (p, b) == (0, 0)
     filed = {x.stem for x in dry.rglob("*.md") if not x.name.startswith(("INDEX-", "CURRENT"))}
     assert not filed & {i["id"] for i in later}
+
+
+def test_the_vault_index_opens_a_connection_per_note_and_counts(monkeypatch):
+    # 2027-01-02 rresdig2: _Vault stored get_conn() (a context manager) as a connection, so every index call raised
+    # AttributeError and the run still said ok. Each call now uses `with get_conn() as conn`, and the run counts.
+    import contextlib
+    import sys
+    import types
+
+    calls, opened = [], []
+
+    @contextlib.contextmanager
+    def get_conn():
+        conn = object()
+        opened.append(conn)
+        yield conn
+
+    def index_note(conn, path, **kw):
+        if "bad" in path:
+            raise ValueError("stand-in failure")
+        calls.append((conn, path, kw["tags"]))
+
+    sb = types.ModuleType("second_brain")
+    wd = types.ModuleType("second_brain.webdav_client")
+    wd.BUSINESS_ROOT = "root"
+    idx = types.ModuleType("second_brain.index_db")
+    idx.get_conn, idx.index_note = get_conn, index_note
+    sb.webdav_client, sb.index_db = wd, idx
+    monkeypatch.setitem(sys.modules, "second_brain", sb)
+    monkeypatch.setitem(sys.modules, "second_brain.webdav_client", wd)
+    monkeypatch.setitem(sys.modules, "second_brain.index_db", idx)
+
+    v = rd._Vault()
+    v.index("a/one.md", "One", "text")
+    v.index("a/two.md", "Two", "text")
+    v.index("a/bad.md", "Bad", "text")
+    assert [c[0] for c in calls] == opened[:2]          # the yielded connection, not the context manager
+    assert [c[1] for c in calls] == ["root/a/one.md", "root/a/two.md"]
+    assert (v.indexed, v.index_skipped) == (2, 1)
+    assert v.index_report() == "index: 2 indexed, 1 skipped; first error ValueError; the daily index scan indexes the rest"

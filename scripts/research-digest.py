@@ -528,12 +528,17 @@ class _Vault:
     def __init__(self):
         from second_brain import webdav_client
         self.w = webdav_client
-        self.conn = None
+        # 2027-01-02: get_conn() is a context manager, not a connection. rresdig2 stored it as one, so all 1,451
+        # index calls raised AttributeError (the notes were filed; the daily index scan picks them up). Each call now
+        # opens its own connection with `with`, and the run reports how many notes it indexed and skipped.
+        self._get_conn = None
+        self.indexed = self.index_skipped = 0
+        self.index_error = ""
         try:
             from second_brain.index_db import get_conn, index_note
-            self.conn, self._index = get_conn(), index_note
-        except Exception as e:  # the nightly scan indexes what this misses
-            print(f"   the vault index is not reachable ({type(e).__name__}); the nightly scan indexes the notes")
+            self._get_conn, self._index = get_conn, index_note
+        except Exception as e:  # the daily index scan indexes what this misses
+            print(f"   the vault index is not reachable ({type(e).__name__}); the daily index scan indexes the notes")
 
     def _p(self, rel):
         return f"{self.w.BUSINESS_ROOT}/{rel}"
@@ -549,12 +554,22 @@ class _Vault:
         self.w.put(self._p(rel), text)
 
     def index(self, rel, title, text):
-        if self.conn is not None:
-            try:
-                self._index(self.conn, self._p(rel), title=title, content=text, tags="research-digest",
+        if self._get_conn is None:
+            return
+        try:
+            with self._get_conn() as conn:
+                self._index(conn, self._p(rel), title=title, content=text, tags="research-digest",
                             ingest_method="research-digest")
-            except Exception as e:
-                print(f"   index skipped for one note ({type(e).__name__})")
+            self.indexed += 1
+        except Exception as e:
+            self.index_skipped += 1
+            self.index_error = self.index_error or type(e).__name__
+
+    def index_report(self):
+        if self._get_conn is None:
+            return ""
+        why = f"; first error {self.index_error}; the daily index scan indexes the rest" if self.index_skipped else ""
+        return f"index: {self.indexed} indexed, {self.index_skipped} skipped{why}"
 
 
 def file_vault(out, vault, pace=0.0):
@@ -624,7 +639,8 @@ def main(argv=None):
     if a.file_vault:
         vault = _DryVault(a.vault_dry) if a.vault_dry else _Vault()
         w, p, b = file_vault(a.file_vault, vault, 0.0 if a.vault_dry else a.pace)
-        print(f"vault: {w} written, {p} already there, {b} refused by the scrub gate")
+        rep = vault.index_report() if hasattr(vault, "index_report") else ""
+        print(f"vault: {w} written, {p} already there, {b} refused by the scrub gate" + (f"; {rep}" if rep else ""))
         return 1 if b else 0
     if not a.out:
         ap.error("--out or --file-vault is required")
