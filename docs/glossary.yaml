@@ -236,6 +236,7 @@ acronyms:
   - {term: SMB, expansion: Server Message Block, scope: platform, definition: "The Windows protocol for file shares. It is a possible backup target.", source: {cite: "Microsoft Open Specifications, MS-SMB2 Server Message Block Protocol Versions 2 and 3", url: "https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-smb2/5606ad47-5ee0-437a-817e-70c366052962"}}
   - {term: SMES, expansion: Surface Movement Event Service, scope: aviation, definition: "The STDDS service of airport surface tracks and events.", source: {cite: "FAA SWIM data portal, STDDS Surface Movement Event service (SMES)", url: "https://aa.data.faa.gov/data/service.jsf?uuid=4ad245f2-038f-47c0-be25-5e3b77ed748b"}}
   - {term: SMTP, expansion: Simple Mail Transfer Protocol, scope: platform, definition: "The protocol for outbound email delivery.", source: {cite: "IETF RFC 5321, Simple Mail Transfer Protocol", url: "https://www.rfc-editor.org/rfc/rfc5321"}}
+  - {term: SNI, expansion: Server Name Indication, scope: platform, definition: "The host name that a device sends in the clear at the start of a TLS or QUIC connection. The SNI watch records it for each connection from a tailnet device.", source: {cite: "IETF RFC 6066, section 3, Server Name Indication", url: "https://www.rfc-editor.org/rfc/rfc6066#section-3"}}
   - {term: SPA, expansion: Single-Page Application, scope: platform, definition: "The style of the web dashboard: one page that loads data when it needs it.", source: null}
   - {term: SSE, expansion: Server-Sent Events, scope: platform, definition: "A one-way live stream from server to browser.", source: {cite: "WHATWG HTML Living Standard, Server-sent events", url: "https://html.spec.whatwg.org/multipage/server-sent-events.html"}}
   - {term: STA, expansion: Scheduled Time of Arrival, scope: aviation, definition: "In TBFM, the time when the flow manager schedules a flight to cross its meter fix or runway.", source: {cite: "FAA Pilot/Controller Glossary, SCHEDULED TIME OF ARRIVAL (STA)", url: "https://www.faa.gov/air_traffic/publications/atpubs/pcg_html/glossary-s.html#SCHEDULED_TIME_OF_ARRIVAL_STA"}}
@@ -506,13 +507,13 @@ rules:
 # vocabulary. Each group has a reason; the coverage test accepts these.
 ignore:
   - reason: "General computing term with its standard meaning."
-    terms: [API, CLI, CPU, DAV, DIY, DNS, DRM, GPU, GUI, HTTP, HTTPS, ISO, JSON, LAN, OOM, PDF, PIN, RAM, RFC, SQL, SSD, SSH, TCP, TLS, TOC, UDP, UID, URI, URL, USB, USB-C, VPN, AWS, CDN, CNAME, QUIC, SIGTERM]
+    terms: [API, CLI, CPU, DAV, DIY, DNS, DRM, GPU, GUI, HTTP, HTTPS, ISO, JSON, LAN, OOM, PDF, PIN, RAM, RFC, SQL, SSD, SSH, TCP, TLS, TOC, UDP, UID, URI, URL, USB, USB-C, VPN, AWS, CDN, CNAME, QUIC, SIGTERM, SDK]
   - reason: "Ordinary English word written in capitals for emphasis, a heading or a status."
     terms: [MATCH, ACCOUNT, AGENT, AGENTS, ALERTS, ALL, AND, DATA, DEFAULT, DEMO, DONE, DOWN, DRAFT, EDGE, ENABLED, FAIL, FAILED, FIXED, HELD, HOLD, HOME, KEY, LIVE, MODE, NAME, NOT, ONE, ONLY, PARTIAL, POLICY, PROMPT, REAL, REQUEST, RESTORE, RETIRED, SINGLE, SKILL, STARTED, STATUS, SYSTEM, TEXT, UNIT, CLIENTS, FILE, HOST, PASS]
   - reason: "SQL, HTTP or Containerfile keyword quoted from code."
     terms: [ADD, ARG, CHECK, COPY, CMD, CREATE, DELETE, DESC, FROM, GET, HEAD, INDEX, LIMIT, "NULL", ORDER, POST, PUT, READ, SELECT, TABLE, UPDATE, WHERE, ATTRS]
   - reason: "Name of a file, variable, placeholder or UI label, not a term."
-    terms: [README, CLAUDE, CTUID, MMZ, PGDATA, SLUG, GLOBE, LIVE-ETC, ALLOW, CURRENT, SEQ, VERIFY]
+    terms: [README, CLAUDE, CTUID, MMZ, PGDATA, SLUG, GLOBE, LIVE-ETC, ALLOW, CURRENT, SEQ, VERIFY, BATCH, TAG]
   - reason: "ICAO airport location code: a place name, not vocabulary."
     terms: [EDDF, EDDM, EGLL, EHAM, KATL, KBOS, KDEN, KDFW, KIAH, KJFK, KLAS, KLAX, KORD, KSEA, KSFO, LEMD, LLBG, OEJN, OMDB]
   - reason: "IATA airport location code: a place name, not vocabulary."

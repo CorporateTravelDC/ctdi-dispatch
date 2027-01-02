@@ -551,6 +551,77 @@ def bypass_pass(cfg, state, now, client_ip, event_ts):
     return new
 
 
+# 2027-01-02 (operator): tracking firms on config/trackers/tracker-firms.json are blocked on purpose (rtrack). A new
+# name under one of them in a reconnect burst is no longer a "new domain" push: it is counted per firm in
+# state["tracker_quiet"] and logged. It still alerts when Pi-hole answered it (the block did not hold).
+TRACKER_LIST = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "config", "trackers", "tracker-firms.json")
+ANSWERED = (2, 3, 12, 13, 14, 17)   # Pi-hole v6 statuses that answered the question
+
+
+def _trackers(cfg):
+    import sys
+    here = os.path.dirname(os.path.abspath(__file__))
+    if here not in sys.path:
+        sys.path.insert(0, here)
+    import sdk_canary
+    return sdk_canary.load_trackers(cfg.get("DNS_WATCH_TRACKERS") or TRACKER_LIST)
+
+
+def split_trackers(cfg, domains):
+    """(others, {domain: tracker}) for the new names of one burst."""
+    trackers = _trackers(cfg)               # puts scripts/ on the path first
+    import sdk_canary
+    quiet, others = {}, []
+    for d in domains:
+        t = sdk_canary.tracker_in([d], trackers) if trackers else None
+        if t is None:
+            others.append(d)
+        else:
+            quiet[d] = t
+    return others, quiet
+
+
+def tracker_pass(cfg, state, now, client_ip, since, quiet):
+    """Count the quiet tracker names per firm; alert once per name a day when Pi-hole answered one."""
+    if not quiet:
+        return []
+    names = ", ".join("'" + d.replace("'", "") + "'" for d in quiet)
+    rows = query_pihole(
+        f"SELECT domain, MAX(status IN ({', '.join(map(str, ANSWERED))})) FROM queries WHERE client = '{client_ip}' "
+        f"AND timestamp > {int(since)} AND domain IN ({names}) GROUP BY domain;")
+    answered = set()
+    for line in rows:
+        d, _, a = line.partition("|")
+        if a.strip() == "1":
+            answered.add(d.strip().lower())
+    tq = state.setdefault("tracker_quiet", {})
+    for d, t in quiet.items():
+        e = tq.setdefault(t["firm"], {"owner": t["owner"], "names": 0, "last": 0, "answered": 0})
+        e["names"] += 1
+        e["last"] = now
+        if d in answered:
+            e["answered"] += 1
+    fired = []
+    sent = state.setdefault("tracker_answered_alerted", {})
+    for d in sorted(answered):
+        if now - float(sent.get(d, 0)) < 86400:
+            continue
+        t = quiet[d]
+        ntfy_alert(
+            cfg,
+            f"{d} ({t['firm']}, {t['owner']}) was ANSWERED by Pi-hole during a reconnect burst. The tracker list "
+            f"blocks this firm, so an allow entry or a list change let it through. Check: sudo pihole -q {d}",
+            "DNS watch -- tracker name not blocked", priority=4,
+        )
+        sent[d] = now
+        fired.append(d)
+    for d in [d for d, t in sent.items() if now - float(t) > 7 * 86400]:
+        del sent[d]
+    print(f"{LOG_PREFIX} tracker names in the burst (blocked on purpose, no push): "
+          f"{sorted(set(t['firm'] for t in quiet.values()))}; answered: {sorted(answered) or 'none'}")
+    return fired
+
+
 def sdk_canary_pass():
     """2026-12-31 (operator): the SDK canary (scripts/sdk_canary.py) runs after the watch, every pass. Its own
     failure never stops the watch, and a watch failure never skips it."""
@@ -742,6 +813,15 @@ def watch_main():
             + f"{pattern_note}",
             "DNS anomaly -- non-standard routing in a burst", priority=5,
         )
+    if novel_in_burst:
+        try:
+            novel_in_burst, quiet = split_trackers(cfg, novel_in_burst)
+        except Exception as e:                      # the list must never stop the watch: alert as before
+            print(f"{LOG_PREFIX} tracker list failed (non-fatal): {e.__class__.__name__}")
+            quiet = {}
+        if quiet:
+            tracker_pass(cfg, state, now, client_ip, since, quiet)
+            save_state(state)
     if novel_in_burst:
         print(f"{LOG_PREFIX} new domain(s) during reconnect burst: {novel_in_burst}")
         for domain in novel_in_burst:

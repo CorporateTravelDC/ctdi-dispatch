@@ -1900,6 +1900,17 @@
    }
   },
   {
+   "term": "SNI",
+   "expansion": "Server Name Indication",
+   "definition": "The host name that a device sends in the clear at the start of a TLS or QUIC connection. The SNI watch records it for each connection from a tailnet device.",
+   "scope": "platform",
+   "aliases": [],
+   "source": {
+    "cite": "IETF RFC 6066, section 3, Server Name Indication",
+    "url": "https://www.rfc-editor.org/rfc/rfc6066#section-3"
+   }
+  },
+  {
    "term": "SoD",
    "expansion": "Separation of Duties",
    "definition": "No one person both starts and approves the same financial action. The payment and bank-detail approvals of the CFO profile rest on this rule.",
