@@ -157,3 +157,35 @@ def test_file_vault_files_everything_but_withheld_and_a_rerun_adds_nothing(world
     assert (dry / rd.VAULT_DIR / "CURRENT.md").is_file()
     assert list((dry / rd.VAULT_DIR / "daily" / "2027-01-01").glob("INDEX-*.md"))
     assert rd.file_vault(str(out), vault) == (0, expected, 0)
+
+
+def test_a_second_filing_for_the_same_lane_and_date_is_superseded(tmp_path):
+    # Operator 2027-01-01: parallel runs of one scheduled task filed the same lane and day twice.
+    src = tmp_path / "from-vault"
+    for name, filed in (("20270101T110000Z-q-daily.md", "2027-01-01T11:00:00Z"),
+                        ("20270101T113000Z-q-daily.md", "2027-01-01T11:30:00Z")):
+        _brief(src, "ctdc-agent-example", "watch-briefs-q-quiet-lane-daily", name,
+               letter="Q", tier="daily", day="2027-01-01", filed=filed)
+    blog = tmp_path / "blog"
+    (blog / "_data").mkdir(parents=True)
+    (blog / "_md").mkdir()
+    (blog / "_data" / "sections.json").write_text(json.dumps({"sections": []}), encoding="utf-8")
+    out = tmp_path / "out"
+    items, lanes = rd.build(str(src), str(blog), str(out))
+    kept = [i for i in items if i["brief"] == "20270101T110000Z-q-daily.md"]
+    later = [i for i in items if i["brief"] == "20270101T113000Z-q-daily.md"]
+    assert kept and later
+    assert all(i["verdict"] == "superseded" and i["superseded_by"] == kept[0]["brief"] for i in later)
+    assert not any(i["verdict"] in ("superseded", "duplicate") for i in kept)
+    assert [s["superseded_briefs"] for s in lanes.values()] == [1]
+    feed = json.loads((out / "feed" / "daily" / "2027-01-01.json").read_text())
+    assert {i["id"] for i in feed["items"]} == {i["id"] for i in kept}
+    inv = (out / "INVENTORY.md").read_text()
+    assert "`20270101T113000Z-q-daily.md` (kept: `20270101T110000Z-q-daily.md`)" in inv
+    blob = "".join(p.read_text() for p in out.rglob("*") if p.is_file())
+    assert "N000TS" not in blob and "000001" not in blob
+    dry = tmp_path / "vault"
+    w, p, b = rd.file_vault(str(out), rd._DryVault(dry))
+    assert w == sum(1 for i in kept if i["verdict"] != "withheld") and (p, b) == (0, 0)
+    filed = {x.stem for x in dry.rglob("*.md") if not x.name.startswith(("INDEX-", "CURRENT"))}
+    assert not filed & {i["id"] for i in later}

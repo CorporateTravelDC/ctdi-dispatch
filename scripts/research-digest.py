@@ -21,6 +21,8 @@ Verdicts (one per item):
   corroborated   two or more distinct source domains, and at least one source was read in full
   single source  one domain, or several domains that were all search snippets only
   duplicate      every source of the item was already cited by an earlier item (points at the first one)
+  superseded     a later filing for the same lane, cadence and date (two runs of one scheduled task); the
+                 earliest filename is kept, the later one is listed in INVENTORY.md and never filed or fed
   faded          the lane's own monthly dropped it ("Faded or wrong"); kept so that nobody revives it
   watching       an open item in a Watching, On the radar or Not yet section that cites no source
   legacy         a whole older filing (before the lane folders) that cites no link; kept as history
@@ -335,10 +337,30 @@ def parse_brief(path, lane, series):
     return items
 
 
+def supersede(per_brief):
+    """One filing per lane, cadence and date (operator 2027-01-01: Cowork's parallel runs filed the same day twice).
+    PER_BRIEF is a list of (lane key, brief filename, items). The earliest filename wins: filenames start with
+    the filing time. Every item of a later filing becomes "superseded" and points at the kept filing."""
+    kept = {}
+    for key, name, got in sorted(per_brief, key=lambda x: (x[0], x[1])):
+        if not got:
+            continue
+        slot = (key, got[0]["cadence"], got[0]["date"])
+        if slot not in kept:
+            kept[slot] = name
+            continue
+        for it in got:
+            it["verdict"] = "superseded"
+            it["superseded_by"] = kept[slot]
+    return kept
+
+
 def judge(items):
     first_cite = {}
     for it in sorted(items, key=lambda i: (i["filed_at"], i["id"])):
         full = it.pop("_full")
+        if it.get("verdict") == "superseded":
+            continue
         reasons = scrub_scan(full)
         if TAIL_SHAPED.search(full):
             reasons.append("tail-shaped identifier")
@@ -372,6 +394,8 @@ def public_item(it):
     """What the CTDI bot may see. A withheld item keeps only its id, lane, date and reasons."""
     if it["verdict"] == "withheld":
         return {k: it[k] for k in ("id", "lane", "lane_slug", "cadence", "date", "verdict", "withheld_reasons")}
+    if it["verdict"] == "superseded":
+        return {k: it[k] for k in ("id", "lane", "lane_slug", "cadence", "date", "verdict", "brief", "superseded_by")}
     return {k: v for k, v in it.items() if not k.startswith("_")}
 
 
@@ -390,11 +414,12 @@ def build(src, blog, out, since=None):
     lanes = discover_lanes(src)
     items = []
     lane_stats = {}
+    per_brief = []
     for d, lane in lanes.items():
         briefs = sorted(d.glob("*.md"))
         st = lane_stats.setdefault(lane["slug"] + "/" + lane["kind"], {
             "lane": lane["letter"], "slug": lane["slug"], "kind": lane["kind"], "account": lane["account"],
-            "briefs": 0, "items": 0, "first": None, "last": None})
+            "briefs": 0, "items": 0, "superseded_briefs": 0, "first": None, "last": None})
         for b in briefs:
             got = parse_brief(b, lane, series)
             if since and got and got[0]["date"] < since:
@@ -405,6 +430,11 @@ def build(src, blog, out, since=None):
             st["first"] = min(filter(None, [st["first"], day]))
             st["last"] = max(filter(None, [st["last"], day]))
             items.extend(got)
+            per_brief.append((lane["slug"] + "/" + lane["kind"], b.name, got))
+    supersede(per_brief)
+    for key, name, got in per_brief:
+        if got and got[0].get("verdict") == "superseded":
+            lane_stats[key]["superseded_briefs"] += 1
     judge(items)
     items.sort(key=lambda i: (i["filed_at"], i["id"]))
     out = Path(out)
@@ -414,7 +444,8 @@ def build(src, blog, out, since=None):
             f.write(json.dumps(public_item(it), ensure_ascii=False) + "\n")
     by_period = defaultdict(list)
     for it in items:
-        by_period[_period(it)].append(public_item(it))
+        if it["verdict"] != "superseded":
+            by_period[_period(it)].append(public_item(it))
     latest = {}
     for (cad, per), group in sorted(by_period.items()):
         doc = {"schema": SCHEMA, "cadence": cad, "period": per, "items": group,
@@ -440,7 +471,10 @@ def build(src, blog, out, since=None):
             [f"- {k}: {v}{'' if k in mapped else ' (not in the section map)'}" for k, v in ser.most_common()] + \
             ["", "## Withheld (ids only)", ""] + \
             [f"- `{i['id']}` lane {i['lane']} {i['date']}: {', '.join(i['withheld_reasons'])}"
-             for i in items if i["verdict"] == "withheld"]
+             for i in items if i["verdict"] == "withheld"] + \
+            ["", "## Superseded filings (a later filing for the same lane, cadence and date; not filed)", ""] + \
+            sorted({f"- lane {i['lane']} `{i['lane_slug']}` {i['cadence']} {i['date']}: `{i['brief']}` "
+                    f"(kept: `{i['superseded_by']}`)" for i in items if i["verdict"] == "superseded"})
     (out / "INVENTORY.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
     return items, lane_stats
 
@@ -524,13 +558,14 @@ class _Vault:
 
 
 def file_vault(out, vault, pace=0.0):
-    """File every item of the run in OUT except the withheld ones. Returns (written, already there, blocked)."""
+    """File every item of the run in OUT except the withheld and superseded ones. Returns (written, already there,
+    blocked)."""
     import time
     items = [json.loads(line) for line in open(Path(out) / "items.jsonl", encoding="utf-8")]
     written = present = blocked = 0
     periods = defaultdict(list)
     for it in items:
-        if it["verdict"] == "withheld":
+        if it["verdict"] in ("withheld", "superseded"):
             continue
         cad, per = _period(it)
         rel = f"{VAULT_DIR}/{cad}/{per}/{it['id']}.md"
